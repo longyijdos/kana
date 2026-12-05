@@ -492,7 +492,9 @@ export class KanaConversationHost<TConfiguration = never> {
               memory: { scope, mode: "full", origin: "manual" },
             });
           }
-          return { target: scope, outcome: result.outcome };
+          return result.outcome === "error"
+            ? { target: scope, outcome: result.outcome, error: result.error }
+            : { target: scope, outcome: result.outcome };
         } catch (error) {
           return {
             target: scope,

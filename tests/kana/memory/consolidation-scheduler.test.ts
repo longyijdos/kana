@@ -228,7 +228,7 @@ describe("memory consolidation scheduler", () => {
 });
 
 function consolidationResult(
-  outcome: MemoryConsolidationResult["outcome"],
+  outcome: Exclude<MemoryConsolidationResult["outcome"], "error">,
 ): MemoryConsolidationResult {
   return {
     outcome,

@@ -1,4 +1,4 @@
-import { Agent, type AgentEndReason, type AgentState, createModelCompactPolicy } from "@/agent";
+import { Agent, type AgentEvent, type AgentState, createModelCompactPolicy } from "@/agent";
 import { createNoopLogger, type Logger } from "@/logging";
 import { type KanaConfig, resolveKanaMemoryAgentConfig } from "../config";
 import type { KanaCustomProviderSnapshot } from "../custom-provider";
@@ -31,10 +31,10 @@ export type CreateMemoryConsolidationAgentOptions = {
 
 type MemoryConsolidationOutcome = "updated" | "unchanged" | "aborted" | "length" | "turn_limit";
 
-export type MemoryConsolidationResult = {
-  state: AgentState;
-  outcome: MemoryConsolidationOutcome;
-};
+export type MemoryConsolidationResult = { state: AgentState } & (
+  | { outcome: MemoryConsolidationOutcome }
+  | { outcome: "error"; error: string }
+);
 
 export function createMemoryConsolidationAgent(
   config: KanaConfig,
@@ -154,11 +154,9 @@ async function runMemoryConsolidation(
     options.signal?.addEventListener("abort", abort, { once: true });
   }
 
-  let endReason: AgentEndReason | undefined;
+  let end: Extract<AgentEvent, { type: "agent_end" }> | undefined;
   const unsubscribe = agent.subscribe((event) => {
-    if (event.type === "agent_end") {
-      endReason = event.reason;
-    }
+    if (event.type === "agent_end") end = event;
   });
 
   try {
@@ -168,11 +166,11 @@ async function runMemoryConsolidation(
     options.signal?.removeEventListener("abort", abort);
   }
 
-  if (endReason === undefined) {
+  if (end === undefined) {
     throw new Error("Memory consolidation finished without an agent_end event.");
   }
 
-  if (options.signal?.aborted) endReason = "aborted";
+  const endReason = options.signal?.aborted ? "aborted" : end.reason;
 
   if (endReason === "stop") {
     if (options.mode === "incremental") {
@@ -193,22 +191,12 @@ async function runMemoryConsolidation(
     }
   }
 
-  const outcome =
-    endReason === "stop"
-      ? memory.hasChanges
-        ? "updated"
-        : "unchanged"
-      : endReason === "length"
-        ? "length"
-        : endReason === "turn_limit"
-          ? "turn_limit"
-          : "aborted";
+  const outcome = endReason === "stop" ? (memory.hasChanges ? "updated" : "unchanged") : endReason;
   logger.info("memory_consolidation.ended", { scope: options.scope, mode: options.mode, outcome });
 
-  return {
-    state: agent.state,
-    outcome,
-  };
+  return outcome === "error"
+    ? { state: agent.state, outcome, error: end.errorMessage ?? "Consolidation ended with error." }
+    : { state: agent.state, outcome };
 }
 
 export function runFullMemoryConsolidation(

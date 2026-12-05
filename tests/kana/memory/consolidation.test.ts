@@ -19,6 +19,10 @@ import {
 } from "../../../src/kana/memory";
 import { runIncrementalMemoryConsolidation } from "../../../src/kana/memory/consolidation-agent";
 import {
+  createMemoryConsolidationScheduler,
+  type MemoryConsolidationEvent,
+} from "../../../src/kana/memory/consolidation-scheduler";
+import {
   createMemoryBatchReview,
   createMemoryConsolidationTools,
 } from "../../../src/kana/memory/consolidation-tools";
@@ -223,6 +227,7 @@ describe("memory consolidation agent", () => {
     });
     const requests: string[] = [];
     const responses = [
+      Response.json({ error: { message: "Memory quota exhausted" } }, { status: 429 }),
       toolCall("replace_memory", { content: "Unconfirmed edit" }),
       finish("stop"),
       toolCall("confirm_memory_batch", {
@@ -241,6 +246,7 @@ describe("memory consolidation agent", () => {
         requests.push(await request.text());
         const response = responses.shift();
         if (!response) return new Response("Unexpected request", { status: 500 });
+        if (response instanceof Response) return response;
         return new Response(
           [
             ...response.map(
@@ -279,6 +285,17 @@ describe("memory consolidation agent", () => {
           },
         },
       };
+      const scheduler = createMemoryConsolidationScheduler(config, { env });
+      const events: MemoryConsolidationEvent[] = [];
+      scheduler.subscribe((event) => events.push(event));
+      await scheduler.schedule(["global"]);
+      expect(events).toContainEqual({
+        type: "failed",
+        scope: "global",
+        error: expect.stringContaining("Memory quota exhausted"),
+      });
+      expect(readPendingKanaMemoryBatch("global", { env })?.entries).toEqual([entry]);
+
       const run = () =>
         runIncrementalMemoryConsolidation(config, {
           scope: "global",

@@ -150,7 +150,10 @@ export function createMemoryConsolidationScheduler(
             publish({
               type: "failed",
               scope,
-              error: `Consolidation ended with ${result.outcome}.`,
+              error:
+                result.outcome === "error"
+                  ? result.error
+                  : `Consolidation ended with ${result.outcome}.`,
             });
             if (!nextRequest) return;
           } catch (error) {
