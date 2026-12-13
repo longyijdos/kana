@@ -1,11 +1,9 @@
 import { formatError } from "@/utils";
 import { TextBlock, type Transcript } from "../components";
 import { tuiTheme } from "../theme";
-import type { StatusProjectionController } from "./status-projection-controller";
 
 export type InteractionErrorReporterOptions = {
   transcript: Transcript;
-  status: StatusProjectionController;
 };
 
 export class InteractionErrorReporter {
@@ -13,7 +11,6 @@ export class InteractionErrorReporter {
 
   showRunError(error: unknown): void {
     this.append(error);
-    this.options.status.update("error");
   }
 
   showInteractionError(error: unknown): void {

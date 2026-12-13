@@ -113,7 +113,7 @@ describe("session overlay controller", () => {
     expect(stripAnsi(harness.transcript.render(80).join("\n"))).toContain(
       "Deleted session Test session.",
     );
-    expect(harness.events).toEqual(["status:idle"]);
+    expect(harness.events).toEqual([]);
   });
 
   test("keeps the empty picker open after deleting the last session", async () => {
@@ -217,7 +217,6 @@ function createHarness(options: {
     onResume: (sessionId) => events.push(`resume:${sessionId}`),
     onStop: () => events.push("stop"),
     onError: (error) => events.push(`error:${String(error)}`),
-    updateStatus: (phase) => events.push(`status:${phase}`),
   });
 
   return {

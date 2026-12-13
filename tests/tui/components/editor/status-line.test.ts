@@ -1,23 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { phaseForAgentEndReason } from "@/tui/app/status-phase";
 import { Editor } from "@/tui/components";
 import { color, stripAnsi } from "@/tui/render";
 import { tuiTheme } from "@/tui/theme";
 
 describe("prompt editor status line", () => {
-  test("renders context usage next to the model", () => {
+  test("renders model and context usage without run phase clutter", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
 
     editor.updateStatus({
-      phase: "idle",
       contextUsedPercent: 12,
-      running: false,
     });
 
     const statusLine = editor.render(120).at(-1) ?? "";
     const rendered = stripAnsi(statusLine);
 
-    expect(rendered).toStartWith("deepseek-v4-pro · high │ Context ~12% used │ Idle");
+    expect(rendered).toStartWith("deepseek-v4-pro · high │ Context ~12% used");
+    expect(rendered).not.toContain("Idle");
     expect(rendered).not.toContain("Ctrl+C exit");
     expect(statusLine).toContain(color("Context ~12% used", tuiTheme.info));
   });
@@ -30,51 +28,41 @@ describe("prompt editor status line", () => {
 
     const rendered = stripAnsi(editor.render(120).at(-1) ?? "");
 
-    expect(rendered).toStartWith("deepseek-v4-pro · high │ Clean │ Idle");
+    expect(rendered).toStartWith("deepseek-v4-pro · high │ Clean");
   });
 
-  test("does not render shortcut hints while running", () => {
+  test("renders active Plan checklist below the status line and hides it when completed", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
+    editor.setTodoItems([
+      { content: "Inspect architecture", status: "completed" },
+      { content: "Refactor renderer", status: "in_progress" },
+      { content: "Run full check", status: "pending" },
+    ]);
 
-    editor.updateStatus({
-      phase: "working",
-      running: true,
-    });
+    const lines = editor.render(120, 14).map(stripAnsi);
+    expect(lines.some((line) => line.includes("Plan · 1/3 completed · 1 active"))).toBe(true);
+    expect(lines.some((line) => line.includes("◉ Refactor renderer"))).toBe(true);
 
-    const rendered = stripAnsi(editor.render(120).at(-1) ?? "");
-
-    expect(rendered).not.toContain("Esc abort");
+    editor.setTodoItems([
+      { content: "Inspect architecture", status: "completed" },
+      { content: "Refactor renderer", status: "completed" },
+      { content: "Run full check", status: "completed" },
+    ]);
+    expect(editor.render(120, 14).map(stripAnsi).join("\n")).not.toContain("Plan ·");
   });
 
-  test("renders a distinct turn-limit terminal phase", () => {
+  test("hides status line and Plan while the slash command palette is open", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
-
-    editor.updateStatus({
-      phase: phaseForAgentEndReason("turn_limit"),
-      running: false,
-    });
-
-    expect(stripAnsi(editor.render(120).at(-1) ?? "")).toContain("Turn limit");
-  });
-
-  test("renders the context compaction phase", () => {
-    const editor = new Editor({ model: "deepseek-v4-pro · high" });
-
-    editor.updateStatus({
-      phase: "compacting",
-      running: true,
-    });
-
-    expect(stripAnsi(editor.render(120).at(-1) ?? "")).toContain("Compacting");
-  });
-
-  test("hides while the slash command palette is open and returns after it closes", () => {
-    const editor = new Editor({ model: "deepseek-v4-pro · high" });
+    editor.setTodoItems([{ content: "Active task", status: "in_progress" }]);
 
     editor.setText("/");
-    expect(stripAnsi(editor.render(120).join("\n"))).not.toContain("deepseek-v4-pro · high");
+    const paletteView = stripAnsi(editor.render(120).join("\n"));
+    expect(paletteView).not.toContain("deepseek-v4-pro · high");
+    expect(paletteView).not.toContain("Plan ·");
 
     editor.setText("/quit ");
-    expect(stripAnsi(editor.render(120).join("\n"))).toContain("deepseek-v4-pro · high");
+    const restoredView = stripAnsi(editor.render(120).join("\n"));
+    expect(restoredView).toContain("deepseek-v4-pro · high");
+    expect(restoredView).toContain("Plan ·");
   });
 });

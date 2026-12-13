@@ -1,10 +1,9 @@
 import type { Logger } from "@/logging";
 import { createShellTool, normalizeToolResult } from "@/tools";
 import { formatError, isRecord } from "@/utils";
-import { type Editor, type StatusLineState, ToolCallBlock, type Transcript } from "../components";
+import { type Editor, ToolCallBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
 import { AuxiliaryRun } from "./auxiliary-run";
-import type { RunPhase } from "./status-phase";
 
 export type LocalShellControllerOptions = {
   editor: Editor;
@@ -12,7 +11,6 @@ export type LocalShellControllerOptions = {
   tui: Tui;
   onRunStart: () => void;
   onRunEnd: () => void;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
   getLogger: () => Logger;
 };
 
@@ -55,7 +53,7 @@ export class LocalShellController {
     this.options.transcript.addChild(block);
     logger.debug("local_shell.started");
 
-    await this.run.run("shell", async (signal) => {
+    await this.run.run(async (signal) => {
       try {
         block.markExecutionStarted();
         this.options.tui.requestRender();
@@ -79,14 +77,12 @@ export class LocalShellController {
             exitCode: status.exitCode,
             timedOut: status.timedOut,
           });
-          return "error";
+          return;
         }
         logger.debug("local_shell.ended");
-        return "done";
       } catch (error) {
         block.updateResult({ error: formatError(error) }, true);
         logger.error("local_shell.failed", { aborted: signal.aborted, error });
-        return signal.aborted ? "aborted" : "error";
       }
     });
   }

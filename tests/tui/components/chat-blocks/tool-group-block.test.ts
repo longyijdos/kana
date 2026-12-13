@@ -59,7 +59,7 @@ describe("ToolGroupBlock", () => {
     ]);
   });
 
-  test("collapses long action bursts into one summary row while keeping head, tail, and running calls", () => {
+  test("collapses long action bursts into one summary row while keeping running tools single-row", () => {
     const running = new ToolCallBlock({
       type: "tool_call",
       id: "call-running",
@@ -86,9 +86,7 @@ describe("ToolGroupBlock", () => {
       "◆ Ran git status · 120 ms",
       "… 6 more actions (2 reads, 3 edits, 1 command) · 1 failed",
       "◆ Edited src/f.ts (+1 -1)",
-      expect.stringContaining("◆ Running bun run check"),
-      "  └ running checks...",
-      "    still going",
+      "◆ Running bun run check",
     ]);
   });
 
@@ -296,6 +294,41 @@ describe("ToolGroupBlock", () => {
       "◆ Edited src/3.ts (+1 -1)",
       "◆ Edited src/4.ts (+1 -1) · 12 ms",
     ]);
+  });
+
+  test("renders Working footer below tools and settles in place to Worked or Aborted", () => {
+    let now = 0;
+    const group = new ToolGroupBlock([], () => now);
+    group.startWorking();
+    expect(group.render(100).map(stripAnsi)).toEqual(["◉ Working (Esc to abort)"]);
+
+    const shell = new ToolCallBlock(
+      { type: "tool_call", id: "call-shell", name: "shell", args: { command: "git status" } },
+      () => now,
+    );
+    shell.markExecutionStarted();
+    shell.updatePartialResult({ stdout: "M a.ts\nM b.ts\n" });
+    group.addBlock(shell);
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Running git status",
+      "◉ Working (Esc to abort)",
+    ]);
+
+    now = 3_000;
+    shell.updateResult({ exitCode: 0, stdout: "M a.ts" }, false, 18);
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Ran git status · 18 ms",
+      "◉ Working · 3s (Esc to abort)",
+    ]);
+
+    group.settleWorked();
+    expect(group.render(100).map(stripAnsi)).toEqual(["◆ Ran git status · 18 ms", "Worked for 3s"]);
+
+    const aborted = new ToolGroupBlock([], () => now);
+    aborted.startWorking();
+    now = 8_000;
+    aborted.settleAborted();
+    expect(aborted.render(100).map(stripAnsi)).toEqual(["Aborted · 5s"]);
   });
 });
 

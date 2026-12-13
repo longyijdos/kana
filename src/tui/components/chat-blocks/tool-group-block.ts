@@ -18,6 +18,7 @@ import {
   sanitizeToolTargetText,
   summarizeEditLineChanges,
 } from "../../tools";
+import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
 import { META_SEPARATOR } from "../chrome";
 import { AssistantMessageBlock } from "./assistant-message-block";
 import { HostedToolBlock } from "./hosted-tool-block";
@@ -51,6 +52,7 @@ type ToolCategory =
   | "other";
 
 type ToolGroupItem = ToolCallBlock | HostedToolBlock;
+type WorkStatus = "none" | "working" | "worked" | "aborted";
 
 type GroupEntry =
   | { readonly kind: "local"; readonly block: ToolCallBlock }
@@ -59,13 +61,56 @@ type GroupEntry =
 
 export class ToolGroupBlock implements Component {
   private readonly items: ToolGroupItem[] = [];
+  private readonly workTimer: ElapsedTimer;
+  private workStatus: WorkStatus = "none";
 
-  constructor(initialItems: readonly ToolGroupItem[] = []) {
+  constructor(initialItems: readonly ToolGroupItem[] = [], now: Clock = Date.now) {
     this.items.push(...initialItems);
+    this.workTimer = new ElapsedTimer(now);
   }
 
   addBlock(item: ToolGroupItem): void {
     this.items.push(item);
+  }
+
+  startWorking(): void {
+    if (this.workStatus === "working") {
+      return;
+    }
+    this.workStatus = "working";
+    this.workTimer.start();
+  }
+
+  settleWorked(): void {
+    if (this.workStatus !== "working") {
+      return;
+    }
+    this.workTimer.stop();
+    this.workStatus = "worked";
+  }
+
+  settleAborted(): void {
+    if (this.workStatus !== "working") {
+      return;
+    }
+    this.workTimer.stop();
+    this.workStatus = "aborted";
+  }
+
+  stopWorkingTimer(): void {
+    this.workTimer.stop();
+  }
+
+  hasActiveWorkingTimer(): boolean {
+    return this.workStatus === "working" && this.workTimer.active;
+  }
+
+  get isWorking(): boolean {
+    return this.workStatus === "working";
+  }
+
+  get isSettled(): boolean {
+    return this.workStatus === "worked" || this.workStatus === "aborted";
   }
 
   getToolCallBlocks(): ToolCallBlock[] {
@@ -80,7 +125,7 @@ export class ToolGroupBlock implements Component {
 
   render(width: number, availableHeight?: number): string[] {
     const entries = buildGroupEntries(this.items);
-    if (entries.length === 0) {
+    if (entries.length === 0 && this.workStatus === "none") {
       return [];
     }
 
@@ -112,6 +157,17 @@ export class ToolGroupBlock implements Component {
     }
     flushHidden();
 
+    if (this.workStatus !== "none") {
+      lines.push(
+        renderWorkFooter(
+          this.workStatus,
+          this.workTimer.elapsedSeconds(),
+          this.workTimer.active,
+          width,
+        ),
+      );
+    }
+
     return lines.map((line) => truncateToWidth(line, width));
   }
 }
@@ -140,14 +196,14 @@ export function appendToolGroupItem(transcript: Transcript, item: ToolGroupItem)
 }
 
 // Skips trailing empty assistant placeholders so back-to-back local and hosted
-// tool turns collapse into one group.
+// tool turns collapse into one group until a segment settles.
 export function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undefined {
   for (let index = transcript.children.length - 1; index >= 0; index -= 1) {
     const child = transcript.children[index];
     if (child instanceof AssistantMessageBlock && !child.hasVisibleContent()) {
       continue;
     }
-    return child instanceof ToolGroupBlock ? child : undefined;
+    return child instanceof ToolGroupBlock && !child.isSettled ? child : undefined;
   }
   return undefined;
 }
@@ -267,8 +323,6 @@ function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
 
   if (state === "failed") {
     lines.push(...renderIndentedDetail(block, width, MAX_DETAIL_PREVIEW_LINES));
-  } else if (state === "running" && block.hasPartialResult()) {
-    lines.push(...renderIndentedDetail(block, width, MAX_DETAIL_PREVIEW_LINES));
   }
 
   return lines;
@@ -330,10 +384,10 @@ function formatEntrySuffix(block: ToolCallBlock, elapsedSeconds: number | undefi
   const parts: string[] = [];
 
   if (block.state === "running") {
-    if (elapsedSeconds !== undefined) {
-      parts.push(color(`${META_SEPARATOR}${elapsedSeconds}s`, tuiTheme.textMuted));
-      parts.push(color(" (Ctrl+O · Esc)", tuiTheme.command));
-    } else {
+    if (elapsedSeconds !== undefined && elapsedSeconds >= 1) {
+      parts.push(
+        color(`${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted),
+      );
       parts.push(color(" (Ctrl+O)", tuiTheme.command));
     }
     return parts.join("");
@@ -420,8 +474,11 @@ function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): str
   const samples = collectClusterSamples(blocks);
   const sampleText = samples ? color(` (${samples})`, tuiTheme.textMuted) : "";
   const elapsedText =
-    activeBlock?.liveElapsedSeconds !== undefined
-      ? color(`${META_SEPARATOR}${activeBlock.liveElapsedSeconds}s`, tuiTheme.textMuted)
+    activeBlock?.liveElapsedSeconds !== undefined && activeBlock.liveElapsedSeconds >= 1
+      ? color(
+          `${META_SEPARATOR}${formatWorkDuration(activeBlock.liveElapsedSeconds)}`,
+          tuiTheme.textMuted,
+        )
       : "";
   const titleColor = activeBlock ? tuiTheme.warning : tuiTheme.success;
   return truncateToWidth(
@@ -587,4 +644,46 @@ function formatDuration(durationMs: number): string {
     return `${Math.round(durationMs)} ms`;
   }
   return `${(durationMs / 1_000).toFixed(1)} s`;
+}
+
+function renderWorkFooter(
+  status: Exclude<WorkStatus, "none">,
+  elapsedSeconds: number,
+  timerActive: boolean,
+  width: number,
+): string {
+  if (status === "working") {
+    const glyph = color("◉", tuiTheme.warning);
+    const label = color("Working", tuiTheme.textSecondary);
+    const elapsed =
+      elapsedSeconds >= 1
+        ? color(`${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted)
+        : "";
+    const hint = timerActive ? color(" (Esc to abort)", tuiTheme.command) : "";
+    return truncateToWidth(`${glyph} ${label}${elapsed}${hint}`, width);
+  }
+
+  if (status === "aborted") {
+    return truncateToWidth(
+      color(`Aborted${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.error),
+      width,
+    );
+  }
+
+  return truncateToWidth(
+    color(`Worked for ${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted),
+    width,
+  );
+}
+
+function formatWorkDuration(seconds: number): string {
+  if (seconds < 1) {
+    return "<1s";
+  }
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`;
 }

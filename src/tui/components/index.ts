@@ -8,8 +8,6 @@ export {
   collectTranscriptToolBlocks,
   findAppendableToolGroup,
   HostedToolBlock,
-  LiveActivityDock,
-  type LiveActivityKind,
   MarkdownBlock,
   TextBlock,
   TodoChecklistBlock,

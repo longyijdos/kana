@@ -3,7 +3,6 @@ import { addModelUsage, type ModelUsage } from "@/core";
 import type { Editor, StatusLineState } from "../components";
 import { formatInteger } from "../render";
 import { calculateContextUsedPercent } from "../utils/context-usage";
-import type { RunPhase } from "./status-phase";
 
 export type StatusProjectionControllerOptions = {
   editor: Editor;
@@ -30,18 +29,10 @@ export class StatusProjectionController {
     if (refreshContext) {
       this.updateContextUsage();
     }
-    this.options.editor.updateStatus({
-      running: false,
-      activeTool: undefined,
-    });
   }
 
-  update(phase: RunPhase, extra: Partial<StatusLineState> = {}): void {
-    this.options.editor.updateStatus({
-      phase,
-      running: this.runActive,
-      ...extra,
-    });
+  update(extra: Partial<StatusLineState> = {}): void {
+    this.options.editor.updateStatus(extra);
   }
 
   recordUsage(usage: ModelUsage | undefined): void {

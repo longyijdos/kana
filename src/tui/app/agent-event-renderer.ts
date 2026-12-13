@@ -4,11 +4,10 @@ import type { KanaTodoStateChange } from "@/kana";
 import {
   AssistantMessageBlock,
   appendToolGroupItem,
+  findAppendableToolGroup,
   HostedToolBlock,
-  type LiveActivityDock,
-  type LiveActivityKind,
-  type StatusLineState,
   TextBlock,
+  ToolGroupBlock,
   type Transcript,
   UserMessageBlock,
 } from "../components";
@@ -16,24 +15,17 @@ import { stripTerminalControlSequences } from "../render";
 import type { Tui } from "../runtime";
 import { tuiTheme } from "../theme";
 import { formatContextCompaction, formatUserMessage } from "./history";
-import {
-  phaseForAgentEndReason,
-  phaseForAssistantMessage,
-  phaseForStopReason,
-  type RunPhase,
-} from "./status-phase";
 import { StreamingTextPresenter } from "./streaming-text-presenter";
 import { ToolCallBlocks } from "./tool-call-blocks";
 
 export type AgentEventRendererOptions = {
   transcript: Transcript;
   tui: Tui;
-  activityDock?: LiveActivityDock;
   hyperlinks?: boolean;
   renderLatex?: boolean;
   renderMermaid?: boolean;
   smoothTextStreaming?: boolean;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
+  updateContextUsedPercent?: (percent: number) => void;
 };
 
 export class AgentEventRenderer {
@@ -41,10 +33,9 @@ export class AgentEventRenderer {
   private readonly textPresenter: StreamingTextPresenter;
   private readonly assistantTextBlocks = new Map<number, AssistantMessageBlock>();
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
+  private activeWorkGroup?: ToolGroupBlock;
   private messageStarted = false;
   private activityTimer?: ReturnType<typeof setInterval>;
-  private readonly activeTools = new Map<string, string>();
-  private toolErrorCount = 0;
 
   constructor(private readonly options: AgentEventRendererOptions) {
     this.toolCallBlocks = new ToolCallBlocks(options.transcript);
@@ -67,9 +58,6 @@ export class AgentEventRenderer {
 
   prepareForToolInteraction(): void {
     this.textPresenter.catchUp();
-    this.setActivity("awaiting_approval");
-    this.updateActivityTimer();
-    this.options.tui.requestRender();
   }
 
   handleTodoStateChange(change: KanaTodoStateChange): void {
@@ -77,52 +65,37 @@ export class AgentEventRenderer {
     this.options.tui.requestRender();
   }
 
+  finishRun(): void {
+    this.textPresenter.flush();
+    this.settleActiveWorkGroup();
+    this.stopActiveTimers();
+  }
+
   resetRun(): void {
     this.textPresenter.flush();
-    this.options.activityDock?.clearActivity();
+    this.settleActiveWorkGroup();
     this.stopActiveTimers();
     this.assistantTextBlocks.clear();
     this.hostedToolBlocks.clear();
     this.messageStarted = false;
     this.toolCallBlocks.clear();
-    this.activeTools.clear();
-    this.toolErrorCount = 0;
   }
 
   handle(event: AgentEvent): void {
     switch (event.type) {
       case "agent_start":
-        this.setActivity("working");
-        this.options.updateStatus("starting");
         break;
       case "agent_end":
-        if (event.reason === "aborted") {
-          this.toolCallBlocks.markPendingCancelled();
-        }
-        this.options.activityDock?.clearActivity();
-        this.stopActiveTimers();
-        this.activeTools.clear();
-        if (event.errorMessage !== undefined) {
-          this.options.transcript.addChild(
-            new TextBlock(stripTerminalControlSequences(event.errorMessage), {
-              color: tuiTheme.error,
-            }),
-          );
-        }
-        this.options.updateStatus(phaseForAgentEndReason(event.reason), {
-          activeTool: undefined,
-        });
+        this.handleAgentEnd(event);
         break;
       case "turn_start":
-        this.activeTools.clear();
-        this.toolErrorCount = 0;
         this.textPresenter.flush();
-        this.setActivity("working");
-        this.options.updateStatus("working");
+        this.ensureActiveWorkGroup();
         break;
       case "turn_end":
         break;
       case "turn_input":
+        this.settleActiveWorkGroup();
         this.options.transcript.addChild(
           event.message.provenance.kind === "user_input"
             ? new UserMessageBlock(event.message)
@@ -130,26 +103,25 @@ export class AgentEventRenderer {
         );
         break;
       case "context_compaction_start":
-        this.setActivity("compacting");
-        this.options.updateStatus("compacting");
         break;
       case "context_compacted":
+        if (event.reason !== "manual") {
+          this.settleActiveWorkGroup();
+        }
         this.options.transcript.addChild(
           new TextBlock(formatContextCompaction(event.beforeTokens, event.estimatedAfterTokens), {
             color: tuiTheme.textMuted,
           }),
         );
-        if (event.reason === "manual") {
-          this.options.activityDock?.clearActivity();
-        } else {
-          this.setActivity("working");
-        }
-        this.options.updateStatus(event.reason === "manual" ? "done" : "working", {
-          contextUsedPercent: Math.min(
+        this.options.updateContextUsedPercent?.(
+          Math.min(
             100,
             Math.max(0, Math.round((event.estimatedAfterTokens / event.contextLimit) * 100)),
           ),
-        });
+        );
+        if (event.reason !== "manual") {
+          this.ensureActiveWorkGroup();
+        }
         break;
       case "message_start":
         this.handleAssistantStart(event.message);
@@ -167,15 +139,12 @@ export class AgentEventRenderer {
       case "tool_execution_update":
         if (event.parentToolCallId !== undefined) return;
         this.toolCallBlocks.updatePartialResult(event.toolCallId, event.partialResult);
-        this.updateToolStatus();
         break;
       case "tool_execution_pause":
         this.toolCallBlocks.pauseTimer(event.toolCallId);
-        this.setActivity("awaiting_approval");
         break;
       case "tool_execution_resume":
         this.toolCallBlocks.resumeTimer(event.toolCallId);
-        this.updateToolStatus();
         break;
       case "tool_execution_end":
         if (event.parentToolCallId !== undefined) return;
@@ -186,9 +155,6 @@ export class AgentEventRenderer {
           event.durationMs,
           event.cancelled,
         );
-        this.activeTools.delete(event.toolCallId);
-        this.toolErrorCount += event.isError && !event.cancelled ? 1 : 0;
-        this.updateToolStatus();
         break;
     }
 
@@ -196,12 +162,48 @@ export class AgentEventRenderer {
     this.options.tui.requestRender();
   }
 
+  private handleAgentEnd(event: Extract<AgentEvent, { type: "agent_end" }>): void {
+    this.textPresenter.flush();
+    if (event.reason === "aborted") {
+      this.toolCallBlocks.markPendingCancelled();
+      if (this.activeWorkGroup?.isWorking) {
+        this.activeWorkGroup.settleAborted();
+        this.activeWorkGroup = undefined;
+      } else {
+        this.options.transcript.addChild(new TextBlock("Aborted.", { color: tuiTheme.error }));
+      }
+    } else {
+      this.settleActiveWorkGroup();
+    }
+
+    this.stopActiveTimers();
+
+    if (event.errorMessage !== undefined) {
+      this.options.transcript.addChild(
+        new TextBlock(stripTerminalControlSequences(event.errorMessage), {
+          color: tuiTheme.error,
+        }),
+      );
+    } else if (event.reason === "length") {
+      this.options.transcript.addChild(
+        new TextBlock("Stopped · reached output length limit.", {
+          color: tuiTheme.error,
+        }),
+      );
+    } else if (event.reason === "turn_limit") {
+      this.options.transcript.addChild(
+        new TextBlock("Stopped · reached turn limit.", {
+          color: tuiTheme.error,
+        }),
+      );
+    }
+  }
+
   private handleAssistantStart(message: AssistantMessage): void {
     this.textPresenter.flush();
     this.messageStarted = true;
     this.textPresenter.start(message);
-    this.setActivity("working");
-    this.options.updateStatus("working");
+    this.ensureActiveWorkGroup();
   }
 
   private handleAssistantUpdate(event: Extract<AgentEvent, { type: "message_update" }>): void {
@@ -217,34 +219,45 @@ export class AgentEventRenderer {
       this.textPresenter.catchUp();
     }
     const hasToolCalls = this.toolCallBlocks.createOrUpdateFromMessage(event.message);
-    const phase = phaseForAssistantMessage(event.message);
-    if (hasToolCalls && this.activeTools.size === 0) {
-      this.setActivity("preparing_tools");
-    } else if (phase === "searching") {
-      this.setActivity("searching");
-    } else if (phase === "responding") {
-      this.setActivity("responding");
-    } else if (this.activeTools.size === 0) {
-      this.setActivity("working");
+    if (hasToolCalls && this.assistantTextBlocks.size > 0) {
+      this.ensureActiveWorkGroup();
     }
-    this.options.updateStatus(phase);
   }
 
   private handleAssistantEnd(message: AssistantMessage): void {
-    if (this.activeTools.size === 0) {
-      this.options.activityDock?.stopTimer();
-    }
     this.textPresenter.finish(message, message.stopReason === "toolUse");
-    this.options.updateStatus(phaseForStopReason(message.stopReason));
   }
 
-  private setActivity(kind: LiveActivityKind, detail?: string): void {
-    this.options.activityDock?.setActivity(kind, detail);
+  private ensureActiveWorkGroup(): ToolGroupBlock {
+    if (this.activeWorkGroup && !this.activeWorkGroup.isSettled) {
+      return this.activeWorkGroup;
+    }
+
+    const existing = findAppendableToolGroup(this.options.transcript);
+    if (existing) {
+      existing.startWorking();
+      this.activeWorkGroup = existing;
+      return existing;
+    }
+
+    const created = new ToolGroupBlock([], Date.now);
+    created.startWorking();
+    this.options.transcript.addChild(created);
+    this.activeWorkGroup = created;
+    return created;
+  }
+
+  private settleActiveWorkGroup(): void {
+    if (!this.activeWorkGroup) {
+      return;
+    }
+    this.activeWorkGroup.settleWorked();
+    this.activeWorkGroup = undefined;
   }
 
   private updateActivityTimer(): void {
     const hasActiveActivity =
-      this.options.activityDock?.hasActiveTimer() === true ||
+      this.activeWorkGroup?.hasActiveWorkingTimer() === true ||
       this.hasActiveHostedTools() ||
       this.toolCallBlocks.hasActiveTimers();
 
@@ -256,7 +269,7 @@ export class AgentEventRenderer {
   }
 
   private stopActiveTimers(): void {
-    this.options.activityDock?.stopTimer();
+    this.activeWorkGroup?.stopWorkingTimer();
     this.stopHostedToolTimers();
     this.toolCallBlocks.stopTimers();
     this.stopActivityTimer();
@@ -277,6 +290,7 @@ export class AgentEventRenderer {
         if (block) {
           block.update(content);
         } else {
+          this.ensureActiveWorkGroup();
           block = new HostedToolBlock(content, Date.now);
           this.hostedToolBlocks.set(content.id, block);
           appendToolGroupItem(this.options.transcript, block);
@@ -287,6 +301,8 @@ export class AgentEventRenderer {
       if (content.type === "text" && content.text.trim()) {
         let block = this.assistantTextBlocks.get(index);
         if (!block) {
+          // Visible reply text closes the preceding work segment in place.
+          this.settleActiveWorkGroup();
           block = this.createAssistantBlock();
           this.options.transcript.addChild(block);
           this.assistantTextBlocks.set(index, block);
@@ -321,28 +337,7 @@ export class AgentEventRenderer {
 
   private handleToolStart(toolCallId: string, toolName: string, args: unknown): void {
     this.textPresenter.catchUp();
+    this.ensureActiveWorkGroup();
     this.toolCallBlocks.markStarted(toolCallId, toolName, args);
-    this.activeTools.set(toolCallId, toolName);
-    this.updateToolStatus();
   }
-
-  private updateToolStatus(): void {
-    const activeTool = formatActiveTools(this.activeTools);
-    if (activeTool) {
-      this.setActivity("running_tools", activeTool);
-    } else {
-      this.setActivity("working");
-    }
-    this.options.updateStatus(this.toolErrorCount > 0 ? "error" : "tool", {
-      activeTool,
-    });
-  }
-}
-
-function formatActiveTools(activeTools: ReadonlyMap<string, string>): string | undefined {
-  const names = [...activeTools.values()];
-  if (names.length === 0) {
-    return undefined;
-  }
-  return names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
 }

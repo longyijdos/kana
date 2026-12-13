@@ -11,18 +11,15 @@ const BOTTOM_HEIGHT_TIERS = [
 export type AppLayoutOptions = {
   main: Component;
   bottom: Component;
-  dock?: Component;
 };
 
 export class AppLayout implements Component {
   private main: Component;
   private bottom: Component;
-  private dock?: Component;
 
   constructor(options: AppLayoutOptions) {
     this.main = options.main;
     this.bottom = options.bottom;
-    this.dock = options.dock;
   }
 
   showMain(component: Component): void {
@@ -49,20 +46,11 @@ export class AppLayout implements Component {
         ? undefined
         : Math.max(0, Math.floor(availableHeight) - bottomHeight);
     const mainLines = this.main.render(width, mainHeight);
-    const dockLines = this.dock?.render(width, resolveDockHeight(mainHeight)) ?? [];
     const bottomLines = this.bottom.render(width, bottomContentHeight);
-    const upperLines = [...mainLines];
-
-    if (dockLines.length > 0) {
-      if (upperLines.length > 0) {
-        upperLines.push("");
-      }
-      upperLines.push(...dockLines);
-    }
 
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
     return [
-      ...upperLines,
+      ...mainLines,
       renderRule(width),
       ...bottomLines,
       ...Array.from({ length: Math.max(0, bottomContentHeight - bottomLines.length) }, () => ""),
@@ -71,7 +59,6 @@ export class AppLayout implements Component {
 
   invalidate(): void {
     invalidateComponent(this.main);
-    invalidateComponent(this.dock);
     invalidateComponent(this.bottom);
   }
 }
@@ -93,19 +80,4 @@ function resolveBottomHeight(availableHeight: number | undefined): number {
   // Below the smallest tier, reserve the terminal for bottom and let the
   // active component choose its compact rendering strategy.
   return tier?.bottomHeight ?? terminalHeight;
-}
-
-// Keep the pinned dock bounded relative to remaining transcript height so
-// short terminals never push active tool rows into scrollback.
-function resolveDockHeight(mainHeight: number | undefined): number | undefined {
-  if (mainHeight === undefined) {
-    return undefined;
-  }
-  if (mainHeight <= 4) {
-    return 0;
-  }
-  if (mainHeight <= 9) {
-    return 1;
-  }
-  return Math.min(6, Math.max(3, Math.floor(mainHeight / 2)));
 }

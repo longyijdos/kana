@@ -2,7 +2,6 @@ import { formatError } from "@/utils";
 import { TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
 import { tuiTheme } from "../theme";
-import type { RunPhase } from "./status-phase";
 
 export type McpLoadResult = {
   status?: string;
@@ -17,7 +16,6 @@ export type McpLifecycleControllerOptions = {
   isStopping: () => boolean;
   onMcpChanged: () => void;
   onReady: () => void;
-  updateStatus: (phase: RunPhase) => void;
   focusEditor: () => void;
   clearFocus: () => void;
 };
@@ -72,7 +70,6 @@ export class McpLifecycleController {
         this.endLoading(loadingOperation);
         this.renderResult(result);
         this.options.onMcpChanged();
-        this.options.updateStatus("idle");
         this.options.focusEditor();
         this.options.tui.requestRender();
         this.options.onReady();
@@ -89,7 +86,6 @@ export class McpLifecycleController {
               color: tuiTheme.error,
             }),
           );
-          this.options.updateStatus("error");
           this.options.focusEditor();
           this.options.tui.requestRender();
         }
@@ -123,7 +119,6 @@ export class McpLifecycleController {
 
       this.renderResult(result);
       this.options.onMcpChanged();
-      this.options.updateStatus("idle");
       this.options.focusEditor();
       this.options.tui.requestRender();
     } catch (error) {
@@ -143,7 +138,6 @@ export class McpLifecycleController {
       // Runtime failure clears the registry. Recreate the idle Agent so its
       // gateways cannot retain the manager that was just closed.
       this.options.onMcpChanged();
-      this.options.updateStatus("error");
       this.options.focusEditor();
       this.options.tui.requestRender();
     } finally {
@@ -161,7 +155,6 @@ export class McpLifecycleController {
     const loadingOperation = Symbol("mcp-loading");
     this.loadingOperation = loadingOperation;
     this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.textMuted }));
-    this.options.updateStatus("starting");
     this.options.clearFocus();
     this.options.tui.requestRender();
     return loadingOperation;
@@ -206,7 +199,6 @@ export class McpLifecycleController {
     }
     this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.textMuted }));
     this.options.onMcpChanged();
-    this.options.updateStatus("idle");
     this.options.focusEditor();
     this.options.tui.requestRender();
     this.options.onReady();

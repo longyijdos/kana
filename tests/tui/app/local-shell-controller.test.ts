@@ -37,7 +37,6 @@ describe("local shell controller", () => {
       tui: new Tui(new FakeTerminal()),
       onRunStart() {},
       onRunEnd() {},
-      updateStatus() {},
     });
 
     await controller.submit("printf local-shell");

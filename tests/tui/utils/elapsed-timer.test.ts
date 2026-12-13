@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LiveActivityDock, ToolCallBlock } from "../../../src/tui/components";
+import { ToolCallBlock, ToolGroupBlock } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import { ElapsedTimer } from "../../../src/tui/utils/elapsed-timer";
 
@@ -38,24 +38,21 @@ describe("tui elapsed timer", () => {
     expect(timer.elapsedSeconds()).toBe(3);
   });
 
-  test("updates live activity dock elapsed seconds and freezes when stopped", () => {
+  test("tracks Working elapsed seconds on ToolGroupBlock and settles in place", () => {
     let now = 0;
-    const dock = new LiveActivityDock(() => now);
-    dock.setActivity("working");
+    const group = new ToolGroupBlock([], () => now);
+    group.startWorking();
 
-    expect(stripAnsi(dock.render(80)[0] ?? "")).toBe("◉ Working · 0s (Esc to abort)");
+    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
 
     now = 2_000;
-    expect(stripAnsi(dock.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
+    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
 
-    dock.setActivity("preparing_tools");
-    expect(stripAnsi(dock.render(80)[0] ?? "")).toBe("◉ Preparing tools · 0s (Esc to abort)");
-
-    now = 5_000;
-    dock.stopTimer();
-    now = 10_000;
-    expect(stripAnsi(dock.render(80)[0] ?? "")).toBe("◉ Preparing tools · 3s");
-    expect(dock.hasActiveTimer()).toBe(false);
+    now = 65_000;
+    group.settleWorked();
+    now = 90_000;
+    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("Worked for 1m 5s");
+    expect(group.hasActiveWorkingTimer()).toBe(false);
   });
 
   test("tracks tool execution time independently on ToolCallBlock", () => {

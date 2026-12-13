@@ -2,12 +2,8 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { type AssistantMessage, createMessageIdentity, type UserMessage } from "../../../src/core";
 import { AgentEventRenderer } from "../../../src/tui/app/agent-event-renderer";
 import { AppLayout } from "../../../src/tui/app/app-layout";
-import type { RunPhase } from "../../../src/tui/app/status-phase";
 import {
   collectTranscriptToolBlocks,
-  LiveActivityDock,
-  type StatusLineState,
-  type Transcript,
   Transcript as TranscriptComponent,
 } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
@@ -42,7 +38,6 @@ describe("AgentEventRenderer", () => {
       const renderer = new AgentEventRenderer({
         transcript,
         tui: { requestRender() {} } as unknown as Tui,
-        updateStatus() {},
       });
 
       renderer.handle({ type: "turn_input", message });
@@ -53,14 +48,12 @@ describe("AgentEventRenderer", () => {
     },
   );
 
-  test("appends one provider error after partial assistant output", () => {
+  test("appends one provider error after partial assistant output while keeping Worked intact", () => {
     const transcript = new TranscriptComponent();
-    const phases: RunPhase[] = [];
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
       smoothTextStreaming: false,
-      updateStatus: (phase) => phases.push(phase),
     });
     const message: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
@@ -84,24 +77,53 @@ describe("AgentEventRenderer", () => {
     });
 
     const rendered = transcript.render(80);
-    expect(rendered.map(stripAnsi)).toEqual(["Partial response", "", errorMessage]);
+    expect(rendered.map(stripAnsi)).toEqual([
+      "Worked for <1s",
+      "",
+      "Partial response",
+      "",
+      errorMessage,
+    ]);
     expect(rendered.at(-1)).toContain(`\x1b[38;2;${tuiTheme.error.join(";")}m`);
     expect(rendered.at(-1)).not.toContain("\x1b[2J");
-    expect(phases.at(-1)).toBe("error");
+  });
+
+  test("settles active Working to Worked before appending a provider error", () => {
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
+
+    try {
+      renderer.handle({ type: "turn_start", turn: 1 });
+      now = 3_000;
+      renderer.handle({
+        type: "agent_end",
+        reason: "error",
+        messages: [],
+        errorMessage: "Provider timeout",
+      });
+
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Worked for 3s",
+        "",
+        "Provider timeout",
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("renders manual context compaction as a persistent transcript marker", () => {
     const transcript = new TranscriptComponent();
-    const statuses: Array<{ phase: RunPhase; contextUsedPercent?: number }> = [];
+    const percents: number[] = [];
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
-      updateStatus: (phase, extra = {}) => {
-        statuses.push({
-          phase,
-          contextUsedPercent: extra.contextUsedPercent,
-        });
-      },
+      updateContextUsedPercent: (percent) => percents.push(percent),
     });
 
     renderer.handle({
@@ -122,22 +144,16 @@ describe("AgentEventRenderer", () => {
     expect(stripAnsi(transcript.render(80).join("\n"))).toContain(
       "Context compacted · 60.8k → ~14.8k tokens",
     );
-    expect(statuses).toEqual([
-      { phase: "compacting", contextUsedPercent: undefined },
-      { phase: "done", contextUsedPercent: 15 },
-    ]);
+    expect(percents).toEqual([15]);
   });
 
   test("preserves LaTeX source for live assistant text when rendering is disabled", () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
+      tui: { requestRender() {} } as unknown as Tui,
       renderLatex: false,
       smoothTextStreaming: false,
-      updateStatus() {},
     });
     const message: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
@@ -160,7 +176,7 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(transcript.render(80).map(stripAnsi)).toEqual(["Result $x^2$"]);
+    expect(transcript.render(80).map(stripAnsi)).toEqual(["Worked for <1s", "", "Result $x^2$"]);
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
@@ -168,12 +184,9 @@ describe("AgentEventRenderer", () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
+      tui: { requestRender() {} } as unknown as Tui,
       renderMermaid: false,
       smoothTextStreaming: false,
-      updateStatus() {},
     });
     const text = ["```mermaid", "flowchart LR", "  A --> B", "```"].join("\n");
     const message: AssistantMessage = {
@@ -197,20 +210,20 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(transcript.render(80).map(stripAnsi)).toEqual(["    flowchart LR", "      A --> B"]);
+    expect(transcript.render(80).map(stripAnsi)).toEqual([
+      "Worked for <1s",
+      "",
+      "    flowchart LR",
+      "      A --> B",
+    ]);
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("catches up buffered text before showing a tool call", () => {
+  test("catches up buffered text and starts a fresh Working segment when a tool call follows", () => {
     const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
-      activityDock,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus() {},
+      tui: { requestRender() {} } as unknown as Tui,
     });
     const text = "buffered assistant text ".repeat(8).trim();
     const textMessage: AssistantMessage = {
@@ -244,7 +257,7 @@ describe("AgentEventRenderer", () => {
         snapshot: textMessage,
       },
     });
-    expect(stripAnsi(transcript.children[0]?.render(500).join("") ?? "")).not.toBe(text);
+    expect(stripAnsi(transcript.children[1]?.render(500).join("") ?? "")).not.toBe(text);
 
     renderer.handle({
       type: "message_update",
@@ -256,165 +269,106 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(stripAnsi(transcript.children[0]?.render(500).join("") ?? "")).toBe(text);
-    expect(transcript.children).toHaveLength(1);
-    expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe(
-      "◉ Preparing tools · 0s (Esc to abort)",
-    );
+    expect(stripAnsi(transcript.children[0]?.render(80)[0] ?? "")).toBe("Worked for <1s");
+    expect(stripAnsi(transcript.children[1]?.render(500).join("") ?? "")).toBe(text);
+    expect(stripAnsi(transcript.children[2]?.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("aggregates streamed tool preparation in the dock until individual tools start", () => {
-    const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock();
-    const renderer = new AgentEventRenderer({
-      transcript,
-      activityDock,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus() {},
-    });
-    const firstToolCall = {
-      type: "tool_call" as const,
-      id: "call-read",
-      name: "read",
-      args: { path: "src/tools/read.ts" },
-    };
-    const secondToolCall = {
-      type: "tool_call" as const,
-      id: "call-grep",
-      name: "grep",
-      args: { pattern: "ToolCallBlock", path: "src" },
-    };
-    const firstMessage: AssistantMessage = {
-      ...messageIdentityForTest("assistant"),
-      role: "assistant",
-      content: [firstToolCall],
-    };
-    const completeMessage: AssistantMessage = {
-      ...messageIdentityForTest("assistant"),
-      role: "assistant",
-      content: [firstToolCall, secondToolCall],
-    };
-
-    renderer.handle({
-      type: "message_start",
-      message: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-    });
-    renderer.handle({
-      type: "message_update",
-      message: firstMessage,
-      assistantMessageEvent: {
-        type: "toolcall_start",
-        contentIndex: 0,
-        snapshot: firstMessage,
-      },
-    });
-    renderer.handle({
-      type: "message_update",
-      message: completeMessage,
-      assistantMessageEvent: {
-        type: "toolcall_start",
-        contentIndex: 1,
-        snapshot: completeMessage,
-      },
-    });
-
-    expect(transcript.children).toHaveLength(0);
-    expect(stripAnsi(activityDock.render(120).join("\n"))).toContain("◉ Preparing tools · 0s");
-    expect(stripAnsi(transcript.render(120).join("\n"))).not.toContain("src/tools/read.ts");
-
-    renderer.handle({
-      type: "message_end",
-      message: { ...completeMessage, stopReason: "toolUse" },
-    });
-    renderer.handle({
-      type: "tool_execution_start",
-      toolCallId: firstToolCall.id,
-      toolName: firstToolCall.name,
-      args: firstToolCall.args,
-    });
-
-    expect(transcript.children).toHaveLength(1);
-    expect(stripAnsi(activityDock.render(120).join("\n"))).toContain("◉ Running read · 0s");
-    expect(stripAnsi(transcript.render(120).join("\n"))).toContain("src/tools/read.ts");
-
-    renderer.handle({
-      type: "tool_execution_start",
-      toolCallId: secondToolCall.id,
-      toolName: secondToolCall.name,
-      args: secondToolCall.args,
-    });
-    expect(transcript.children).toHaveLength(1);
-    expect(collectTranscriptToolBlocks(transcript)).toHaveLength(2);
-
-    renderer.handle(toolEnd(firstToolCall.id, firstToolCall.name, false));
-    renderer.handle(toolEnd(secondToolCall.id, secondToolCall.name, false));
-    renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
-  });
-
-  test("keeps parallel tools aggregated until all finish and retains error status", () => {
-    const statuses: Array<{ phase: RunPhase; activeTool?: string }> = [];
-    const renderer = new AgentEventRenderer({
-      transcript: new TranscriptComponent() as Transcript,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus: (phase, extra: Partial<StatusLineState> = {}) => {
-        statuses.push({
-          phase,
-          activeTool: extra.activeTool,
-        });
-      },
-    });
-
-    renderer.handle(toolStart("call-1", "read"));
-    renderer.handle(toolStart("call-2", "read"));
-    renderer.handle(toolStart("call-3", "grep"));
-
-    expect(statuses.at(-1)).toEqual({
-      phase: "tool",
-      activeTool: "read +2",
-    });
-
-    renderer.handle(toolEnd("call-2", "read", true));
-
-    expect(statuses.at(-1)).toEqual({
-      phase: "error",
-      activeTool: "read +1",
-    });
-
-    renderer.handle(toolEnd("call-1", "read", false));
-    expect(statuses.at(-1)).toEqual({
-      phase: "error",
-      activeTool: "grep",
-    });
-
-    renderer.handle(toolEnd("call-3", "grep", false));
-    expect(statuses.at(-1)).toEqual({
-      phase: "error",
-      activeTool: undefined,
-    });
-
-    renderer.handle({
-      type: "agent_end",
-      reason: "stop",
-      messages: [],
-    });
-  });
-
-  test("resumes run_code elapsed time and status after nested approval", () => {
+  test("keeps tools above the Working footer and settles each pre-reply work segment separately", () => {
     let now = 0;
     const clock = spyOn(Date, "now").mockImplementation(() => now);
     const transcript = new TranscriptComponent();
-    let activeTool: string | undefined;
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
-      updateStatus: (_phase, extra = {}) => {
-        activeTool = extra.activeTool;
-      },
+      smoothTextStreaming: false,
+    });
+
+    try {
+      // Segment 1: read + edit across two turns, then assistant reply 1.
+      renderer.handle({ type: "turn_start", turn: 1 });
+      renderer.handle(toolStart("c-read", "read", { path: "src/a.ts" }));
+      now = 2_000;
+      renderer.handle(toolEnd("c-read", "read", false));
+      renderer.handle({ type: "turn_start", turn: 2 });
+      renderer.handle(toolStart("c-edit", "edit", { path: "src/a.ts" }));
+      now = 5_000;
+      renderer.handle(toolEnd("c-edit", "edit", false));
+
+      expect(transcript.render(100).map(stripAnsi)).toEqual([
+        "◆ Read src/a.ts",
+        "◆ Edited src/a.ts",
+        "◉ Working · 5s (Esc to abort)",
+      ]);
+
+      const firstReply: AssistantMessage = {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "text", text: "First step done." }],
+      };
+      renderer.handle({ type: "message_start", message: { ...firstReply, content: [] } });
+      renderer.handle({
+        type: "message_update",
+        message: firstReply,
+        assistantMessageEvent: {
+          type: "text_delta",
+          contentIndex: 0,
+          delta: "First step done.",
+          snapshot: firstReply,
+        },
+      });
+      renderer.handle({ type: "message_end", message: { ...firstReply, stopReason: "toolUse" } });
+
+      // Segment 2: shell test, then assistant reply 2.
+      renderer.handle({ type: "turn_start", turn: 3 });
+      renderer.handle(toolStart("c-shell", "shell", { command: "bun test" }));
+      now = 8_000;
+      renderer.handle(toolEnd("c-shell", "shell", false));
+
+      const secondReply: AssistantMessage = {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "text", text: "All tests pass." }],
+      };
+      renderer.handle({ type: "message_start", message: { ...secondReply, content: [] } });
+      renderer.handle({
+        type: "message_update",
+        message: secondReply,
+        assistantMessageEvent: {
+          type: "text_delta",
+          contentIndex: 0,
+          delta: "All tests pass.",
+          snapshot: secondReply,
+        },
+      });
+      renderer.handle({ type: "message_end", message: { ...secondReply, stopReason: "stop" } });
+      renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+
+      expect(transcript.render(100).map(stripAnsi)).toEqual([
+        "◆ Read src/a.ts",
+        "◆ Edited src/a.ts",
+        "Worked for 5s",
+        "",
+        "First step done.",
+        "",
+        "◆ Ran bun test",
+        "Worked for 3s",
+        "",
+        "All tests pass.",
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("resumes run_code elapsed time after nested approval", () => {
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
     });
     const pause = {
       type: "tool_execution_pause" as const,
@@ -426,23 +380,20 @@ describe("AgentEventRenderer", () => {
       renderer.handle(toolStart("outer", "run_code"));
       now = 2_000;
       renderer.handle(pause);
-      activeTool = "shell";
       now = 15_000;
-      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 2s (Ctrl+O · Esc)");
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 2s (Ctrl+O)");
       renderer.handle({ ...pause, type: "tool_execution_resume" });
-      expect(activeTool).toBe("run_code");
       now = 16_000;
-      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 3s (Ctrl+O · Esc)");
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 3s (Ctrl+O)");
       renderer.handle(pause);
       now = 30_000;
-      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 3s (Ctrl+O · Esc)");
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 3s (Ctrl+O)");
       renderer.handle({ ...toolEnd("outer", "run_code", false), durationMs: 3_200 });
       const completed = transcript.render(80);
       expect(stripAnsi(completed[0]!)).toContain("3.2 s");
       renderer.handle({ ...pause, type: "tool_execution_resume" });
       now = 60_000;
-      expect(transcript.render(80)).toEqual(completed);
-      expect(activeTool).toBeUndefined();
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe(stripAnsi(completed[0]!));
       expect(transcript.children).toHaveLength(1);
     } finally {
       renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
@@ -450,13 +401,11 @@ describe("AgentEventRenderer", () => {
     }
   });
 
-  test("hides nested tool events without changing the outer block or error status", () => {
+  test("hides nested tool events without changing the outer block", () => {
     const transcript = new TranscriptComponent();
-    const statuses: Array<{ phase: RunPhase; activeTool?: string }> = [];
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
-      updateStatus: (phase, extra = {}) => statuses.push({ phase, activeTool: extra.activeTool }),
     });
     renderer.handle(toolStart("outer", "run_code"));
     renderer.handle({ ...toolStart("inner", "read"), parentToolCallId: "outer" });
@@ -470,7 +419,6 @@ describe("AgentEventRenderer", () => {
     });
     renderer.handle({ ...toolEnd("inner", "read", true), parentToolCallId: "outer" });
     expect(transcript.children).toHaveLength(1);
-    expect(statuses).toEqual([{ phase: "tool", activeTool: "run_code" }]);
     expect(stripAnsi(transcript.render(80).join("\n"))).not.toContain("hidden partial output");
 
     renderer.handle(toolEnd("outer", "run_code", false));
@@ -478,7 +426,6 @@ describe("AgentEventRenderer", () => {
     renderer.handle({ ...toolStart("late", "shell"), parentToolCallId: "outer" });
     renderer.handle({ ...toolEnd("late", "shell", true), parentToolCallId: "outer" });
     expect(transcript.render(80)).toEqual(completed);
-    expect(statuses.at(-1)).toEqual({ phase: "tool", activeTool: undefined });
 
     renderer.handle(toolStart("direct", "read"));
     renderer.handle(toolEnd("direct", "read", false));
@@ -487,15 +434,11 @@ describe("AgentEventRenderer", () => {
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("renders hosted web search as provider activity without a local tool block", () => {
+  test("renders hosted web search alongside local tools inside one ToolGroupBlock", () => {
     const transcript = new TranscriptComponent();
-    const statuses: RunPhase[] = [];
     const renderer = new AgentEventRenderer({
       transcript,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus: (phase) => statuses.push(phase),
+      tui: { requestRender() {} } as unknown as Tui,
     });
     const searchingMessage: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
@@ -524,7 +467,6 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(statuses.at(-1)).toBe("searching");
     expect(transcript.children).toHaveLength(1);
     expect(stripAnsi(transcript.render(100).join("\n"))).toContain("◆ Searching the web");
 
@@ -550,34 +492,26 @@ describe("AgentEventRenderer", () => {
         ],
       },
     });
-    renderer.handle({
-      type: "tool_execution_start",
-      toolCallId: "call-local-read",
-      toolName: "read",
-      args: { path: "src/app.ts" },
-    });
+    renderer.handle(toolStart("call-local-read", "read", { path: "src/app.ts" }));
     renderer.handle(toolEnd("call-local-read", "read", false));
+    renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
 
     expect(transcript.children).toHaveLength(1);
     expect(transcript.render(100).map(stripAnsi)).toEqual([
       "◆ Searched the web · kana tui",
       "◆ Read src/app.ts",
+      "Worked for <1s",
     ]);
     expect(collectTranscriptToolBlocks(transcript)).toHaveLength(1);
-
-    renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("stops an unfinished hosted tool timer when the Agent publishes cancellation", () => {
+  test("stops an unfinished hosted tool timer and settles Working to Aborted on cancellation", () => {
     let now = 0;
     const dateNow = spyOn(Date, "now").mockImplementation(() => now);
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus() {},
+      tui: { requestRender() {} } as unknown as Tui,
     });
     const searchingMessage: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
@@ -619,81 +553,80 @@ describe("AgentEventRenderer", () => {
         "◆ Searching the web (2s) (Esc to abort)",
       );
 
-      renderer.handle({
-        type: "message_end",
-        message: cancelledMessage,
-      });
+      renderer.handle({ type: "message_end", message: cancelledMessage });
       renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
       now = 7_000;
 
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◆ Web search stopped");
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "◆ Web search stopped",
+        "Aborted · 2s",
+      ]);
     } finally {
-      renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
       dateNow.mockRestore();
     }
   });
 
-  test("clears dock preparation without materializing transcript calls when aborted", () => {
+  test("appends Aborted after partial streaming text when aborted mid-reply", () => {
     const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
-      activityDock,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus() {},
+      tui: { requestRender() {} } as unknown as Tui,
+      smoothTextStreaming: false,
     });
-    const toolCall = {
-      type: "tool_call" as const,
-      id: "call-preparing-aborted",
-      name: "edit",
-      args: {
-        path: "src/app.ts",
-      },
-    };
-    const message: AssistantMessage = {
+    const reply: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
       role: "assistant",
-      content: [toolCall],
+      content: [{ type: "text", text: "Halfway through..." }],
     };
 
-    renderer.handle({
-      type: "message_start",
-      message: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-    });
+    renderer.handle({ type: "message_start", message: { ...reply, content: [] } });
     renderer.handle({
       type: "message_update",
-      message,
+      message: reply,
       assistantMessageEvent: {
-        type: "toolcall_start",
+        type: "text_delta",
         contentIndex: 0,
-        snapshot: message,
+        delta: "Halfway through...",
+        snapshot: reply,
       },
     });
-    renderer.handle({ type: "message_end", message: { ...message, stopReason: "aborted" } });
+    renderer.handle({ type: "message_end", message: { ...reply, stopReason: "aborted" } });
     renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
 
-    expect(transcript.render(80)).toEqual([]);
-    expect(transcript.children).toHaveLength(0);
-    expect(activityDock.render(80)).toEqual([]);
+    expect(transcript.render(80).map(stripAnsi)).toEqual([
+      "Worked for <1s",
+      "",
+      "Halfway through...",
+      "",
+      "Aborted.",
+    ]);
   });
 
-  test("starts one working timer in the dock at turn start and keeps it through adjacent thinking items", () => {
+  test("renders concise transcript notices for length and turn_limit terminal reasons", () => {
+    for (const [reason, expected] of [
+      ["length", "Stopped · reached output length limit."],
+      ["turn_limit", "Stopped · reached turn limit."],
+    ] as const) {
+      const transcript = new TranscriptComponent();
+      const renderer = new AgentEventRenderer({
+        transcript,
+        tui: { requestRender() {} } as unknown as Tui,
+      });
+
+      renderer.handle({ type: "turn_start", turn: 1 });
+      renderer.handle({ type: "agent_end", reason, messages: [] });
+
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["Worked for <1s", "", expected]);
+    }
+  });
+
+  test("starts one Working timer at turn start and keeps it through adjacent thinking and tool streaming", () => {
     let now = 0;
     const dateNow = spyOn(Date, "now").mockImplementation(() => now);
     const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock(() => now);
-    const phases: RunPhase[] = [];
     const renderer = new AgentEventRenderer({
       transcript,
-      activityDock,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus(phase) {
-        phases.push(phase);
-      },
+      tui: { requestRender() {} } as unknown as Tui,
     });
     const firstThinking: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
@@ -719,9 +652,7 @@ describe("AgentEventRenderer", () => {
 
     try {
       renderer.handle({ type: "turn_start", turn: 1 });
-      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe("◉ Working · 0s (Esc to abort)");
-      expect(transcript.children).toHaveLength(0);
-      expect(phases.at(-1)).toBe("working");
+      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
 
       renderer.handle({
         type: "message_start",
@@ -748,7 +679,7 @@ describe("AgentEventRenderer", () => {
           snapshot: firstThinking,
         },
       });
-      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
+      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
 
       now = 3_000;
       renderer.handle({
@@ -760,8 +691,9 @@ describe("AgentEventRenderer", () => {
           snapshot: adjacentThinking,
         },
       });
-      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe("◉ Working · 3s (Esc to abort)");
+      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 3s (Esc to abort)");
 
+      now = 4_000;
       renderer.handle({
         type: "message_update",
         message: toolMessage,
@@ -771,89 +703,19 @@ describe("AgentEventRenderer", () => {
           snapshot: toolMessage,
         },
       });
-      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe(
-        "◉ Preparing tools · 0s (Esc to abort)",
-      );
-      expect(transcript.children).toHaveLength(0);
+      expect(transcript.children).toHaveLength(1);
+      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 4s (Esc to abort)");
     } finally {
       renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
       dateNow.mockRestore();
     }
   });
 
-  test("switches the dock to awaiting approval in place without altering transcript height", () => {
-    const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock();
-    const renderer = new AgentEventRenderer({
-      transcript,
-      activityDock,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus() {},
-    });
-    const toolCall = {
-      type: "tool_call" as const,
-      id: "call-approval-freeze",
-      name: "shell",
-      args: { command: "pwd" },
-    };
-    const message: AssistantMessage = {
-      ...messageIdentityForTest("assistant"),
-      role: "assistant",
-      content: [toolCall],
-    };
-
-    renderer.handle({
-      type: "message_start",
-      message: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-    });
-    renderer.handle({
-      type: "message_update",
-      message,
-      assistantMessageEvent: {
-        type: "toolcall_start",
-        contentIndex: 0,
-        snapshot: message,
-      },
-    });
-
-    expect(transcript.children).toHaveLength(0);
-    expect(stripAnsi(activityDock.render(120)[0] ?? "")).toBe(
-      "◉ Preparing tools · 0s (Esc to abort)",
-    );
-
-    renderer.prepareForToolInteraction();
-
-    expect(transcript.children).toHaveLength(0);
-    expect(activityDock.render(120).map(stripAnsi)).toEqual(["◉ Waiting for approval"]);
-
-    renderer.handle({
-      type: "tool_execution_start",
-      toolCallId: toolCall.id,
-      toolName: toolCall.name,
-      args: toolCall.args,
-    });
-
-    expect(stripAnsi(activityDock.render(120)[0] ?? "")).toContain("◉ Running shell");
-    expect(stripAnsi(transcript.render(120).join("\n"))).toContain("◆ Running");
-    expect(transcript.children).toHaveLength(1);
-
-    renderer.handle(toolEnd(toolCall.id, toolCall.name, false));
-    renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
-    expect(activityDock.render(120)).toEqual([]);
-  });
-
   test("materializes a terminal block on denial without a start event", () => {
     const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
-      activityDock,
-      tui: {
-        requestRender() {},
-      } as unknown as Tui,
-      updateStatus() {},
+      tui: { requestRender() {} } as unknown as Tui,
     });
     const toolCall = {
       type: "tool_call" as const,
@@ -882,8 +744,6 @@ describe("AgentEventRenderer", () => {
     });
     renderer.prepareForToolInteraction();
 
-    expect(activityDock.render(120).map(stripAnsi)).toEqual(["◉ Waiting for approval"]);
-
     // Denial/cancel publishes a terminal result without tool_execution_start.
     renderer.handle({
       type: "tool_execution_end",
@@ -897,22 +757,17 @@ describe("AgentEventRenderer", () => {
     expect(collectTranscriptToolBlocks(transcript)).toHaveLength(1);
 
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
-    expect(activityDock.render(120)).toEqual([]);
   });
 
   test("keeps total layout height flat across back-to-back collapsed tool turns", () => {
     const transcript = new TranscriptComponent();
-    const activityDock = new LiveActivityDock();
     const layout = new AppLayout({
       main: transcript,
-      dock: activityDock,
       bottom: { render: () => ["editor", "status"] },
     });
     const renderer = new AgentEventRenderer({
       transcript,
-      activityDock,
       tui: { requestRender() {} } as unknown as Tui,
-      updateStatus() {},
     });
 
     const runEditTurn = (turn: number) => {
@@ -941,12 +796,7 @@ describe("AgentEventRenderer", () => {
       heights.push(layout.render(100, 30).length);
       renderer.handle({ type: "message_end", message: { ...message, stopReason: "toolUse" } });
       heights.push(layout.render(100, 30).length);
-      renderer.handle({
-        type: "tool_execution_start",
-        toolCallId: toolCall.id,
-        toolName: toolCall.name,
-        args: toolCall.args,
-      });
+      renderer.handle(toolStart(toolCall.id, toolCall.name, toolCall.args));
       heights.push(layout.render(100, 30).length);
       renderer.handle(toolEnd(toolCall.id, toolCall.name, false));
       heights.push(layout.render(100, 30).length);
@@ -964,12 +814,12 @@ describe("AgentEventRenderer", () => {
   });
 });
 
-function toolStart(toolCallId: string, toolName: string) {
+function toolStart(toolCallId: string, toolName: string, args: unknown = {}) {
   return {
     type: "tool_execution_start" as const,
     toolCallId,
     toolName,
-    args: {},
+    args,
   };
 }
 

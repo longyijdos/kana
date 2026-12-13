@@ -14,10 +14,8 @@ const MAX_VISIBLE_ITEMS = 5;
 
 export class TodoChecklistBlock implements Component {
   private items: readonly KanaTodoItem[] = [];
-  private headerActivity?: string;
   private cachedWidth?: number;
   private cachedHeight?: number;
-  private cachedHeaderActivity?: string;
   private cachedLines?: string[];
 
   constructor(initialItems: readonly KanaTodoItem[] = []) {
@@ -29,25 +27,9 @@ export class TodoChecklistBlock implements Component {
     this.invalidate();
   }
 
-  setHeaderActivity(activity: string | undefined): void {
-    if (this.headerActivity === activity) {
-      return;
-    }
-    this.headerActivity = activity;
-    this.invalidate();
-  }
-
-  hasVisibleItems(): boolean {
-    if (this.items.length === 0) {
-      return false;
-    }
-    return countKanaTodos(this.items).completed < this.items.length;
-  }
-
   invalidate(): void {
     this.cachedWidth = undefined;
     this.cachedHeight = undefined;
-    this.cachedHeaderActivity = undefined;
     this.cachedLines = undefined;
   }
 
@@ -56,19 +38,13 @@ export class TodoChecklistBlock implements Component {
       availableHeight === undefined || !Number.isFinite(availableHeight)
         ? undefined
         : Math.max(0, Math.floor(availableHeight));
-    if (
-      this.cachedLines &&
-      this.cachedWidth === width &&
-      this.cachedHeight === budget &&
-      this.cachedHeaderActivity === this.headerActivity
-    ) {
+    if (this.cachedLines && this.cachedWidth === width && this.cachedHeight === budget) {
       return this.cachedLines;
     }
 
-    const lines = renderChecklist(this.items, width, budget, this.headerActivity);
+    const lines = renderChecklist(this.items, width, budget);
     this.cachedWidth = width;
     this.cachedHeight = budget;
-    this.cachedHeaderActivity = this.headerActivity;
     this.cachedLines = lines;
     return lines;
   }
@@ -78,7 +54,6 @@ function renderChecklist(
   items: readonly KanaTodoItem[],
   width: number,
   availableHeight: number | undefined,
-  headerActivity: string | undefined,
 ): string[] {
   if (items.length === 0 || (availableHeight !== undefined && availableHeight <= 0)) {
     return [];
@@ -90,28 +65,20 @@ function renderChecklist(
   }
 
   if (availableHeight === 1) {
-    return [renderSingleLineSummary(items, counts.completed, width, headerActivity)];
+    return [renderSingleLineSummary(items, counts.completed, width)];
   }
 
-  const baseHeader = renderStripHeader(
-    "Plan",
+  const metaParts = [
     `${counts.completed}/${items.length} completed`,
-    tuiTheme.heading,
-  );
-  const header = headerActivity
-    ? `${baseHeader}${color(META_SEPARATOR, tuiTheme.textMuted)}${headerActivity}`
-    : renderStripHeader(
-        "Plan",
-        [
-          `${counts.completed}/${items.length} completed`,
-          counts.in_progress > 0 ? `${counts.in_progress} active` : undefined,
-        ]
-          .filter((part): part is string => part !== undefined)
-          .join(META_SEPARATOR),
-        tuiTheme.heading,
-      );
+    counts.in_progress > 0 ? `${counts.in_progress} active` : undefined,
+  ].filter((part): part is string => part !== undefined);
 
-  const lines = [truncateToWidth(header, width)];
+  const lines = [
+    truncateToWidth(
+      renderStripHeader("Plan", metaParts.join(META_SEPARATOR), tuiTheme.heading),
+      width,
+    ),
+  ];
 
   const maxRows =
     availableHeight === undefined
@@ -144,21 +111,17 @@ function renderSingleLineSummary(
   items: readonly KanaTodoItem[],
   completed: number,
   width: number,
-  headerActivity: string | undefined,
 ): string {
+  const focus = items[findFocusIndex(items)];
   const base = renderStripHeader(
     "Plan",
     `${completed}/${items.length} completed`,
     tuiTheme.heading,
   );
-  const sep = color(META_SEPARATOR, tuiTheme.textMuted);
-  if (headerActivity) {
-    return truncateToWidth(`${base}${sep}${headerActivity}`, width);
-  }
-  const focus = items[findFocusIndex(items)];
   if (!focus) {
     return truncateToWidth(base, width);
   }
+  const sep = color(META_SEPARATOR, tuiTheme.textMuted);
   const label = normalizeContent(focus.content);
   return truncateToWidth(`${base}${sep}${renderItem(focus.status, label)}`, width);
 }

@@ -56,7 +56,6 @@ describe("MCP server manager controller", () => {
     const layout = new AppLayout({ main: transcript, bottom: editor });
     const tui = createTuiStub();
     const closed: boolean[] = [];
-    const statusPhases: string[] = [];
     let resolveAuthorization!: (status: { state: "authorized"; refreshable: boolean }) => void;
     const authorization = new Promise<{
       state: "authorized";
@@ -91,7 +90,6 @@ describe("MCP server manager controller", () => {
         transcript.addChild(new TextBlock(error instanceof Error ? error.message : String(error)));
       },
       onClose: (changed) => closed.push(changed),
-      updateStatus: (phase) => statusPhases.push(phase),
     });
 
     controller.open();
@@ -107,17 +105,15 @@ describe("MCP server manager controller", () => {
     );
     tui.getFocus()?.handleInput?.("\x1b");
 
-    expect(statusPhases).toEqual(["starting", "idle"]);
     expect(closed).toEqual([true]);
     expect(tui.getFocus()).toBe(editor);
   });
 
-  test("restores idle when MCP OAuth authorization fails", async () => {
+  test("restores the server manager when MCP OAuth authorization fails", async () => {
     const editor = new Editor({ model: "test-model" });
     const transcript = new Transcript();
     const layout = new AppLayout({ main: transcript, bottom: editor });
     const tui = createTuiStub();
-    const statusPhases: string[] = [];
     const controller = new McpServerManagerController({
       editor,
       bottomArea: new BottomAreaController({ layout, tui, fallback: editor }),
@@ -140,16 +136,16 @@ describe("MCP server manager controller", () => {
         transcript.addChild(new TextBlock(error instanceof Error ? error.message : String(error)));
       },
       onClose: () => {},
-      updateStatus: (phase) => statusPhases.push(phase),
     });
 
     controller.open();
     tui.getFocus()?.handleInput?.("A");
     tui.getFocus()?.handleInput?.("\r");
 
-    await waitFor(() => statusPhases.length >= 2);
+    await waitFor(() =>
+      stripAnsi(transcript.render(100).join("\n")).includes("authorization failed"),
+    );
 
-    expect(statusPhases).toEqual(["starting", "idle"]);
     expect(stripAnsi(transcript.render(100).join("\n"))).toContain("authorization failed");
   });
 });
@@ -178,7 +174,6 @@ function createHarness(save?: (serverIds: string[]) => void) {
       transcript.addChild(new TextBlock(error instanceof Error ? error.message : String(error)));
     },
     onClose: (changed) => closed.push(changed),
-    updateStatus: () => {},
   });
 
   return { controller, editor, transcript, layout, tui, saved, closed };

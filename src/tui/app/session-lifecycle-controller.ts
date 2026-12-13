@@ -10,7 +10,6 @@ import type { BottomAreaController } from "./bottom-area-controller";
 import { addHistoryTimelineToTranscript } from "./history";
 import type { TuiModelSelection } from "./model-selection";
 import { SessionOverlayController } from "./overlays/session-overlay-controller";
-import type { RunPhase } from "./status-phase";
 import { renderWelcomeLogoLines } from "./welcome-logo";
 
 export type SessionLifecycleControllerOptions = {
@@ -28,7 +27,6 @@ export type SessionLifecycleControllerOptions = {
   resetAgentEvents: () => void;
   clearMcpOAuthBlocks: () => void;
   updateContextUsage: () => void;
-  updateStatus: (phase: RunPhase) => void;
   showError: (error: unknown) => void;
   stop: () => void;
   submitPrompt: (prompt: string) => Promise<void>;
@@ -52,7 +50,6 @@ export class SessionLifecycleController {
       },
       onStop: options.stop,
       onError: options.showError,
-      updateStatus: (phase) => options.updateStatus(phase),
     });
   }
 
@@ -115,7 +112,6 @@ export class SessionLifecycleController {
         color: tuiTheme.textMuted,
       }),
     );
-    this.options.updateStatus("idle");
     this.options.tui.requestRender();
     await this.options.submitPrompt(prompt);
   }
@@ -171,6 +167,5 @@ export class SessionLifecycleController {
     this.options.editor.clear();
     this.initializeTranscript(timeline);
     this.options.updateContextUsage();
-    this.options.updateStatus("idle");
   }
 }

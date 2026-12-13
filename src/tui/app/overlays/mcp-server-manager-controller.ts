@@ -1,6 +1,6 @@
 import type { KanaMcpServerActivation } from "@/kana";
 import type { OAuthTokenStatus } from "@/oauth";
-import type { Editor, StatusLineState, Transcript } from "../../components";
+import type { Editor, Transcript } from "../../components";
 import {
   type McpAuthAction,
   McpAuthActionMenu,
@@ -14,7 +14,6 @@ import { singleLine } from "../../render";
 import type { Tui } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import type { BottomAreaController } from "../bottom-area-controller";
-import type { RunPhase } from "../status-phase";
 
 export type McpServerManagerControllerOptions = {
   editor: Editor;
@@ -31,7 +30,6 @@ export type McpServerManagerControllerOptions = {
   signOutServer?(serverId: string): Promise<OAuthTokenStatus>;
   onClose: (changed: boolean) => void;
   showError: (error: unknown) => void;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
 };
 
 export class McpServerManagerController {
@@ -145,7 +143,6 @@ export class McpServerManagerController {
     this.authOperation = operation;
     this.options.transcript.addChild(block);
     menu.setOperation(formatAuthMenuOperation(action));
-    this.options.updateStatus("starting", { activeTool: undefined });
     this.options.tui.requestRender();
 
     try {
@@ -185,7 +182,6 @@ export class McpServerManagerController {
       if (this.authOperation === operation) {
         this.authOperation = undefined;
         menu.setOperation(undefined);
-        this.options.updateStatus("idle", { activeTool: undefined });
         this.returnToManager();
       }
     }

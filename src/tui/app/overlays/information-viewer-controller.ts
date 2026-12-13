@@ -16,13 +16,11 @@ import {
 import { bold, color, wrapPlainText } from "../../render";
 import { tuiTheme } from "../../theme";
 import type { MemoryScope } from "../memory-compact-controller";
-import type { StatusProjectionController } from "../status-projection-controller";
 import type { ContentViewerController } from "./content-viewer-controller";
 
 export type InformationViewerControllerOptions = {
   editor: Editor;
   contentViewer: ContentViewerController;
-  status: StatusProjectionController;
   cleanMode: boolean;
   hyperlinks: boolean;
   renderLatex: boolean;
@@ -74,7 +72,6 @@ export class InformationViewerController {
       title: `Usage · ${summary.scope}`,
       render: (contentWidth) => usage.render(contentWidth),
     });
-    this.markIdle();
   }
 
   openHelp(): void {
@@ -109,7 +106,6 @@ export class InformationViewerController {
           ),
         ]),
     });
-    this.markIdle();
   }
 
   openTodos(): void {
@@ -117,11 +113,5 @@ export class InformationViewerController {
       title: "Todos",
       render: this.options.renderTodos,
     });
-  }
-
-  private markIdle(): void {
-    if (!this.options.status.running) {
-      this.options.status.update("idle", { activeTool: undefined });
-    }
   }
 }

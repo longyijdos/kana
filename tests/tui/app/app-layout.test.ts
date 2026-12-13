@@ -77,21 +77,6 @@ describe("tui app layout", () => {
     expect(rendered).toHaveLength(13);
   });
 
-  test("renders an optional dock above the divider separated from main", () => {
-    const main = new LinesComponent(["transcript"]);
-    const dock = new LinesComponent(["Plan · 1/2 completed"]);
-    const editor = new LinesComponent(["editor"]);
-    const layout = new AppLayout({ main, dock, bottom: editor });
-
-    expect(layout.render(80).map(stripAnsi).slice(0, 5)).toEqual([
-      "transcript",
-      "",
-      "Plan · 1/2 completed",
-      DIVIDER,
-      "editor",
-    ]);
-  });
-
   test.each([
     [30, 15],
     [29, 12],

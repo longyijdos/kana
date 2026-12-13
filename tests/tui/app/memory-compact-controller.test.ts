@@ -28,7 +28,6 @@ describe("memory compact controller", () => {
       tui: new Tui(new FakeTerminal()),
       onRunStart() {},
       onRunEnd() {},
-      updateStatus() {},
       compactMemory: async (scope, request) => {
         compactCalls.push({ scope, request });
         return [{ target: "project", outcome: "unchanged" }];

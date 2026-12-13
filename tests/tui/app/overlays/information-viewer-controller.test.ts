@@ -4,7 +4,6 @@ import { AppLayout } from "../../../../src/tui/app/app-layout";
 import { BottomAreaController } from "../../../../src/tui/app/bottom-area-controller";
 import { ContentViewerController } from "../../../../src/tui/app/overlays/content-viewer-controller";
 import { InformationViewerController } from "../../../../src/tui/app/overlays/information-viewer-controller";
-import { StatusProjectionController } from "../../../../src/tui/app/status-projection-controller";
 import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
 import type { Component, Tui } from "../../../../src/tui/runtime";
@@ -103,18 +102,9 @@ function createHarness(cleanMode = false, memoryContent?: string) {
   const usageScopes: KanaUsageScope[] = [];
   const memoryTargets: string[] = [];
   const errors: string[] = [];
-  const status = new StatusProjectionController({
-    editor,
-    getAgentState: () =>
-      ({
-        model: { metadata: { contextWindow: 100_000 } },
-      }) as never,
-    estimateContextTokens: () => undefined,
-  });
   const controller = new InformationViewerController({
     editor,
     contentViewer,
-    status,
     cleanMode,
     hyperlinks: false,
     renderLatex: false,

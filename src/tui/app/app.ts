@@ -19,7 +19,6 @@ import {
   ChoicePrompt,
   createSubagentInspectionView,
   Editor,
-  LiveActivityDock,
   TextBlock,
   Transcript,
 } from "../components";
@@ -70,7 +69,6 @@ export type { KanaTuiAppOptions } from "./app-options";
 export class KanaTuiApp {
   private readonly tui: Tui;
   private readonly transcript = new Transcript();
-  private readonly activityDock = new LiveActivityDock();
   private readonly editor: Editor;
   private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.textMuted });
   private readonly layout: AppLayout;
@@ -176,10 +174,9 @@ export class KanaTuiApp {
       this.tui.requestRender();
     });
     this.queuedInputs.syncRuntimeQueue(this.conversation.inputQueue);
-    this.activityDock.setTodoItems(this.conversation.todoState);
+    this.editor.setTodoItems(this.conversation.todoState);
     this.layout = new AppLayout({
       main: this.transcript,
-      dock: this.activityDock,
       bottom: this.editor,
     });
     this.bottomArea = new BottomAreaController({
@@ -194,15 +191,13 @@ export class KanaTuiApp {
     });
     this.errors = new InteractionErrorReporter({
       transcript: this.transcript,
-      status: this.status,
     });
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
       tui: this.tui,
-      activityDock: this.activityDock,
       ...this.richText,
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
+      updateContextUsedPercent: (contextUsedPercent) => this.status.update({ contextUsedPercent }),
     });
     this.mcpLifecycle = new McpLifecycleController({
       transcript: this.transcript,
@@ -212,7 +207,6 @@ export class KanaTuiApp {
       isStopping: () => this.stopping,
       onMcpChanged: () => this.recreateAgentForMcp(),
       onReady: () => this.conversation.notifyCanStartQueuedRun(),
-      updateStatus: (phase) => this.updateStatus(phase, { activeTool: undefined }),
       focusEditor: () => {
         this.editor.setLoading(false);
         this.bottomArea.showFallback();
@@ -229,7 +223,6 @@ export class KanaTuiApp {
       saveEnabledGlobalSkills: this.options.skills.saveEnabledGlobalNames,
       onSkillsChanged: () => this.refreshAgentSystemPrompt(),
       showError: (error) => this.showInteractionError(error),
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
     });
     if (!cleanMode && this.options.mcp?.management) {
       const mcp = this.options.mcp.management;
@@ -250,7 +243,6 @@ export class KanaTuiApp {
             this.conversation.notifyCanStartQueuedRun();
           }
         },
-        updateStatus: (phase, extra) => this.updateStatus(phase, extra),
       });
     }
     this.contentViewer = new ContentViewerController({
@@ -268,7 +260,6 @@ export class KanaTuiApp {
     this.informationViewer = new InformationViewerController({
       editor: this.editor,
       contentViewer: this.contentViewer,
-      status: this.status,
       cleanMode,
       ...this.richText,
       loadMemory: this.options.memory.load,
@@ -379,11 +370,6 @@ export class KanaTuiApp {
       bottomArea: this.bottomArea,
       tui: this.tui,
       onApprovalRequired: (toolName, agent) => {
-        if (agent.kind === "main") {
-          this.updateStatus("tool", {
-            activeTool: toolName,
-          });
-        }
         this.notifications.approvalRequired(
           agent.kind === "subagent" ? `${agent.label} · ${toolName}` : toolName,
         );
@@ -399,7 +385,6 @@ export class KanaTuiApp {
       tui: this.tui,
       onRunStart: () => this.status.startRun(),
       onRunEnd: () => this.finishAuxiliaryRun(),
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
       getLogger: this.getLogger,
     });
     this.memoryCompact = new MemoryCompactController({
@@ -409,7 +394,6 @@ export class KanaTuiApp {
       compactMemory: this.options.memory.compact,
       onRunStart: () => this.status.startRun(),
       onRunEnd: () => this.finishAuxiliaryRun(),
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
       getLogger: this.getLogger,
     });
     this.contextCompact = new ContextCompactController({
@@ -443,7 +427,6 @@ export class KanaTuiApp {
       resetAgentEvents: () => this.agentEvents.resetRun(),
       clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
       updateContextUsage: () => this.updateContextUsage(),
-      updateStatus: (phase) => this.updateStatus(phase, { activeTool: undefined }),
       showError: (error) => this.showInteractionError(error),
       stop: () => {
         this.requestExit();
@@ -607,7 +590,6 @@ export class KanaTuiApp {
       this.showInteractionError(error);
     };
 
-    this.updateStatus("idle");
     this.tui.start();
 
     if (this.options.launch.startInResumePicker) {
@@ -817,7 +799,6 @@ export class KanaTuiApp {
     }
 
     this.conversation.abort();
-    this.updateStatus("aborted");
   }
 
   private handleCommand(command: SlashCommand): void {
@@ -902,7 +883,6 @@ export class KanaTuiApp {
         this.agentEvents.resetRun();
         const inputView = createRunInputView(event.source, event.input);
         if (inputView) this.transcript.addChild(inputView);
-        this.updateStatus(event.source === "compaction" ? "compacting" : "starting");
         this.tui.requestRender();
         break;
       }
@@ -943,7 +923,7 @@ export class KanaTuiApp {
       case "session_changed":
         void this.btw.dispose();
         this.queuedInputs.clear();
-        this.activityDock.setTodoItems(this.conversation.todoState);
+        this.editor.setTodoItems(this.conversation.todoState);
         this.backgroundActivity.bind();
         if (this.toolApproval.resetTemporaryMode() !== undefined) {
           this.getLogger().info("tui.tool_approval_mode_reset", {
@@ -958,7 +938,7 @@ export class KanaTuiApp {
         break;
 
       case "todo_state_changed":
-        this.activityDock.setTodoItems(event.change.items);
+        this.editor.setTodoItems(event.change.items);
         this.agentEvents.handleTodoStateChange(event.change);
         break;
 
@@ -976,7 +956,7 @@ export class KanaTuiApp {
   }
 
   private finishConversationRun(): void {
-    this.activityDock.clearActivity();
+    this.agentEvents.finishRun();
     this.status.finishRun(true);
     this.tui.requestRender();
   }
@@ -994,7 +974,6 @@ export class KanaTuiApp {
         },
       ),
     );
-    this.updateStatus("idle", { activeTool: undefined });
     this.getLogger().info("tui.tool_approval_mode_changed", {
       previousMode,
       mode: currentMode,
@@ -1160,10 +1139,6 @@ export class KanaTuiApp {
       this.getLogger().error("tui.theme_switch_failed", { name, error });
       this.showInteractionError(error);
     }
-  }
-
-  private updateStatus(...args: Parameters<StatusProjectionController["update"]>): void {
-    this.status.update(...args);
   }
 
   private updateContextUsage(estimatedTokens?: number): void {

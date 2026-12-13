@@ -1,6 +1,7 @@
 import type { MemoryConsolidationActivity } from "@/kana";
 import { color, stripTerminalControlSequences, truncateToWidth } from "../../render";
 import { tuiTheme } from "../../theme";
+import type { TodoChecklistBlock } from "../chat-blocks/todo-checklist-block";
 import { META_SEPARATOR, renderStripHeader } from "../chrome";
 
 export type EditorQueuedInput = {
@@ -46,12 +47,13 @@ export function hasInputPreviews(previews: EditorInputPreviews): boolean {
   );
 }
 
-// Renders the sections above the input within `availableHeight` rows: queued
-// inputs, the scheduled-wake summary, user tasks, then background work.
+// Renders the sections below status within `availableHeight` rows: queued
+// inputs, scheduled wakes, active plan checklist, user tasks, then background work.
 export function renderInputPreviews(
   previews: EditorInputPreviews,
   width: number,
   availableHeight?: number,
+  todoChecklist?: TodoChecklistBlock,
 ): string[] {
   if (availableHeight !== undefined && availableHeight <= 0) {
     return [];
@@ -95,6 +97,10 @@ export function renderInputPreviews(
         width,
       ),
     );
+  }
+
+  if (todoChecklist) {
+    lines.push(...todoChecklist.render(width, remaining(lines.length)));
   }
 
   lines.push(

@@ -1,6 +1,5 @@
 export { AssistantMessageBlock } from "./assistant-message-block";
 export { HostedToolBlock } from "./hosted-tool-block";
-export { LiveActivityDock, type LiveActivityKind } from "./live-activity-dock";
 export { MarkdownBlock } from "./markdown-block";
 export { TextBlock } from "./text-block";
 export { TodoChecklistBlock } from "./todo-checklist-block";

@@ -1,13 +1,10 @@
-import { capitalize, color, truncateToWidth, visibleWidth } from "../../render";
+import { color, truncateToWidth, visibleWidth } from "../../render";
 import { tuiTheme } from "../../theme";
 import { STATUS_SEPARATOR } from "../chrome";
 
 export type StatusLineState = {
-  phase: string;
-  activeTool?: string;
   cleanMode?: boolean;
   contextUsedPercent?: number;
-  running: boolean;
 };
 
 export function renderStatusLine(
@@ -22,8 +19,6 @@ export function renderStatusLine(
     state.contextUsedPercent === undefined
       ? undefined
       : color(`Context ~${state.contextUsedPercent}% used`, tuiTheme.info),
-    phaseText(state.phase),
-    state.activeTool ? color(`Tool ${state.activeTool}`, tuiTheme.warning) : undefined,
   ].filter((part): part is string => Boolean(part));
 
   const left = leftParts.join(separator);
@@ -39,28 +34,6 @@ export function renderStatusLine(
   }
 
   return truncateToWidth(`${left}${separator}${right}`, width);
-}
-
-function phaseText(phase: string): string {
-  const text = phase === "turn_limit" ? "Turn limit" : capitalize(phase);
-
-  switch (phase) {
-    case "error":
-    case "aborted":
-    case "length":
-      return color(text, tuiTheme.error);
-    case "turn_limit":
-      return color(text, tuiTheme.error);
-    case "starting":
-    case "compacting":
-    case "working":
-    case "searching":
-    case "responding":
-    case "tool":
-      return color(text, tuiTheme.warning);
-    default:
-      return color(text, tuiTheme.text);
-  }
 }
 
 function formatCwd(cwd: string): string {

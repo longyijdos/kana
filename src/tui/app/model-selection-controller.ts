@@ -53,7 +53,6 @@ export class ModelSelectionController {
           { color: tuiTheme.textMuted },
         ),
       );
-      this.options.status.update("idle", { activeTool: undefined });
       this.options.getLogger().info("tui.model_switch_completed", logMetadata);
     } catch (error) {
       this.options.getLogger().error("tui.model_switch_failed", {

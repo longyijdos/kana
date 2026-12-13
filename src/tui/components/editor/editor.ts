@@ -1,5 +1,10 @@
 import type { UserImage } from "@/core";
-import type { KanaPromptTemplate, KanaSkillActivation, MemoryConsolidationActivity } from "@/kana";
+import type {
+  KanaPromptTemplate,
+  KanaSkillActivation,
+  KanaTodoItem,
+  MemoryConsolidationActivity,
+} from "@/kana";
 
 import {
   base64ByteLength,
@@ -27,6 +32,7 @@ import {
 import { tuiTheme } from "../../theme";
 import { BracketedPasteBuffer } from "../../utils/bracketed-paste";
 import { ListViewport, visibleLimitForHeight } from "../../utils/list-viewport";
+import { TodoChecklistBlock } from "../chat-blocks/todo-checklist-block";
 import {
   PROMPT_PREFIX,
   renderOverflowIndicator,
@@ -132,10 +138,9 @@ export class Editor implements Component {
   private inputVisibleLines = MAX_INPUT_LINES;
   private inputViewportStartLine: number | undefined;
   private loading = false;
-  private statusState: StatusLineState = {
-    phase: "idle",
-    running: false,
-  };
+  private statusState: StatusLineState = {};
+  private readonly todoChecklist = new TodoChecklistBlock();
+  private hasTodoItems = false;
   private previews: EditorInputPreviews = {
     queuedInputs: [],
     backgroundActivity: [],
@@ -247,6 +252,15 @@ export class Editor implements Component {
     this.memoryActivity = items;
   }
 
+  setTodoItems(items: readonly KanaTodoItem[]): void {
+    this.todoChecklist.setItems(items);
+    this.hasTodoItems = items.some((item) => item.status !== "completed");
+  }
+
+  invalidate(): void {
+    this.todoChecklist.invalidate();
+  }
+
   render(width: number, availableHeight?: number): string[] {
     const promptWidth = visibleWidth(PROMPT_PREFIX);
     // Leave a cell for the hardware cursor after a full row.
@@ -321,12 +335,12 @@ export class Editor implements Component {
       lines.push(renderMemoryActivity(this.memoryActivity));
     }
 
-    if (!showPalette && hasInputPreviews(this.previews)) {
+    if (!showPalette && (this.hasTodoItems || hasInputPreviews(this.previews))) {
       const previewHeight =
         availableHeight === undefined
           ? undefined
           : Math.max(0, Math.floor(availableHeight) - lines.length);
-      lines.push(...renderInputPreviews(this.previews, width, previewHeight));
+      lines.push(...renderInputPreviews(this.previews, width, previewHeight, this.todoChecklist));
     }
 
     return lines.map((line) => truncateToWidth(line, width));
