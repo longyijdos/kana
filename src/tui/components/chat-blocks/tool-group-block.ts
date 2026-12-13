@@ -101,6 +101,12 @@ export class ToolGroupBlock implements Component {
     this.workTimer.stop();
   }
 
+  resumeWorkingTimer(): void {
+    if (this.workStatus === "working") {
+      this.workTimer.resume();
+    }
+  }
+
   hasActiveWorkingTimer(): boolean {
     return this.workStatus === "working" && this.workTimer.active;
   }

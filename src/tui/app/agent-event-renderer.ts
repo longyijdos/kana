@@ -58,6 +58,10 @@ export class AgentEventRenderer {
 
   prepareForToolInteraction(): void {
     this.textPresenter.catchUp();
+    // Exclude time spent waiting on user approval from the working duration.
+    this.activeWorkGroup?.stopWorkingTimer();
+    this.updateActivityTimer();
+    this.options.tui.requestRender();
   }
 
   handleTodoStateChange(change: KanaTodoStateChange): void {
@@ -90,7 +94,7 @@ export class AgentEventRenderer {
         break;
       case "turn_start":
         this.textPresenter.flush();
-        this.ensureActiveWorkGroup();
+        this.ensureActiveWorkGroup().resumeWorkingTimer();
         break;
       case "turn_end":
         break;
@@ -142,12 +146,17 @@ export class AgentEventRenderer {
         break;
       case "tool_execution_pause":
         this.toolCallBlocks.pauseTimer(event.toolCallId);
+        this.activeWorkGroup?.stopWorkingTimer();
         break;
       case "tool_execution_resume":
         this.toolCallBlocks.resumeTimer(event.toolCallId);
+        this.activeWorkGroup?.resumeWorkingTimer();
         break;
       case "tool_execution_end":
         if (event.parentToolCallId !== undefined) return;
+        if (!event.cancelled) {
+          this.activeWorkGroup?.resumeWorkingTimer();
+        }
         this.toolCallBlocks.updateResult(
           event.toolCallId,
           event.result,
@@ -337,7 +346,7 @@ export class AgentEventRenderer {
 
   private handleToolStart(toolCallId: string, toolName: string, args: unknown): void {
     this.textPresenter.catchUp();
-    this.ensureActiveWorkGroup();
+    this.ensureActiveWorkGroup().resumeWorkingTimer();
     this.toolCallBlocks.markStarted(toolCallId, toolName, args);
   }
 }

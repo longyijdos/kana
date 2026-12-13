@@ -711,6 +711,55 @@ describe("AgentEventRenderer", () => {
     }
   });
 
+  test("pauses Working elapsed time during tool approval and resumes once execution starts", () => {
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
+    const toolCall = {
+      type: "tool_call" as const,
+      id: "call-approval-pause",
+      name: "shell",
+      args: { command: "pwd" },
+    };
+    const message: AssistantMessage = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [toolCall],
+    };
+
+    try {
+      renderer.handle({ type: "turn_start", turn: 1 });
+      renderer.handle({ type: "message_start", message: { ...message, content: [] } });
+      renderer.handle({
+        type: "message_update",
+        message,
+        assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, snapshot: message },
+      });
+
+      now = 2_000;
+      renderer.prepareForToolInteraction();
+      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 2s");
+
+      // Waiting 30 seconds for user approval must not inflate Working time.
+      now = 32_000;
+      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 2s");
+
+      renderer.handle(toolStart(toolCall.id, toolCall.name, toolCall.args));
+      now = 34_000;
+      expect(stripAnsi(transcript.render(80)[1] ?? "")).toBe("◉ Working · 4s (Esc to abort)");
+
+      renderer.handle(toolEnd(toolCall.id, toolCall.name, false));
+      renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+      expect(stripAnsi(transcript.render(80)[1] ?? "")).toBe("Worked for 4s");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("materializes a terminal block on denial without a start event", () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
