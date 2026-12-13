@@ -237,15 +237,9 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
       continue;
     }
 
-    // Completed todo updates are reflected in the pinned live checklist, so
-    // they stay inspectable via /tools without taking transcript lines.
-    if (item.toolName === "todo_write" && item.state === "done") {
-      continue;
-    }
-
     if (
       EXPLORATION_TOOLS.has(item.toolName) &&
-      (item.state === "done" || (item.state === "running" && !item.hasPartialResult()))
+      (item.state === "done" || item.state === "running")
     ) {
       explorationRun.push(item);
       continue;
@@ -637,6 +631,9 @@ function classifyTool(toolName: string): ToolCategory {
       return "edit";
     case "shell":
     case "job_start":
+    case "job_list":
+    case "job_output":
+    case "job_kill":
       return "command";
     case "run_code":
       return "code";

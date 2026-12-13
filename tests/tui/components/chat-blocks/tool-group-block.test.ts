@@ -148,14 +148,63 @@ describe("ToolGroupBlock", () => {
     ]);
   });
 
-  test("omits completed todo_write rows from transcript lines while keeping them inspectable", () => {
+  test("renders completed todo_write rows compactly while keeping them inspectable", () => {
     const transcript = new Transcript();
-    const todo = completed("todo_write", { items: [] }, { items: [] }, false);
-    const group = new ToolGroupBlock([todo]);
+    const todo = completed(
+      "todo_write",
+      { items: [{ content: "Ship TUI", status: "in_progress" }] },
+      { items: [{ content: "Ship TUI", status: "in_progress" }] },
+      false,
+    );
+    const cleared = completed("todo_write", { items: [] }, { items: [] }, false);
+    const group = new ToolGroupBlock([todo, cleared]);
     transcript.addChild(group);
 
-    expect(transcript.render(80)).toEqual([]);
-    expect(collectTranscriptToolBlocks(transcript)).toEqual([todo]);
+    expect(transcript.render(100).map(stripAnsi)).toEqual([
+      "◆ Updated todos 1 active · 0 pending · 0 completed · Ship TUI",
+      "◆ Cleared todos",
+    ]);
+    expect(collectTranscriptToolBlocks(transcript)).toEqual([todo, cleared]);
+  });
+
+  test("formats built-in job, subagent, task, and wake tools with semantic wording", () => {
+    const group = new ToolGroupBlock([
+      completed("job_list", {}, []),
+      completed("job_output", { jobId: "job-1" }, { status: "running", chunks: [] }),
+      completed("job_kill", { jobId: "job-1" }, { status: "stopped" }),
+      completed("spawn_subagent", { profile: "explorer", task: "Check docs" }, { agentId: "ag-1" }),
+    ]);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Listed background jobs",
+      "◆ Read job job-1",
+      "◆ Stopped job job-1",
+      "◆ Spawned subagent explorer · Check docs",
+    ]);
+
+    const secondGroup = new ToolGroupBlock([
+      completed("wait_subagent", { agentId: "ag-1" }, { status: "completed", output: "ok" }),
+      completed("continue_subagent", { agentId: "ag-1", message: "Check tests" }, {}),
+      completed("cancel_subagent", { agentId: "ag-1" }, { status: "cancelled" }),
+      completed("delegate_user_task", { task: "Verify visual layout" }, { taskId: "task-1" }),
+    ]);
+
+    expect(secondGroup.render(100).map(stripAnsi)).toEqual([
+      "◆ Checked subagent ag-1",
+      "◆ Continued subagent ag-1 · Check tests",
+      "◆ Stopped subagent ag-1",
+      "◆ Delegated task Verify visual layout",
+    ]);
+
+    const wakeGroup = new ToolGroupBlock([
+      completed("list_wakes", {}, { wakes: [] }),
+      completed("cancel_wake", { id: "wake-1" }, { cancelled: true }),
+    ]);
+
+    expect(wakeGroup.render(100).map(stripAnsi)).toEqual([
+      "◆ Listed scheduled wakes",
+      "◆ Removed wake wake-1",
+    ]);
   });
 
   test("appends across empty assistant placeholders but splits after visible assistant text", () => {

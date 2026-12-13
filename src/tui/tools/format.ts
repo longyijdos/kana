@@ -343,6 +343,36 @@ export function resolveToolTarget(toolCall: ToolCallContent, result?: unknown): 
     case "job_start":
       return getStringProperty(toolCall.args, "command") ?? toolCall.name;
 
+    case "job_output":
+    case "job_kill":
+      return getStringProperty(toolCall.args, "jobId");
+
+    case "spawn_subagent": {
+      const profile = getStringProperty(toolCall.args, "profile");
+      const task = getStringProperty(toolCall.args, "task");
+      return (
+        [profile, task].filter((part): part is string => Boolean(part)).join(" · ") || undefined
+      );
+    }
+
+    case "wait_subagent":
+    case "cancel_subagent":
+      return getStringProperty(toolCall.args, "agentId");
+
+    case "continue_subagent": {
+      const agentId = getStringProperty(toolCall.args, "agentId");
+      const message = getStringProperty(toolCall.args, "message");
+      return (
+        [agentId, message].filter((part): part is string => Boolean(part)).join(" · ") || undefined
+      );
+    }
+
+    case "delegate_user_task":
+      return getStringProperty(toolCall.args, "task");
+
+    case "cancel_wake":
+      return getStringProperty(toolCall.args, "id");
+
     case "todo_write":
       return formatTodoTarget(getTodoItems(result) ?? []);
 

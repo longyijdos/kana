@@ -107,6 +107,62 @@ export function toolText(
         doneTitle: `Ran ${target} ${backgroundMarker}`,
         runningActivity: `running ${target} ${backgroundMarker}`,
       };
+    case "job_list":
+      return {
+        action: "list background jobs",
+        approvalTitle: `Allow ${requesterName} to list background jobs?`,
+        doneTitle: "Listed background jobs",
+        runningActivity: "listing background jobs",
+      };
+    case "job_output":
+      return {
+        action: withTarget("read job", target),
+        approvalTitle: `Allow ${requesterName} to read background job output?`,
+        doneTitle: withTarget("Read job", target),
+        runningActivity: withTarget("reading job", target),
+      };
+    case "job_kill":
+      return {
+        action: withTarget("stop job", target),
+        approvalTitle: `Allow ${requesterName} to stop background job?`,
+        doneTitle: withTarget("Stopped job", target),
+        runningActivity: withTarget("stopping job", target),
+      };
+    case "spawn_subagent":
+      return {
+        action: withTarget("spawn subagent", target),
+        approvalTitle: `Allow ${requesterName} to spawn subagent?`,
+        doneTitle: withTarget("Spawned subagent", target),
+        runningActivity: withTarget("spawning subagent", target),
+      };
+    case "wait_subagent":
+      return {
+        action: withTarget("check subagent", target),
+        approvalTitle: `Allow ${requesterName} to check subagent?`,
+        doneTitle: withTarget("Checked subagent", target),
+        runningActivity: withTarget("checking subagent", target),
+      };
+    case "continue_subagent":
+      return {
+        action: withTarget("continue subagent", target),
+        approvalTitle: `Allow ${requesterName} to continue subagent?`,
+        doneTitle: withTarget("Continued subagent", target),
+        runningActivity: withTarget("continuing subagent", target),
+      };
+    case "cancel_subagent":
+      return {
+        action: withTarget("stop subagent", target),
+        approvalTitle: `Allow ${requesterName} to stop subagent?`,
+        doneTitle: withTarget("Stopped subagent", target),
+        runningActivity: withTarget("stopping subagent", target),
+      };
+    case "delegate_user_task":
+      return {
+        action: withTarget("delegate task", target),
+        approvalTitle: `Allow ${requesterName} to delegate a task?`,
+        doneTitle: withTarget("Delegated task", target),
+        runningActivity: withTarget("delegating task", target),
+      };
     case "shell":
       return {
         action: `run ${target}`,
@@ -128,6 +184,20 @@ export function toolText(
         doneTitle: `Scheduled wake ${target}`,
         runningActivity: `scheduling wake ${target}`,
       };
+    case "list_wakes":
+      return {
+        action: "list scheduled wakes",
+        approvalTitle: `Allow ${requesterName} to list scheduled wakes?`,
+        doneTitle: "Listed scheduled wakes",
+        runningActivity: "listing scheduled wakes",
+      };
+    case "cancel_wake":
+      return {
+        action: withTarget("remove wake", target),
+        approvalTitle: `Allow ${requesterName} to cancel scheduled wake?`,
+        doneTitle: withTarget("Removed wake", target),
+        runningActivity: withTarget("removing wake", target),
+      };
     case "update_goal":
       return {
         action: "update goal",
@@ -147,6 +217,10 @@ export function toolText(
         runningActivity: `using ${toolName}`,
       };
   }
+}
+
+function withTarget(base: string, target: string | undefined): string {
+  return target ? `${base} ${target}` : base;
 }
 
 function withOverwriteMarker(text: string, args: unknown): string {

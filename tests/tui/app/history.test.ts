@@ -359,7 +359,9 @@ describe("tui history transcript", () => {
 
     addHistoryTimelineToTranscript(transcript, timeline);
 
-    expect(transcript.render(100).map(stripAnsi)).toEqual([]);
+    expect(transcript.render(100).map(stripAnsi)).toEqual([
+      "◆ Updated todos 1 active · 0 pending · 1 completed · Persist the accepted snapshot",
+    ]);
     const block = collectTranscriptToolBlocks(transcript)[0];
     expect(block?.getToolDetailView().render(100).map(stripAnsi)).toContain(
       "◉ Persist the accepted snapshot",

@@ -118,6 +118,14 @@ export function isBuiltInToolName(toolName: string): boolean {
 const BUILT_IN_TOOL_TITLES = new Map<string, string>([
   ["shell", "Shell"],
   ["job_start", "Background Job"],
+  ["job_list", "Background Jobs"],
+  ["job_output", "Job output"],
+  ["job_kill", "Stop job"],
+  ["spawn_subagent", "Spawn subagent"],
+  ["wait_subagent", "Check subagent"],
+  ["continue_subagent", "Continue subagent"],
+  ["cancel_subagent", "Stop subagent"],
+  ["delegate_user_task", "Delegate task"],
   ["list", "List"],
   ["glob", "Glob"],
   ["grep", "Grep"],
@@ -128,6 +136,8 @@ const BUILT_IN_TOOL_TITLES = new Map<string, string>([
   ["run_code", "Run code"],
   ["remember", "Remember"],
   ["schedule_wake", "Schedule wake"],
+  ["list_wakes", "Scheduled wakes"],
+  ["cancel_wake", "Cancel wake"],
   ["todo_write", "Todos"],
   ["update_goal", "Update goal"],
 ]);
@@ -171,6 +181,59 @@ function buildToolSections(
       );
       pushSection(sections, "Job ID", getStringProperty(result, "jobId"));
       pushSection(sections, "Launch status", getStringProperty(result, "status"));
+      break;
+    }
+
+    case "job_list":
+    case "list_wakes":
+      break;
+
+    case "job_output": {
+      pushSection(sections, "Job ID", getStringProperty(args, "jobId"));
+      pushSection(sections, "Wait", formatNumber(getNumberProperty(args, "waitMs"), " ms"));
+      break;
+    }
+
+    case "job_kill": {
+      pushSection(sections, "Job ID", getStringProperty(args, "jobId"));
+      pushSection(sections, "Reason", getStringProperty(args, "reason"));
+      break;
+    }
+
+    case "spawn_subagent": {
+      pushSection(sections, "Profile", getStringProperty(args, "profile"));
+      pushSection(sections, "Task", getStringProperty(args, "task"));
+      pushSection(sections, "Agent ID", getStringProperty(result, "agentId"));
+      pushSection(sections, "Status", getStringProperty(result, "status"));
+      break;
+    }
+
+    case "wait_subagent": {
+      pushSection(sections, "Agent ID", getStringProperty(args, "agentId"));
+      pushSection(sections, "Timeout", formatNumber(getNumberProperty(args, "timeoutMs"), " ms"));
+      break;
+    }
+
+    case "continue_subagent": {
+      pushSection(sections, "Agent ID", getStringProperty(args, "agentId"));
+      pushSection(sections, "Message", getStringProperty(args, "message"));
+      break;
+    }
+
+    case "cancel_subagent": {
+      pushSection(sections, "Agent ID", getStringProperty(args, "agentId"));
+      pushSection(sections, "Reason", getStringProperty(args, "reason"));
+      break;
+    }
+
+    case "delegate_user_task": {
+      pushSection(sections, "Task", getStringProperty(args, "task"));
+      pushSection(sections, "Task ID", getStringProperty(result, "taskId"));
+      break;
+    }
+
+    case "cancel_wake": {
+      pushSection(sections, "Schedule ID", getStringProperty(args, "id"));
       break;
     }
 
