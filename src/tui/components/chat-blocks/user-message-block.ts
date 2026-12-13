@@ -53,7 +53,7 @@ export class UserMessageBlock implements Component {
       const lead = index === 0 ? bold(color(PROMPT_PREFIX, tuiTheme.accent)) : indent;
       const body = row.muted
         ? color(row.text, tuiTheme.textMuted)
-        : bold(color(row.text, tuiTheme.text));
+        : color(row.text, tuiTheme.accent);
       return truncateToWidth(`${lead}${body}`, width);
     });
 

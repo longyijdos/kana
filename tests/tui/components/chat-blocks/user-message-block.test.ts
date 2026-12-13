@@ -5,15 +5,16 @@ import { tuiTheme } from "../../../../src/tui/theme";
 import { messageIdentityForTest } from "../../../helpers/messages";
 
 describe("tui user message block", () => {
-  test("renders clean borderless rows with bold accent prefix and text", () => {
+  test("renders clean borderless rows in the theme accent color", () => {
     const rendered = new UserMessageBlock("hello\nworld").render(20);
 
     expect(rendered.map(stripAnsi)).toEqual(["❯ hello", "  world"]);
     expect(rendered.join("\n")).not.toContain("\x1b[48;");
     expect(rendered.join("\n")).not.toContain("\x1b[K");
     expect(rendered[0]).toBe(
-      `${bold(color("❯ ", tuiTheme.accent))}${bold(color("hello", tuiTheme.text))}`,
+      `${bold(color("❯ ", tuiTheme.accent))}${color("hello", tuiTheme.accent)}`,
     );
+    expect(rendered[1]).toBe(`  ${color("world", tuiTheme.accent)}`);
   });
 
   test("wraps by cell width and aligns continuation rows with the text", () => {
