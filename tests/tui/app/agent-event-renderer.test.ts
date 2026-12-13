@@ -2,8 +2,12 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { type AssistantMessage, createMessageIdentity, type UserMessage } from "../../../src/core";
 import { AgentEventRenderer } from "../../../src/tui/app/agent-event-renderer";
 import type { RunPhase } from "../../../src/tui/app/status-phase";
-import type { StatusLineState, Transcript } from "../../../src/tui/components";
-import { Transcript as TranscriptComponent } from "../../../src/tui/components";
+import {
+  collectTranscriptToolBlocks,
+  type StatusLineState,
+  type Transcript,
+  Transcript as TranscriptComponent,
+} from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import type { Tui } from "../../../src/tui/runtime";
 import { tuiTheme } from "../../../src/tui/theme";
@@ -336,7 +340,8 @@ describe("AgentEventRenderer", () => {
       toolName: secondToolCall.name,
       args: secondToolCall.args,
     });
-    expect(transcript.children).toHaveLength(3);
+    expect(transcript.children).toHaveLength(2);
+    expect(collectTranscriptToolBlocks(transcript)).toHaveLength(2);
 
     renderer.handle(toolEnd(firstToolCall.id, firstToolCall.name, false));
     renderer.handle(toolEnd(secondToolCall.id, secondToolCall.name, false));
@@ -417,17 +422,17 @@ describe("AgentEventRenderer", () => {
       renderer.handle(pause);
       activeTool = "shell";
       now = 15_000;
-      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code (2s) (Esc to abort)");
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 2s (Ctrl+O · Esc)");
       renderer.handle({ ...pause, type: "tool_execution_resume" });
       expect(activeTool).toBe("run_code");
       now = 16_000;
-      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code (3s) (Esc to abort)");
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 3s (Ctrl+O · Esc)");
       renderer.handle(pause);
       now = 30_000;
-      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code (3s) (Esc to abort)");
+      expect(stripAnsi(transcript.render(80)[0]!)).toBe("◆ Running code · 3s (Ctrl+O · Esc)");
       renderer.handle({ ...toolEnd("outer", "run_code", false), durationMs: 3_200 });
       const completed = transcript.render(80);
-      expect(stripAnsi(completed[0]!)).toContain("3200 ms");
+      expect(stripAnsi(completed[0]!)).toContain("3.2 s");
       renderer.handle({ ...pause, type: "tool_execution_resume" });
       now = 60_000;
       expect(transcript.render(80)).toEqual(completed);
@@ -471,7 +476,8 @@ describe("AgentEventRenderer", () => {
 
     renderer.handle(toolStart("direct", "read"));
     renderer.handle(toolEnd("direct", "read", false));
-    expect(transcript.children).toHaveLength(2);
+    expect(transcript.children).toHaveLength(1);
+    expect(collectTranscriptToolBlocks(transcript)).toHaveLength(2);
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 

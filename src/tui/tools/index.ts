@@ -16,5 +16,6 @@ export {
   sanitizeToolTargetText,
 } from "./format";
 export { formatToolInspector } from "./inspector";
+export { summarizeEditLineChanges } from "./renderers/edit";
 export { renderTodoState } from "./renderers/todo-write";
 export type { ToolOutputDetail, ToolState } from "./types";

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createMessageIdentity, type Message } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
 import { addHistoryTimelineToTranscript } from "../../../src/tui/app/history";
-import { ToolCallBlock, Transcript } from "../../../src/tui/components";
+import { collectTranscriptToolBlocks, Transcript } from "../../../src/tui/components";
 import { color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 import { messageIdentityForTest } from "../../helpers/messages";
@@ -128,9 +128,7 @@ describe("tui history transcript", () => {
     expect(lines).toContain("❯ show package");
     expect(lines).toContain("I'll inspect it.");
     expect(lines.some((line) => line.includes("Working ("))).toBe(false);
-    expect(lines).toContain("◆ Read · 13 ms");
-    expect(lines).toContain("  └ package.json");
-    expect(lines).toContain("package.json:1-3 of 3");
+    expect(lines).toContain("◆ Read package.json · 13 ms");
     expect(lines).not.toContain('  "private": true');
   });
 
@@ -170,10 +168,13 @@ describe("tui history transcript", () => {
     addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
 
     const lines = transcript.render(100).map(stripAnsi);
-    expect(lines).toContain("◆ Viewed");
-    expect(lines).toContain("  └ artifacts/screenshot.png");
-    expect(lines).toContain("PNG · 1440×832 · 19 KB");
+    expect(lines).toContain("◆ Viewed artifacts/screenshot.png");
     expect(lines.join("\n")).not.toContain('"byteSize"');
+    const detail = collectTranscriptToolBlocks(transcript)[0]
+      ?.getToolDetailView()
+      .render(100)
+      .map(stripAnsi);
+    expect(detail).toContain("PNG · 1440×832 · 19 KB");
   });
 
   test.each(["result", "artifact", "content"] as const)(
@@ -217,11 +218,14 @@ describe("tui history transcript", () => {
 
       addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
 
-      const rendered = transcript.render(100).map(stripAnsi).join("\n");
-      expect(rendered.includes("SAVED_RESULT_OUTPUT")).toBe(source === "result");
-      expect(rendered.includes("Output stored · 83 KB")).toBe(source === "artifact");
-      expect(rendered.includes("MODEL_FACING_CONTENT_FALLBACK")).toBe(source === "content");
-      expect(rendered).not.toContain("/tmp/kana-artifacts/session/large-output.txt");
+      const detail = collectTranscriptToolBlocks(transcript)[0]
+        ?.getToolDetailView()
+        .render(100)
+        .map(stripAnsi)
+        .join("\n");
+      expect(detail?.includes("SAVED_RESULT_OUTPUT")).toBe(source === "result");
+      expect(detail?.includes("Output stored · 83 KB")).toBe(source === "artifact");
+      expect(detail?.includes("MODEL_FACING_CONTENT_FALLBACK")).toBe(source === "content");
     },
   );
 
@@ -276,9 +280,8 @@ describe("tui history transcript", () => {
 
     const lines = transcript.render(100).map(stripAnsi);
 
-    expect(lines).toContain("◆ Failed to run");
-    expect(lines).toContain("  └ shell");
-    expect(lines).toContain("no call");
+    expect(lines).toContain("◆ Failed to run shell");
+    expect(lines).toContain("  └ no call");
   });
 
   test("renders restored scheduled input consistently with a live wake", () => {
@@ -356,13 +359,8 @@ describe("tui history transcript", () => {
 
     addHistoryTimelineToTranscript(transcript, timeline);
 
-    expect(transcript.render(100).map(stripAnsi)).toEqual([
-      "◆ Updated todos",
-      "  └ 1 active · 0 pending · 1 completed · Persist the accepted snapshot",
-    ]);
-    const block = transcript.children.find(
-      (child): child is ToolCallBlock => child instanceof ToolCallBlock,
-    );
+    expect(transcript.render(100).map(stripAnsi)).toEqual([]);
+    const block = collectTranscriptToolBlocks(transcript)[0];
     expect(block?.getToolDetailView().render(100).map(stripAnsi)).toContain(
       "◉ Persist the accepted snapshot",
     );

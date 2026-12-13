@@ -93,6 +93,10 @@ export class AssistantMessageBlock implements Component {
     return this.workingVisible;
   }
 
+  hasVisibleContent(): boolean {
+    return this.contentBlocks.length > 0 || this.workingVisible;
+  }
+
   hasActiveHostedTools(): boolean {
     return [...this.hostedToolBlocks.values()].some((block) => block.hasActiveTimer());
   }

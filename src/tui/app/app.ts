@@ -20,6 +20,7 @@ import {
   createSubagentInspectionView,
   Editor,
   TextBlock,
+  TodoChecklistBlock,
   Transcript,
 } from "../components";
 import type { Terminal } from "../runtime";
@@ -69,6 +70,7 @@ export type { KanaTuiAppOptions } from "./app-options";
 export class KanaTuiApp {
   private readonly tui: Tui;
   private readonly transcript = new Transcript();
+  private readonly todoChecklist = new TodoChecklistBlock();
   private readonly editor: Editor;
   private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.textMuted });
   private readonly layout: AppLayout;
@@ -174,8 +176,10 @@ export class KanaTuiApp {
       this.tui.requestRender();
     });
     this.queuedInputs.syncRuntimeQueue(this.conversation.inputQueue);
+    this.todoChecklist.setItems(this.conversation.todoState);
     this.layout = new AppLayout({
       main: this.transcript,
+      dock: this.todoChecklist,
       bottom: this.editor,
     });
     this.bottomArea = new BottomAreaController({
@@ -938,6 +942,7 @@ export class KanaTuiApp {
       case "session_changed":
         void this.btw.dispose();
         this.queuedInputs.clear();
+        this.todoChecklist.setItems(this.conversation.todoState);
         this.backgroundActivity.bind();
         if (this.toolApproval.resetTemporaryMode() !== undefined) {
           this.getLogger().info("tui.tool_approval_mode_reset", {
@@ -952,6 +957,7 @@ export class KanaTuiApp {
         break;
 
       case "todo_state_changed":
+        this.todoChecklist.setItems(event.change.items);
         this.agentEvents.handleTodoStateChange(event.change);
         break;
 

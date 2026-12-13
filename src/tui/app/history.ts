@@ -2,8 +2,10 @@ import type { AssistantMessage, Message, ToolCallContent } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
 import {
   AssistantMessageBlock,
+  findAppendableToolGroup,
   TextBlock,
   ToolCallBlock,
+  ToolGroupBlock,
   type Transcript,
   UserMessageBlock,
 } from "../components";
@@ -145,7 +147,12 @@ function addToolResult(
     message.durationMs,
     message.cancelled,
   );
-  transcript.addChild(block);
+  const group = findAppendableToolGroup(transcript);
+  if (group) {
+    group.addBlock(block);
+  } else {
+    transcript.addChild(new ToolGroupBlock([block]));
+  }
 }
 
 export function formatContextCompaction(beforeTokens: number, afterTokens: number): string {

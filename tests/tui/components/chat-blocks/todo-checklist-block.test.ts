@@ -1,0 +1,55 @@
+import { describe, expect, test } from "bun:test";
+import { TodoChecklistBlock } from "../../../../src/tui/components";
+import { stripAnsi } from "../../../../src/tui/render";
+
+describe("TodoChecklistBlock", () => {
+  test("renders nothing when the todo list is empty", () => {
+    const block = new TodoChecklistBlock();
+    expect(block.render(80)).toEqual([]);
+  });
+
+  test("renders a compact tree while items are active or pending", () => {
+    const block = new TodoChecklistBlock([
+      { content: "Build shared chrome", status: "completed" },
+      { content: "Implement tool grouping", status: "in_progress" },
+      { content: "Run full checks", status: "pending" },
+    ]);
+
+    expect(block.render(80).map(stripAnsi)).toEqual([
+      "Plan · 1/3 completed · 1 active",
+      "  └ ✓ Build shared chrome",
+      "    ◉ Implement tool grouping",
+      "    ○ Run full checks",
+    ]);
+  });
+
+  test("windows long checklists around the active item and hints /todo", () => {
+    const block = new TodoChecklistBlock([
+      { content: "Step 1", status: "completed" },
+      { content: "Step 2", status: "completed" },
+      { content: "Step 3", status: "completed" },
+      { content: "Step 4", status: "in_progress" },
+      { content: "Step 5", status: "pending" },
+      { content: "Step 6", status: "pending" },
+      { content: "Step 7", status: "pending" },
+    ]);
+
+    expect(block.render(80).map(stripAnsi)).toEqual([
+      "Plan · 3/7 completed · 1 active",
+      "  └ ✓ Step 3",
+      "    ◉ Step 4",
+      "    ○ Step 5",
+      "    ○ Step 6",
+      "    … 3 more · /todo",
+    ]);
+  });
+
+  test("collapses to one line when every item is completed", () => {
+    const block = new TodoChecklistBlock([
+      { content: "First step", status: "completed" },
+      { content: "Second step", status: "completed" },
+    ]);
+
+    expect(block.render(80).map(stripAnsi)).toEqual(["✓ Plan · 2/2 completed"]);
+  });
+});

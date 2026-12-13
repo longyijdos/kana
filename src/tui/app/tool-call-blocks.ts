@@ -1,6 +1,12 @@
 import type { AssistantMessage, ToolCallContent } from "@/core";
 import type { KanaTodoItem } from "@/kana";
-import { ToolCallBlock, ToolPreparationBlock, type Transcript } from "../components";
+import {
+  findAppendableToolGroup,
+  ToolCallBlock,
+  ToolGroupBlock,
+  ToolPreparationBlock,
+  type Transcript,
+} from "../components";
 
 export class ToolCallBlocks {
   private readonly pendingTools = new Map<string, ToolCallBlock>();
@@ -126,7 +132,12 @@ export class ToolCallBlocks {
           };
       block = new ToolCallBlock(toolCall);
       this.pendingTools.set(toolCallId, block);
-      this.transcript.addChild(block);
+      const group = findAppendableToolGroup(this.transcript);
+      if (group) {
+        group.addBlock(block);
+      } else {
+        this.transcript.addChild(new ToolGroupBlock([block]));
+      }
     }
 
     return block;

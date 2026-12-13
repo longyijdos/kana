@@ -1,0 +1,142 @@
+import { describe, expect, test } from "bun:test";
+import {
+  AssistantMessageBlock,
+  collectTranscriptToolBlocks,
+  findAppendableToolGroup,
+  ToolCallBlock,
+  ToolGroupBlock,
+  Transcript,
+} from "../../../../src/tui/components";
+import { stripAnsi } from "../../../../src/tui/render";
+import { messageIdentityForTest } from "../../../helpers/messages";
+
+describe("ToolGroupBlock", () => {
+  test("clusters adjacent completed read-only exploration calls into one summary row", () => {
+    const group = new ToolGroupBlock([
+      completed("read", { path: "src/tui/theme.ts" }, { path: "src/tui/theme.ts" }),
+      completed("read", { path: "src/tui/themes/types.ts" }, { path: "src/tui/themes/types.ts" }),
+      completed("read", { path: "src/tui/themes/parser.ts" }, { path: "src/tui/themes/parser.ts" }),
+      completed(
+        "read",
+        { path: "src/tui/themes/builtins.ts" },
+        { path: "src/tui/themes/builtins.ts" },
+      ),
+    ]);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Read 4 files (theme.ts, types.ts, parser.ts, +1)",
+    ]);
+  });
+
+  test("renders mixed exploration clusters and compact edit/write stats", () => {
+    const group = new ToolGroupBlock([
+      completed("read", { path: "src/app.ts" }, { path: "src/app.ts" }),
+      completed("grep", { pattern: "AppLayout" }, { matches: [] }),
+      completed(
+        "edit",
+        {
+          path: "src/app.ts",
+          edits: [{ oldText: "a\nb", newText: "x\ny\nz" }],
+        },
+        { path: "src/app.ts", replacements: 1 },
+        false,
+        18,
+      ),
+      completed(
+        "write",
+        { path: "src/new.ts", content: "one\ntwo\nthree" },
+        { path: "src/new.ts", bytesWritten: 13 },
+        false,
+        6,
+      ),
+    ]);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Explored · 1 read, 1 search (app.ts, AppLayout)",
+      "◆ Edited src/app.ts (+3 -2) · 18 ms",
+      "◆ Created src/new.ts (+3 lines) · 6 ms",
+    ]);
+  });
+
+  test("collapses long action bursts while keeping head anchor, tail, failures, and running calls", () => {
+    const running = new ToolCallBlock({
+      type: "tool_call",
+      id: "call-running",
+      name: "shell",
+      args: { command: "bun run check" },
+    });
+    running.markExecutionStarted();
+    running.updatePartialResult({ stdout: "running checks...\nstill going" });
+
+    const group = new ToolGroupBlock([
+      completed("shell", { command: "git status" }, { exitCode: 0 }, false, 120),
+      completed("edit", { path: "src/a.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+      completed("edit", { path: "src/b.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+      completed("read", { path: "src/c.ts" }, { path: "src/c.ts" }, false),
+      completed("read", { path: "src/d.ts" }, { path: "src/d.ts" }, false),
+      completed("shell", { command: "bun test" }, { error: "1 test failed" }, true, 1_400),
+      completed("edit", { path: "src/e.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+      completed("edit", { path: "src/f.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+      running,
+    ]);
+
+    const lines = group.render(100).map(stripAnsi);
+    expect(lines[0]).toBe("◆ Ran git status · 120 ms");
+    expect(lines[1]).toBe("… 4 more actions (2 reads, 2 edits)");
+    expect(lines).toContain("◆ Failed to run bun test · 1.4 s");
+    expect(lines).toContain("  └ 1 test failed");
+    expect(lines).toContain("◆ Edited src/e.ts (+1 -1)");
+    expect(lines).toContain("◆ Edited src/f.ts (+1 -1)");
+    expect(lines.some((line) => line.startsWith("◆ Running bun run check"))).toBe(true);
+    expect(lines).toContain("  └ running checks...");
+  });
+
+  test("omits completed todo_write rows from transcript lines while keeping them inspectable", () => {
+    const transcript = new Transcript();
+    const todo = completed("todo_write", { items: [] }, { items: [] }, false);
+    const group = new ToolGroupBlock([todo]);
+    transcript.addChild(group);
+
+    expect(transcript.render(80)).toEqual([]);
+    expect(collectTranscriptToolBlocks(transcript)).toEqual([todo]);
+  });
+
+  test("appends across empty assistant placeholders but splits after visible assistant text", () => {
+    const transcript = new Transcript();
+    const group = new ToolGroupBlock([completed("read", { path: "a.ts" }, { path: "a.ts" })]);
+    const emptyAssistant = new AssistantMessageBlock();
+    transcript.addChild(group);
+    transcript.addChild(emptyAssistant);
+
+    expect(findAppendableToolGroup(transcript)).toBe(group);
+
+    const visibleAssistant = new AssistantMessageBlock();
+    visibleAssistant.update({
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "text", text: "Done inspecting." }],
+    });
+    transcript.addChild(visibleAssistant);
+
+    expect(findAppendableToolGroup(transcript)).toBeUndefined();
+  });
+});
+
+let counter = 0;
+
+function completed(
+  name: string,
+  args: unknown,
+  result: unknown,
+  isError = false,
+  durationMs?: number,
+): ToolCallBlock {
+  const block = new ToolCallBlock({
+    type: "tool_call",
+    id: `call-${++counter}`,
+    name,
+    args,
+  });
+  block.updateResult(result, isError, durationMs);
+  return block;
+}

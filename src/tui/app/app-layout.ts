@@ -11,15 +11,18 @@ const BOTTOM_HEIGHT_TIERS = [
 export type AppLayoutOptions = {
   main: Component;
   bottom: Component;
+  dock?: Component;
 };
 
 export class AppLayout implements Component {
   private main: Component;
   private bottom: Component;
+  private dock?: Component;
 
   constructor(options: AppLayoutOptions) {
     this.main = options.main;
     this.bottom = options.bottom;
+    this.dock = options.dock;
   }
 
   showMain(component: Component): void {
@@ -45,11 +48,27 @@ export class AppLayout implements Component {
       availableHeight === undefined || !Number.isFinite(availableHeight)
         ? undefined
         : Math.max(0, Math.floor(availableHeight) - bottomHeight);
+    const mainLines = this.main.render(width, mainHeight);
+    const dockLines = this.dock?.render(width) ?? [];
     const bottomLines = this.bottom.render(width, bottomContentHeight);
+    const upperLines = [...mainLines];
+
+    if (dockLines.length > 0) {
+      if (upperLines.length > 0) {
+        upperLines.push("");
+      }
+      upperLines.push(...dockLines);
+    }
+
+    // Reserve a breathing row above the bottom divider so a submitted
+    // UserMessageBlock stays anchored on the exact same row with no jump.
+    if (upperLines.length > 0) {
+      upperLines.push("");
+    }
 
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
     return [
-      ...this.main.render(width, mainHeight),
+      ...upperLines,
       renderRule(width),
       ...bottomLines,
       ...Array.from({ length: Math.max(0, bottomContentHeight - bottomLines.length) }, () => ""),
@@ -58,6 +77,7 @@ export class AppLayout implements Component {
 
   invalidate(): void {
     invalidateComponent(this.main);
+    invalidateComponent(this.dock);
     invalidateComponent(this.bottom);
   }
 }

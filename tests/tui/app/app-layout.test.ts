@@ -27,6 +27,7 @@ describe("tui app layout", () => {
 
     expect(layout.render(80).map(stripAnsi)).toEqual([
       "transcript",
+      "",
       DIVIDER,
       "editor",
       "status",
@@ -41,6 +42,7 @@ describe("tui app layout", () => {
 
     expect(layout.render(80).map(stripAnsi)).toEqual([
       "viewer main",
+      "",
       DIVIDER,
       "tool viewer",
       ...Array.from({ length: 13 }, () => ""),
@@ -55,6 +57,7 @@ describe("tui app layout", () => {
 
     expect(layout.render(80).map(stripAnsi)).toEqual([
       "transcript",
+      "",
       DIVIDER,
       "editor",
       "status",
@@ -74,7 +77,23 @@ describe("tui app layout", () => {
     expect(main.lastAvailableHeight).toBe(12);
     expect(viewer.lastAvailableHeight).toBe(11);
     expect(editor.lastAvailableHeight).toBeUndefined();
-    expect(rendered).toHaveLength(13);
+    expect(rendered).toHaveLength(14);
+  });
+
+  test("renders an optional dock above the divider with breathing rows", () => {
+    const main = new LinesComponent(["transcript"]);
+    const dock = new LinesComponent(["Plan · 1/2 completed"]);
+    const editor = new LinesComponent(["editor"]);
+    const layout = new AppLayout({ main, dock, bottom: editor });
+
+    expect(layout.render(80).map(stripAnsi).slice(0, 6)).toEqual([
+      "transcript",
+      "",
+      "Plan · 1/2 completed",
+      "",
+      DIVIDER,
+      "editor",
+    ]);
   });
 
   test.each([
@@ -98,6 +117,6 @@ describe("tui app layout", () => {
     expect(main.lastAvailableHeight).toBe(terminalHeight - bottomHeight);
     expect(bottom.lastAvailableHeight).toBe(Math.max(0, bottomHeight - 1));
     expect(rendered.map(stripAnsi)).toContain(DIVIDER);
-    expect(rendered).toHaveLength(bottomHeight + 1);
+    expect(rendered).toHaveLength(bottomHeight + 2);
   });
 });

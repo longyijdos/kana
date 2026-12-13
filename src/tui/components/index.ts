@@ -4,10 +4,14 @@ export {
 } from "./background-job-manager";
 export {
   AssistantMessageBlock,
+  collectTranscriptToolBlocks,
+  findAppendableToolGroup,
   HostedToolBlock,
   MarkdownBlock,
   TextBlock,
+  TodoChecklistBlock,
   ToolCallBlock,
+  ToolGroupBlock,
   ToolPreparationBlock,
   Transcript,
   UserMessageBlock,

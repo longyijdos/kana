@@ -152,6 +152,47 @@ export class ToolCallBlock implements Component {
     return this.toolCall.id;
   }
 
+  get toolName(): string {
+    return this.toolCall.name;
+  }
+
+  get toolCallSnapshot(): ToolCallContent {
+    return this.toolCall;
+  }
+
+  get state(): ToolState {
+    return this.currentState();
+  }
+
+  get elapsedDurationMs(): number | undefined {
+    return this.hasResult ? this.durationMs : undefined;
+  }
+
+  get liveElapsedSeconds(): number | undefined {
+    return this.currentState() === "running" && !this.options.summaryOnly
+      ? this.phaseTimer.elapsedSeconds()
+      : undefined;
+  }
+
+  get resultSnapshot(): unknown {
+    return this.presentationResult();
+  }
+
+  hasPartialResult(): boolean {
+    return this.partialResult !== undefined;
+  }
+
+  renderGroupDetailLines(width: number, maxLines: number): string[] {
+    if (this.options.summaryOnly || maxLines <= 0) {
+      return [];
+    }
+    const output = this.renderOutput(width, "compact");
+    if (output.length <= maxLines) {
+      return output;
+    }
+    return this.currentState() === "running" ? output.slice(-maxLines) : output.slice(0, maxLines);
+  }
+
   // Every ToolCallBlock is inspectable: short output, missing results,
   // running/cancelled tools, read, and custom/unknown tools all open. The
   // view reads live block state on every render, so running tools keep
