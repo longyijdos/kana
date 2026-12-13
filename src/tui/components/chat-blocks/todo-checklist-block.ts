@@ -15,6 +15,7 @@ const MAX_VISIBLE_ITEMS = 5;
 export class TodoChecklistBlock implements Component {
   private items: readonly KanaTodoItem[] = [];
   private cachedWidth?: number;
+  private cachedHeight?: number;
   private cachedLines?: string[];
 
   constructor(initialItems: readonly KanaTodoItem[] = []) {
@@ -28,23 +29,33 @@ export class TodoChecklistBlock implements Component {
 
   invalidate(): void {
     this.cachedWidth = undefined;
+    this.cachedHeight = undefined;
     this.cachedLines = undefined;
   }
 
-  render(width: number, _availableHeight?: number): string[] {
-    if (this.cachedLines && this.cachedWidth === width) {
+  render(width: number, availableHeight?: number): string[] {
+    const budget =
+      availableHeight === undefined || !Number.isFinite(availableHeight)
+        ? undefined
+        : Math.max(0, Math.floor(availableHeight));
+    if (this.cachedLines && this.cachedWidth === width && this.cachedHeight === budget) {
       return this.cachedLines;
     }
 
-    const lines = renderChecklist(this.items, width);
+    const lines = renderChecklist(this.items, width, budget);
     this.cachedWidth = width;
+    this.cachedHeight = budget;
     this.cachedLines = lines;
     return lines;
   }
 }
 
-function renderChecklist(items: readonly KanaTodoItem[], width: number): string[] {
-  if (items.length === 0) {
+function renderChecklist(
+  items: readonly KanaTodoItem[],
+  width: number,
+  availableHeight: number | undefined,
+): string[] {
+  if (items.length === 0 || (availableHeight !== undefined && availableHeight <= 0)) {
     return [];
   }
 
@@ -61,6 +72,10 @@ function renderChecklist(items: readonly KanaTodoItem[], width: number): string[
     ];
   }
 
+  if (availableHeight === 1) {
+    return [renderSingleLineSummary(items, counts.completed, width)];
+  }
+
   const metaParts = [
     `${counts.completed}/${items.length} completed`,
     counts.in_progress > 0 ? `${counts.in_progress} active` : undefined,
@@ -73,7 +88,11 @@ function renderChecklist(items: readonly KanaTodoItem[], width: number): string[
     ),
   ];
 
-  const { visible, hiddenCount } = selectVisibleWindow(items);
+  const maxRows =
+    availableHeight === undefined
+      ? MAX_VISIBLE_ITEMS
+      : Math.min(MAX_VISIBLE_ITEMS, Math.max(1, availableHeight - 1));
+  const { visible, hiddenCount } = selectVisibleWindow(items, maxRows);
   const firstGutter = "  └ ";
   const nextGutter = "    ";
   const textBudget = Math.max(1, width - visibleWidth(firstGutter) - 2);
@@ -96,17 +115,40 @@ function renderChecklist(items: readonly KanaTodoItem[], width: number): string[
   return lines;
 }
 
-function selectVisibleWindow(items: readonly KanaTodoItem[]): {
+function renderSingleLineSummary(
+  items: readonly KanaTodoItem[],
+  completed: number,
+  width: number,
+): string {
+  const focus = items[findFocusIndex(items)];
+  const base = renderStripHeader(
+    "Plan",
+    `${completed}/${items.length} completed`,
+    tuiTheme.heading,
+  );
+  if (!focus) {
+    return truncateToWidth(base, width);
+  }
+  const sep = color(META_SEPARATOR, tuiTheme.textMuted);
+  const label = normalizeContent(focus.content);
+  return truncateToWidth(`${base}${sep}${renderItem(focus.status, label)}`, width);
+}
+
+function selectVisibleWindow(
+  items: readonly KanaTodoItem[],
+  maxRows: number,
+): {
   visible: readonly KanaTodoItem[];
   hiddenCount: number;
 } {
-  if (items.length <= MAX_VISIBLE_ITEMS) {
+  if (items.length <= maxRows) {
     return { visible: items, hiddenCount: 0 };
   }
 
   const focusIndex = findFocusIndex(items);
-  const windowSize = MAX_VISIBLE_ITEMS - 1;
-  const start = Math.max(0, Math.min(focusIndex - 1, items.length - windowSize));
+  const windowSize = Math.max(1, maxRows - 1);
+  const anchorOffset = windowSize > 1 ? 1 : 0;
+  const start = Math.max(0, Math.min(focusIndex - anchorOffset, items.length - windowSize));
   const visible = items.slice(start, start + windowSize);
   return { visible, hiddenCount: items.length - visible.length };
 }

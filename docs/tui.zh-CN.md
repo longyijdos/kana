@@ -32,7 +32,7 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 | `turn_input` | 在当前 run 的回合边界提交并渲染 Enter 排队的用户消息。 |
 | `agent_end` | 按终态更新状态阶段并清除活动工具。Provider 失败导致 run 结束时，将错误详情追加到实时 transcript；run 被中止时移除尚未解析为单工具块的聚合准备活动，`turn_limit` 显示为独立的 `Turn limit` 错误阶段。 |
 
-实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，避免大任务刷屏：相邻的已完成只读探索调用聚合成单行摘要，已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，进行中的调用显示实时耗时与有界流式尾巴，失败调用保留紧凑错误摘要，超长序列会把中间已归档动作折叠为按类计数的 `… N more actions (…) ` 汇总行。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。已完成的 `todo_write` 调用在 `/tools` 中保持可查，但不再在 transcript 里反复占位；当前 session 的待办项会在 transcript 与底部分隔线之间常驻渲染为 `Plan` 清单（全部完成时收敛为单行，空列表自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
+实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又能稳留在主屏可见视口内：相邻的已完成只读探索调用聚合成单行摘要，已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，进行中的调用显示实时耗时与有界流式尾巴，近期失败调用直接展示精简报错（`run_code` 优先展示 `error.message` 而非前置 stdout），超长序列会把中间已结束动作收拢为唯一一行按类计数的 `… N more actions (…)` 汇总（展开统计 `run_code` 内部子调用并标红折叠的失败数）。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。已完成的 `todo_write` 调用在 `/tools` 中保持可查，但不再在 transcript 里反复占位；当前 session 的待办项会在 transcript 与底部分隔线之间常驻渲染为 `Plan` 清单（随终端剩余高度自适应收缩，矮屏或全部完成时收敛为单行，空列表自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
 
 Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSeek V4 Flash）属于 provider-hosted 动作，不创建本地工具审批或 ToolRuntime 执行。TUI 为每个调用单独显示 `Searching the web`、`Searched the web`、`Opened a web page` 或 `Searched within a web page`；当前不聚合多个调用。搜索期间状态栏阶段为 `searching`。进行中的搜索显示耗时和 `Esc to abort`；中止时 Agent 会发布并持久化语义化的 cancelled 状态，TUI 则冻结计时并显示 `Web search stopped`。最终回答中的供应商 Markdown 链接按正文原样渲染，TUI 不回插引用编号或追加 `Sources` 区块。
 

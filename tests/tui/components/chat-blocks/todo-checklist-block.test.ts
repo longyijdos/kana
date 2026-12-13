@@ -52,4 +52,22 @@ describe("TodoChecklistBlock", () => {
 
     expect(block.render(80).map(stripAnsi)).toEqual(["✓ Plan · 2/2 completed"]);
   });
+
+  test("adapts to constrained height budgets by collapsing to one row or hiding", () => {
+    const block = new TodoChecklistBlock([
+      { content: "Build shared chrome", status: "completed" },
+      { content: "Implement tool grouping", status: "in_progress" },
+      { content: "Run full checks", status: "pending" },
+    ]);
+
+    expect(block.render(80, 0)).toEqual([]);
+    expect(block.render(80, 1).map(stripAnsi)).toEqual([
+      "Plan · 1/3 completed · ◉ Implement tool grouping",
+    ]);
+    expect(block.render(80, 3).map(stripAnsi)).toEqual([
+      "Plan · 1/3 completed · 1 active",
+      "  └ ◉ Implement tool grouping",
+      "    … 2 more · /todo",
+    ]);
+  });
 });

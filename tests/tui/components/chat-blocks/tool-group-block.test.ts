@@ -58,7 +58,7 @@ describe("ToolGroupBlock", () => {
     ]);
   });
 
-  test("collapses long action bursts while keeping head anchor, tail, failures, and running calls", () => {
+  test("collapses long action bursts into one summary row while keeping head, tail, and running calls", () => {
     const running = new ToolCallBlock({
       type: "tool_call",
       id: "call-running",
@@ -81,14 +81,73 @@ describe("ToolGroupBlock", () => {
     ]);
 
     const lines = group.render(100).map(stripAnsi);
-    expect(lines[0]).toBe("◆ Ran git status · 120 ms");
-    expect(lines[1]).toBe("… 4 more actions (2 reads, 2 edits)");
-    expect(lines).toContain("◆ Failed to run bun test · 1.4 s");
-    expect(lines).toContain("  └ 1 test failed");
-    expect(lines).toContain("◆ Edited src/e.ts (+1 -1)");
-    expect(lines).toContain("◆ Edited src/f.ts (+1 -1)");
-    expect(lines.some((line) => line.startsWith("◆ Running bun run check"))).toBe(true);
-    expect(lines).toContain("  └ running checks...");
+    expect(lines).toEqual([
+      "◆ Ran git status · 120 ms",
+      "… 5 more actions (2 reads, 2 edits, 1 command) · 1 failed",
+      "◆ Edited src/e.ts (+1 -1)",
+      "◆ Edited src/f.ts (+1 -1)",
+      expect.stringContaining("◆ Running bun run check"),
+      "  └ running checks...",
+      "    still going",
+    ]);
+  });
+
+  test("counts nested run_code calls in collapsed summaries and surfaces run_code error messages", () => {
+    const failedRunCode = completed(
+      "run_code",
+      { code: "await grep({ pattern: '(' })" },
+      {
+        ok: false,
+        output: [{ type: "text", text: "src/agent/loop.ts\nimport {\n  type AssistantContent,\n" }],
+        error: { message: "Invalid grep pattern: missing )" },
+        calls: [
+          { name: "read", status: "ok", durationMs: 4 },
+          { name: "grep", status: "error", durationMs: 2 },
+        ],
+      },
+      true,
+      38,
+    );
+
+    const group = new ToolGroupBlock([
+      completed("shell", { command: "git status" }, { exitCode: 0 }, false, 20),
+      completed(
+        "run_code",
+        { code: "inspect()" },
+        {
+          ok: true,
+          output: [],
+          calls: [
+            { name: "read", status: "ok", durationMs: 3 },
+            { name: "read", status: "ok", durationMs: 3 },
+            { name: "grep", status: "ok", durationMs: 5 },
+          ],
+        },
+        false,
+        40,
+      ),
+      completed(
+        "run_code",
+        { code: "patch()" },
+        {
+          ok: true,
+          output: [],
+          calls: [{ name: "edit", status: "ok", durationMs: 6 }],
+        },
+        false,
+        35,
+      ),
+      completed("shell", { command: "bun test" }, { exitCode: 0 }, false, 120),
+      failedRunCode,
+    ]);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Ran git status · 20 ms",
+      "… 4 more actions (2 reads, 1 search, 1 edit)",
+      "◆ Ran bun test · 120 ms",
+      "◆ Failed to run code · 38 ms",
+      "  └ Invalid grep pattern: missing )",
+    ]);
   });
 
   test("omits completed todo_write rows from transcript lines while keeping them inspectable", () => {

@@ -49,7 +49,7 @@ export class AppLayout implements Component {
         ? undefined
         : Math.max(0, Math.floor(availableHeight) - bottomHeight);
     const mainLines = this.main.render(width, mainHeight);
-    const dockLines = this.dock?.render(width) ?? [];
+    const dockLines = this.dock?.render(width, resolveDockHeight(mainHeight)) ?? [];
     const bottomLines = this.bottom.render(width, bottomContentHeight);
     const upperLines = [...mainLines];
 
@@ -93,4 +93,19 @@ function resolveBottomHeight(availableHeight: number | undefined): number {
   // Below the smallest tier, reserve the terminal for bottom and let the
   // active component choose its compact rendering strategy.
   return tier?.bottomHeight ?? terminalHeight;
+}
+
+// Keep the pinned dock bounded relative to remaining transcript height so
+// short terminals never push active tool rows into scrollback.
+function resolveDockHeight(mainHeight: number | undefined): number | undefined {
+  if (mainHeight === undefined) {
+    return undefined;
+  }
+  if (mainHeight <= 4) {
+    return 0;
+  }
+  if (mainHeight <= 9) {
+    return 1;
+  }
+  return Math.min(6, Math.max(3, Math.floor(mainHeight / 2)));
 }

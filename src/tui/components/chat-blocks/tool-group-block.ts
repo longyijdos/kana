@@ -1,11 +1,20 @@
 import path from "node:path";
-import { bold, color, splitLines, truncateToWidth, visibleWidth } from "../../render";
+import {
+  bold,
+  color,
+  splitLines,
+  stripTerminalControlSequences,
+  truncateToWidth,
+  visibleWidth,
+  wrapPlainText,
+} from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import {
   formatToolTargetLine,
   formatToolTranscriptTitle,
   highlightOverwriteMarker,
+  isRunCodeResult,
   sanitizeToolTargetText,
   summarizeEditLineChanges,
 } from "../../tools";
@@ -25,14 +34,13 @@ const EXPLORATION_TOOLS = new Set([
   "mcp_get_tool",
 ]);
 
-const MAX_VISIBLE_ARCHIVED_ENTRIES = 4;
+const MAX_VISIBLE_SETTLED_ENTRIES = 4;
 const HEAD_ANCHOR_COUNT = 1;
 const TAIL_RECENT_COUNT = 2;
-const MAX_VISIBLE_FAILED_ENTRIES = 3;
 const MAX_DETAIL_PREVIEW_LINES = 3;
 const MAX_CLUSTER_SAMPLES = 3;
 
-type ToolCategory = "read" | "search" | "edit" | "command" | "other";
+type ToolCategory = "read" | "search" | "edit" | "command" | "code" | "other";
 
 type GroupEntry =
   | { readonly kind: "single"; readonly block: ToolCallBlock }
@@ -161,32 +169,27 @@ function buildGroupEntries(blocks: readonly ToolCallBlock[]): GroupEntry[] {
 
 function selectVisibleEntryIndices(entries: readonly GroupEntry[]): Set<number> {
   const visible = new Set<number>();
-  const archivedIndices: number[] = [];
-  const failedIndices: number[] = [];
+  const settledIndices: number[] = [];
 
   for (const [index, entry] of entries.entries()) {
     if (entry.kind === "single" && entry.block.state === "running") {
       visible.add(index);
-    } else if (entry.kind === "single" && entry.block.state === "failed") {
-      failedIndices.push(index);
     } else {
-      archivedIndices.push(index);
+      settledIndices.push(index);
     }
   }
 
-  for (const index of failedIndices.slice(-MAX_VISIBLE_FAILED_ENTRIES)) {
-    visible.add(index);
-  }
-
-  if (archivedIndices.length <= MAX_VISIBLE_ARCHIVED_ENTRIES) {
-    for (const index of archivedIndices) {
+  // Keep a single contiguous collapsed window in the middle so past failures
+  // never fragment the group or push the summary row out of the viewport.
+  if (settledIndices.length <= MAX_VISIBLE_SETTLED_ENTRIES) {
+    for (const index of settledIndices) {
       visible.add(index);
     }
   } else {
-    for (const index of archivedIndices.slice(0, HEAD_ANCHOR_COUNT)) {
+    for (const index of settledIndices.slice(0, HEAD_ANCHOR_COUNT)) {
       visible.add(index);
     }
-    for (const index of archivedIndices.slice(-TAIL_RECENT_COUNT)) {
+    for (const index of settledIndices.slice(-TAIL_RECENT_COUNT)) {
       visible.add(index);
     }
   }
@@ -230,7 +233,18 @@ function renderIndentedDetail(block: ToolCallBlock, width: number, maxLines: num
   const prefix = "  └ ";
   const indent = "    ";
   const contentWidth = Math.max(1, width - visibleWidth(prefix));
-  const detailLines = block.renderGroupDetailLines(contentWidth, maxLines);
+  const detailLines =
+    block.toolName === "run_code" &&
+    block.state === "failed" &&
+    isRunCodeResult(block.resultSnapshot) &&
+    !block.resultSnapshot.ok
+      ? wrapPlainText(
+          stripTerminalControlSequences(block.resultSnapshot.error.message),
+          contentWidth,
+        )
+          .slice(0, maxLines)
+          .map((line) => color(line, tuiTheme.error))
+      : block.renderGroupDetailLines(contentWidth, maxLines);
 
   return detailLines.map((line, index) => {
     const gutter = index === 0 ? color(prefix, tuiTheme.border) : indent;
@@ -409,15 +423,29 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     search: 0,
     edit: 0,
     command: 0,
+    code: 0,
     other: 0,
   };
+  let totalActions = 0;
   let failedCount = 0;
 
   for (const block of blocks) {
-    counts[classifyTool(block.toolName)] += 1;
     if (block.state === "failed") {
       failedCount += 1;
     }
+    if (
+      block.toolName === "run_code" &&
+      isRunCodeResult(block.resultSnapshot) &&
+      block.resultSnapshot.calls.length > 0
+    ) {
+      for (const call of block.resultSnapshot.calls) {
+        counts[classifyTool(call.name)] += 1;
+        totalActions += 1;
+      }
+      continue;
+    }
+    counts[classifyTool(block.toolName)] += 1;
+    totalActions += 1;
   }
 
   const breakdown = [
@@ -429,10 +457,11 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     counts.command > 0
       ? `${counts.command} ${counts.command === 1 ? "command" : "commands"}`
       : undefined,
+    counts.code > 0 ? `${counts.code} ${counts.code === 1 ? "script" : "scripts"}` : undefined,
     counts.other > 0 ? `${counts.other} ${counts.other === 1 ? "tool" : "tools"}` : undefined,
   ].filter((part): part is string => part !== undefined);
 
-  const countLabel = `${blocks.length} more ${blocks.length === 1 ? "action" : "actions"}`;
+  const countLabel = `${totalActions} more ${totalActions === 1 ? "action" : "actions"}`;
   const detail = breakdown.length > 0 ? ` (${breakdown.join(", ")})` : "";
   const failedSuffix =
     failedCount > 0 ? color(`${META_SEPARATOR}${failedCount} failed`, tuiTheme.error) : "";
@@ -458,9 +487,10 @@ function classifyTool(toolName: string): ToolCategory {
     case "write":
       return "edit";
     case "shell":
-    case "run_code":
     case "job_start":
       return "command";
+    case "run_code":
+      return "code";
     default:
       return "other";
   }

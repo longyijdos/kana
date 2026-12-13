@@ -190,7 +190,8 @@ export class ToolCallBlock implements Component {
     if (output.length <= maxLines) {
       return output;
     }
-    return this.currentState() === "running" ? output.slice(-maxLines) : output.slice(0, maxLines);
+    const preferTail = this.currentState() === "running" || this.toolCall.name === "shell";
+    return preferTail ? output.slice(-maxLines) : output.slice(0, maxLines);
   }
 
   // Every ToolCallBlock is inspectable: short output, missing results,
