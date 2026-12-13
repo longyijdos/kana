@@ -1,18 +1,12 @@
 import { randomUUID } from "node:crypto";
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  unlinkSync,
-} from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { type Static, Type } from "typebox";
 
 import { parseWithSchema, writeFileAtomic } from "@/utils";
 import { loadKanaConfig } from "../config";
 import { encodeKanaWorkspacePath, getKanaConfigPaths } from "../path";
+import { withDailyMemoryWriteLock } from "./lock";
 
 export const KANA_MEMORY_SCOPES = ["global", "project"] as const;
 const CHECKPOINT_HEADER = "<!-- kana-memory-checkpoint: ";
@@ -134,10 +128,11 @@ export function appendKanaMemory(options: AppendKanaMemoryOptions): KanaMemoryEn
     reason: normalizeOptionalText(options.reason),
     content,
   };
-  const { dailyPath, dailyDirectory } = getKanaMemoryPaths(scope, options);
+  const { dailyPath } = getKanaMemoryPaths(scope, options);
 
-  mkdirSync(dailyDirectory, { recursive: true });
-  appendFileSync(dailyPath, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+  withDailyMemoryWriteLock(dailyPath, () => {
+    appendFileSync(dailyPath, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+  });
 
   return entry;
 }

@@ -469,16 +469,19 @@ export class KanaConversationHost<TConfiguration = never> {
     return Promise.all(
       scopes.map(async (scope): Promise<KanaMemoryCompactSummary> => {
         try {
-          const result = await this.memoryConsolidationQueue.enqueue(scope, () =>
-            runFullMemoryConsolidation(this.configData, {
-              scope,
-              cwd: process.cwd(),
-              env: this.env,
-              customProviderSnapshot: this.customProviderSnapshot,
-              userRequest,
-              signal,
-              logger,
-            }),
+          const result = await this.memoryConsolidationQueue.enqueue(
+            scope,
+            () =>
+              runFullMemoryConsolidation(this.configData, {
+                scope,
+                cwd: process.cwd(),
+                env: this.env,
+                customProviderSnapshot: this.customProviderSnapshot,
+                userRequest,
+                signal,
+                logger,
+              }),
+            { signal },
           );
           const activeSession = this.sessionRegistry.getActiveSession();
           if (activeSession?.persistent) {
@@ -496,6 +499,9 @@ export class KanaConversationHost<TConfiguration = never> {
             ? { target: scope, outcome: result.outcome, error: result.error }
             : { target: scope, outcome: result.outcome };
         } catch (error) {
+          if (signal.aborted) {
+            return { target: scope, outcome: "aborted" };
+          }
           return {
             target: scope,
             outcome: "error",

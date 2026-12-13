@@ -6,7 +6,9 @@ import {
   type MemoryConsolidationResult,
   runIncrementalMemoryConsolidation,
 } from "./consolidation-agent";
+import { acquireKanaMemoryLock } from "./lock";
 import {
+  getKanaMemoryPaths,
   KANA_MEMORY_SCOPES,
   type KanaMemoryScope,
   type PendingKanaMemoryBatch,
@@ -43,7 +45,11 @@ type ScheduleMemoryConsolidationOptions = {
 };
 
 export type MemoryConsolidationQueue = {
-  enqueue<T>(scope: KanaMemoryScope, operation: () => Promise<T>): Promise<T>;
+  enqueue<T>(
+    scope: KanaMemoryScope,
+    operation: () => Promise<T>,
+    options?: { signal?: AbortSignal },
+  ): Promise<T>;
 };
 
 export type CreateMemoryConsolidationSchedulerOptions = {
@@ -65,7 +71,9 @@ export function createMemoryConsolidationQueue(): MemoryConsolidationQueue {
     global: new SerialTaskQueue(),
     project: new SerialTaskQueue(),
   };
-  return { enqueue: (scope, operation) => queues[scope].run(operation) };
+  return {
+    enqueue: (scope, operation, options) => queues[scope].run(operation, options?.signal),
+  };
 }
 
 export function createMemoryConsolidationScheduler(
@@ -89,18 +97,25 @@ export function createMemoryConsolidationScheduler(
     for (const listener of listeners) listener(event);
   };
   let closePromise: Promise<void> | undefined;
-  const runIncremental =
-    options.runIncremental ??
-    ((scope, batch, logger, signal) =>
-      runIncrementalMemoryConsolidation(config, {
-        scope,
-        batch,
-        cwd: options.cwd,
-        env: options.env,
-        customProviderSnapshot: options.customProviderSnapshot,
-        logger,
-        signal,
-      }));
+  const runIncremental = (
+    scope: KanaMemoryScope,
+    batch: PendingKanaMemoryBatch,
+    logger: Logger,
+    signal: AbortSignal,
+    assertLockOwned: () => void,
+  ) =>
+    options.runIncremental
+      ? options.runIncremental(scope, batch, logger, signal)
+      : runIncrementalMemoryConsolidation(config, {
+          scope,
+          batch,
+          cwd: options.cwd,
+          env: options.env,
+          customProviderSnapshot: options.customProviderSnapshot,
+          logger,
+          signal,
+          assertLockOwned,
+        });
 
   function scheduleScope(
     scope: KanaMemoryScope,
@@ -120,58 +135,102 @@ export function createMemoryConsolidationScheduler(
       activities.add(activity);
       publish({ type: "activity_changed" });
     };
-    const promise = queue.enqueue(scope, async () => {
+    const promise = (async () => {
       try {
-        while (!shutdown.signal.aborted) {
-          request = nextRequest ?? request;
-          nextRequest = undefined;
-          try {
-            const batch = readPendingKanaMemoryBatch(scope, options);
-            if (!batch) return;
-            if (activity.status === "queued") {
-              (request.logger ?? defaultLogger).info("memory_consolidation.scheduled", {
+        await queue.enqueue(
+          scope,
+          async () => {
+            while (!shutdown.signal.aborted) {
+              request = nextRequest ?? request;
+              nextRequest = undefined;
+              if (
+                recovery &&
+                activity.status === "queued" &&
+                !readPendingKanaMemoryBatch(scope, options)
+              ) {
+                return;
+              }
+              const { memoryPath } = getKanaMemoryPaths(scope, options);
+              const lock = await acquireKanaMemoryLock(memoryPath, {
                 scope,
-                origin: recovery ? "startup" : "remember",
+                signal: shutdown.signal,
+                logger: request.logger ?? defaultLogger,
               });
-              if (recovery) showQueued();
-              activity.status = "organizing";
-              publish({ type: "activity_changed" });
+              if (!lock) return;
+
+              let retryAfterLockLoss = false;
+              try {
+                while (!shutdown.signal.aborted) {
+                  if (nextRequest) {
+                    request = nextRequest;
+                    nextRequest = undefined;
+                  }
+                  try {
+                    lock.assertOwned();
+                    const batch = readPendingKanaMemoryBatch(scope, options);
+                    if (!batch) return;
+                    if (activity.status === "queued") {
+                      (request.logger ?? defaultLogger).info("memory_consolidation.scheduled", {
+                        scope,
+                        origin: recovery ? "startup" : "remember",
+                      });
+                      if (recovery) showQueued();
+                      activity.status = "organizing";
+                      publish({ type: "activity_changed" });
+                    }
+                    if (shutdown.signal.aborted) return;
+                    const result = await runIncremental(
+                      scope,
+                      batch,
+                      request.logger ?? defaultLogger,
+                      lock.signal,
+                      () => lock.assertOwned(),
+                    );
+                    if (!shutdown.signal.aborted) lock.assertOwned();
+                    request.onCompleted?.(scope, result);
+                    if (result.outcome === "updated" || result.outcome === "unchanged") continue;
+                    if (shutdown.signal.aborted) return;
+                    publish({
+                      type: "failed",
+                      scope,
+                      error:
+                        result.outcome === "error"
+                          ? result.error
+                          : `Consolidation ended with ${result.outcome}.`,
+                    });
+                    if (!nextRequest) return;
+                  } catch (error) {
+                    if (shutdown.signal.aborted) return;
+                    publish({ type: "failed", scope, error: formatError(error) });
+                    // Only a new trigger that arrived while running can retry a failed batch here.
+                    if (!nextRequest) throw error;
+                    (request.logger ?? defaultLogger).warn("memory_consolidation.retry_requested", {
+                      scope,
+                      error,
+                    });
+                    if (lock.compromised) {
+                      retryAfterLockLoss = true;
+                      break;
+                    }
+                  }
+                }
+              } finally {
+                await lock.release();
+              }
+
+              if (!retryAfterLockLoss) return;
             }
-            if (shutdown.signal.aborted) return;
-            const result = await runIncremental(
-              scope,
-              batch,
-              request.logger ?? defaultLogger,
-              shutdown.signal,
-            );
-            request.onCompleted?.(scope, result);
-            if (result.outcome === "updated" || result.outcome === "unchanged") continue;
-            if (shutdown.signal.aborted) return;
-            publish({
-              type: "failed",
-              scope,
-              error:
-                result.outcome === "error"
-                  ? result.error
-                  : `Consolidation ended with ${result.outcome}.`,
-            });
-            if (!nextRequest) return;
-          } catch (error) {
-            if (shutdown.signal.aborted) return;
-            publish({ type: "failed", scope, error: formatError(error) });
-            // Only a new trigger that arrived while running can retry a failed batch here.
-            if (!nextRequest) throw error;
-            (request.logger ?? defaultLogger).warn("memory_consolidation.retry_requested", {
-              scope,
-              error,
-            });
-          }
-        }
+          },
+          { signal: shutdown.signal },
+        );
+      } catch (error) {
+        if (shutdown.signal.aborted) return;
+        throw error;
       } finally {
         active.delete(scope);
         if (activities.delete(activity)) publish({ type: "activity_changed" });
       }
-    });
+    })();
     active.set(scope, {
       promise,
       logger,

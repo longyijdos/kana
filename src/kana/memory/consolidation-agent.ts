@@ -11,7 +11,9 @@ import {
   type MemoryConsolidationMode,
   type MemoryConsolidationTransaction,
 } from "./consolidation-tools";
+import { acquireKanaMemoryLock } from "./lock";
 import {
+  getKanaMemoryPaths,
   type KanaMemoryEntry,
   type KanaMemoryScope,
   loadKanaMemory,
@@ -119,9 +121,10 @@ type ConsolidationRunOptions = Omit<CreateMemoryConsolidationAgentOptions, "mode
 type RunFullMemoryConsolidationOptions = ConsolidationRunOptions & { userRequest?: string };
 type RunIncrementalMemoryConsolidationOptions = ConsolidationRunOptions & {
   batch: PendingKanaMemoryBatch;
+  assertLockOwned?: () => void;
 };
 type RunMemoryConsolidationOptions =
-  | (RunFullMemoryConsolidationOptions & { mode: "full" })
+  | (RunFullMemoryConsolidationOptions & { mode: "full"; assertLockOwned?: () => void })
   | (RunIncrementalMemoryConsolidationOptions & { mode: "incremental" });
 
 async function runMemoryConsolidation(
@@ -144,6 +147,7 @@ async function runMemoryConsolidation(
   const abort = () => agent.abort();
 
   if (options.signal?.aborted) {
+    options.assertLockOwned?.();
     logger.info("memory_consolidation.ended", {
       scope: options.scope,
       mode: options.mode,
@@ -173,6 +177,7 @@ async function runMemoryConsolidation(
   const endReason = options.signal?.aborted ? "aborted" : end.reason;
 
   if (endReason === "stop") {
+    options.assertLockOwned?.();
     if (options.mode === "incremental") {
       if (!review?.confirmed)
         throw new Error("Memory consolidation ended without confirming the batch.");
@@ -189,6 +194,8 @@ async function runMemoryConsolidation(
         });
       }
     }
+  } else if (endReason === "aborted") {
+    options.assertLockOwned?.();
   }
 
   const outcome = endReason === "stop" ? (memory.hasChanges ? "updated" : "unchanged") : endReason;
@@ -199,11 +206,37 @@ async function runMemoryConsolidation(
     : { state: agent.state, outcome };
 }
 
-export function runFullMemoryConsolidation(
+export async function runFullMemoryConsolidation(
   config: KanaConfig,
   options: RunFullMemoryConsolidationOptions,
 ): Promise<MemoryConsolidationResult> {
-  return runMemoryConsolidation(config, { ...options, mode: "full" });
+  const logger = options.logger ?? createNoopLogger();
+  const { memoryPath } = getKanaMemoryPaths(options.scope, options);
+  const lock = await acquireKanaMemoryLock(memoryPath, {
+    scope: options.scope,
+    signal: options.signal,
+    logger,
+  });
+  if (!lock) {
+    const agent = createMemoryConsolidationAgent(config, { ...options, mode: "full" });
+    logger.info("memory_consolidation.ended", {
+      scope: options.scope,
+      mode: "full",
+      outcome: "aborted",
+    });
+    return { state: agent.state, outcome: "aborted" };
+  }
+
+  try {
+    return await runMemoryConsolidation(config, {
+      ...options,
+      mode: "full",
+      signal: lock.signal,
+      assertLockOwned: () => lock.assertOwned(),
+    });
+  } finally {
+    await lock.release();
+  }
 }
 
 export function runIncrementalMemoryConsolidation(

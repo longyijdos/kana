@@ -14,4 +14,5 @@ export {
   type MemoryConsolidationScheduler,
 } from "./consolidation-scheduler";
 export { createMemoryConsolidationTransaction } from "./consolidation-tools";
+export { acquireKanaMemoryLock, KanaMemoryLockLostError } from "./lock";
 export * from "./storage";
