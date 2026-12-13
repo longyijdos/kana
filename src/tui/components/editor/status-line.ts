@@ -1,9 +1,10 @@
 import type { KanaToolApprovalMode } from "@/kana";
 import { color, stripTerminalControlSequences, truncateToWidth, visibleWidth } from "../../render";
 import { tuiTheme } from "../../theme";
+import { type ContextUsageSnapshot, formatCompactTokens } from "../../utils/context-usage";
 import { STATUS_SEPARATOR } from "../chrome";
 
-const CONTEXT_BAR_WIDTH = 8;
+const CONTEXT_BAR_WIDTH = 10;
 
 type StatusLineGoalProgress = {
   readonly round: number;
@@ -12,7 +13,7 @@ type StatusLineGoalProgress = {
 
 export type StatusLineState = {
   cleanMode?: boolean;
-  contextUsedPercent?: number;
+  contextUsage?: ContextUsageSnapshot;
   approvalMode?: KanaToolApprovalMode;
   goalProgress?: StatusLineGoalProgress;
   gitBranch?: string;
@@ -24,8 +25,9 @@ export function renderStatusLine(
   state: StatusLineState,
 ): string {
   const separator = color(STATUS_SEPARATOR, tuiTheme.border);
-  const fullLeft = buildLeftSegment(model, state, separator, true);
-  const compactLeft = buildLeftSegment(model, state, separator, false);
+  const fullLeft = buildLeftSegment(model, state, separator, "full");
+  const compactLeft = buildLeftSegment(model, state, separator, "compact");
+  const minimalLeft = buildLeftSegment(model, state, separator, "minimal");
   const cwdRight = color(formatCwd(process.cwd()), tuiTheme.textMuted);
   const branchText = sanitizeBranch(state.gitBranch);
   const fullRight = branchText
@@ -50,22 +52,23 @@ export function renderStatusLine(
   if (branchText && fits(compactLeft, cwdRight)) {
     return join(compactLeft, cwdRight);
   }
+  if (fits(minimalLeft, cwdRight)) {
+    return join(minimalLeft, cwdRight);
+  }
 
-  return truncateToWidth(`${compactLeft}${separator}${cwdRight}`, width);
+  return truncateToWidth(`${minimalLeft}${separator}${cwdRight}`, width);
 }
 
 function buildLeftSegment(
   model: string | undefined,
   state: StatusLineState,
   separator: string,
-  includeBar: boolean,
+  contextMode: "full" | "compact" | "minimal",
 ): string {
   const parts = [
     model ? color(model, tuiTheme.accent) : undefined,
     state.cleanMode ? color("Clean", tuiTheme.command) : undefined,
-    state.contextUsedPercent === undefined
-      ? undefined
-      : formatContextMeter(state.contextUsedPercent, includeBar),
+    state.contextUsage ? formatContextMeter(state.contextUsage, contextMode) : undefined,
     state.approvalMode ? formatApprovalBadge(state.approvalMode) : undefined,
     state.goalProgress
       ? color(`Goal ${state.goalProgress.round}/${state.goalProgress.maxRounds}`, tuiTheme.info)
@@ -75,12 +78,22 @@ function buildLeftSegment(
   return parts.join(separator);
 }
 
-function formatContextMeter(rawPercent: number, includeBar: boolean): string {
-  const percent = Math.min(100, Math.max(0, Math.round(rawPercent)));
+function formatContextMeter(
+  usage: ContextUsageSnapshot,
+  mode: "full" | "compact" | "minimal",
+): string {
+  const percent = Math.min(100, Math.max(0, Math.round(usage.usedPercent)));
   const tone = percent >= 85 ? tuiTheme.error : percent >= 70 ? tuiTheme.warning : tuiTheme.info;
-  const label = color(`${percent}% ctx`, tone);
-  if (!includeBar) {
-    return label;
+  const prefix = color("ctx", tuiTheme.textMuted);
+
+  if (mode === "minimal") {
+    return `${prefix} ${color(`${percent}%`, tone)}`;
+  }
+
+  const counts = `${formatCompactTokens(usage.usedTokens)}/${formatCompactTokens(usage.limitTokens)}`;
+  const summary = color(`${counts} (${percent}%)`, tone);
+  if (mode === "compact") {
+    return `${prefix} ${summary}`;
   }
 
   const filled = Math.min(
@@ -90,7 +103,7 @@ function formatContextMeter(rawPercent: number, includeBar: boolean): string {
   const bar =
     color("━".repeat(filled), tone) +
     color("─".repeat(CONTEXT_BAR_WIDTH - filled), tuiTheme.border);
-  return `${bar} ${label}`;
+  return `${prefix} ${bar} ${summary}`;
 }
 
 function formatApprovalBadge(mode: KanaToolApprovalMode): string {

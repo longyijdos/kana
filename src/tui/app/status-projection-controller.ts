@@ -2,7 +2,7 @@ import type { Agent } from "@/agent";
 import { addModelUsage, type ModelUsage } from "@/core";
 import type { Editor, StatusLineState } from "../components";
 import { formatInteger } from "../render";
-import { calculateContextUsedPercent } from "../utils/context-usage";
+import { createContextUsageSnapshot } from "../utils/context-usage";
 
 export type StatusProjectionControllerOptions = {
   editor: Editor;
@@ -48,7 +48,7 @@ export class StatusProjectionController {
   updateContextUsage(estimatedTokens?: number): void {
     const state = this.options.getAgentState();
     this.options.editor.updateStatus({
-      contextUsedPercent: calculateContextUsedPercent(
+      contextUsage: createContextUsageSnapshot(
         estimatedTokens ?? this.options.estimateContextTokens(),
         state.contextLimit ?? state.model.metadata.contextWindow,
       ),

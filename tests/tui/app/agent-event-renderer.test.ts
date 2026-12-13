@@ -119,11 +119,11 @@ describe("AgentEventRenderer", () => {
 
   test("renders manual context compaction as a persistent transcript marker", () => {
     const transcript = new TranscriptComponent();
-    const percents: number[] = [];
+    const usages: Array<{ usedTokens: number; limitTokens: number; usedPercent: number }> = [];
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
-      updateContextUsedPercent: (percent) => percents.push(percent),
+      updateContextUsage: (usage) => usages.push(usage),
     });
 
     renderer.handle({
@@ -144,7 +144,7 @@ describe("AgentEventRenderer", () => {
     expect(stripAnsi(transcript.render(80).join("\n"))).toContain(
       "Context compacted · 60.8k → ~14.8k tokens",
     );
-    expect(percents).toEqual([15]);
+    expect(usages).toEqual([{ usedTokens: 14_800, limitTokens: 100_000, usedPercent: 15 }]);
   });
 
   test("preserves LaTeX source for live assistant text when rendering is disabled", () => {

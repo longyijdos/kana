@@ -28,6 +28,7 @@ import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
 import { activeTuiThemeName, applyTuiTheme, tuiTheme } from "../theme";
 import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
 import { renderTodoState } from "../tools";
+import { createContextUsageSnapshot } from "../utils/context-usage";
 import { readGitBranch } from "../utils/git-branch";
 import { preloadSyntaxHighlighter } from "../utils/syntax-highlighter";
 import { AgentEventRenderer } from "./agent-event-renderer";
@@ -200,7 +201,7 @@ export class KanaTuiApp {
       tui: this.tui,
       ...this.richText,
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
-      updateContextUsedPercent: (contextUsedPercent) => this.status.update({ contextUsedPercent }),
+      updateContextUsage: (contextUsage) => this.status.update({ contextUsage }),
     });
     this.mcpLifecycle = new McpLifecycleController({
       transcript: this.transcript,
@@ -905,15 +906,13 @@ export class KanaTuiApp {
           );
           if (this.contextCompact.handleCompacted(summary)) {
             this.status.recordUsage(event.event.usage);
-            this.status.update({
-              contextUsedPercent: Math.min(
-                100,
-                Math.max(
-                  0,
-                  Math.round((event.event.estimatedAfterTokens / event.event.contextLimit) * 100),
-                ),
-              ),
-            });
+            const contextUsage = createContextUsageSnapshot(
+              event.event.estimatedAfterTokens,
+              event.event.contextLimit,
+            );
+            if (contextUsage) {
+              this.status.update({ contextUsage });
+            }
             this.tui.requestRender();
             break;
           }

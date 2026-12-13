@@ -12,7 +12,7 @@ describe("prompt editor status line", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
 
     editor.updateStatus({
-      contextUsedPercent: 18,
+      contextUsage: { usedTokens: 180_000, limitTokens: 1_000_000, usedPercent: 18 },
       approvalMode: "unless_trusted",
       goalProgress: { round: 2, maxRounds: 5 },
       gitBranch: "feat/tui",
@@ -21,39 +21,53 @@ describe("prompt editor status line", () => {
     const statusLine = editor.render(120).at(-1) ?? "";
     const rendered = stripAnsi(statusLine);
 
-    expect(rendered).toStartWith("deepseek-v4-pro · high │ ━─────── 18% ctx │ Ask │ Goal 2/5");
+    expect(rendered).toStartWith(
+      "deepseek-v4-pro · high │ ctx ━━──────── 180k/1M (18%) │ Ask │ Goal 2/5",
+    );
     expect(rendered).toEndWith("(feat/tui)");
     expect(rendered).not.toContain("Idle");
     expect(rendered).not.toContain("Ctrl+C exit");
-    expect(statusLine).toContain(color("18% ctx", tuiTheme.info));
+    expect(statusLine).toContain(color("180k/1M (18%)", tuiTheme.info));
   });
 
   test("colors context usage by warning and error thresholds and highlights auto-approve", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
 
-    editor.updateStatus({ contextUsedPercent: 76, approvalMode: "never" });
+    editor.updateStatus({
+      contextUsage: { usedTokens: 152_000, limitTokens: 200_000, usedPercent: 76 },
+      approvalMode: "never",
+    });
     const warningLine = editor.render(120).at(-1) ?? "";
-    expect(warningLine).toContain(color("76% ctx", tuiTheme.warning));
+    expect(warningLine).toContain(color("152k/200k (76%)", tuiTheme.warning));
     expect(warningLine).toContain(color("Auto-approve", tuiTheme.warning));
 
-    editor.updateStatus({ contextUsedPercent: 90, approvalMode: "always" });
+    editor.updateStatus({
+      contextUsage: { usedTokens: 886_000, limitTokens: 1_000_000, usedPercent: 89 },
+      approvalMode: "always",
+    });
     const errorLine = editor.render(120).at(-1) ?? "";
-    expect(errorLine).toContain(color("90% ctx", tuiTheme.error));
+    expect(stripAnsi(errorLine)).toContain("ctx ━━━━━━━━━─ 886k/1M (89%)");
+    expect(errorLine).toContain(color("886k/1M (89%)", tuiTheme.error));
     expect(stripAnsi(errorLine)).toContain("Always ask");
   });
 
   test("drops the context bar and branch gracefully on narrow terminals", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
     editor.updateStatus({
-      contextUsedPercent: 42,
+      contextUsage: { usedTokens: 84_000, limitTokens: 200_000, usedPercent: 42 },
       approvalMode: "never",
       gitBranch: "feature/very-long-branch-name",
     });
 
-    const compact = stripAnsi(editor.render(62).at(-1) ?? "");
-    expect(compact).toContain("42% ctx");
+    const compact = stripAnsi(editor.render(78).at(-1) ?? "");
+    expect(compact).toContain("ctx 84k/200k (42%)");
     expect(compact).toContain("Auto-approve");
-    expect(compact).not.toContain("━━━");
+    expect(compact).not.toContain("━━━━");
+
+    const minimal = stripAnsi(editor.render(66).at(-1) ?? "");
+    expect(minimal).toContain("ctx 42%");
+    expect(minimal).toContain("Auto-approve");
+    expect(minimal).not.toContain("feature/very-long-branch-name");
   });
 
   test("keeps clean mode visible in the status line", () => {

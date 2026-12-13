@@ -14,6 +14,7 @@ import {
 import { stripTerminalControlSequences } from "../render";
 import type { Tui } from "../runtime";
 import { tuiTheme } from "../theme";
+import { type ContextUsageSnapshot, createContextUsageSnapshot } from "../utils/context-usage";
 import { formatContextCompaction, formatUserMessage } from "./history";
 import { StreamingTextPresenter } from "./streaming-text-presenter";
 import { ToolCallBlocks } from "./tool-call-blocks";
@@ -25,7 +26,7 @@ export type AgentEventRendererOptions = {
   renderLatex?: boolean;
   renderMermaid?: boolean;
   smoothTextStreaming?: boolean;
-  updateContextUsedPercent?: (percent: number) => void;
+  updateContextUsage?: (usage: ContextUsageSnapshot) => void;
 };
 
 export class AgentEventRenderer {
@@ -108,7 +109,7 @@ export class AgentEventRenderer {
         break;
       case "context_compaction_start":
         break;
-      case "context_compacted":
+      case "context_compacted": {
         if (event.reason !== "manual") {
           this.settleActiveWorkGroup();
         }
@@ -117,16 +118,18 @@ export class AgentEventRenderer {
             color: tuiTheme.textMuted,
           }),
         );
-        this.options.updateContextUsedPercent?.(
-          Math.min(
-            100,
-            Math.max(0, Math.round((event.estimatedAfterTokens / event.contextLimit) * 100)),
-          ),
+        const contextUsage = createContextUsageSnapshot(
+          event.estimatedAfterTokens,
+          event.contextLimit,
         );
+        if (contextUsage) {
+          this.options.updateContextUsage?.(contextUsage);
+        }
         if (event.reason !== "manual") {
           this.ensureActiveWorkGroup();
         }
         break;
+      }
       case "message_start":
         this.handleAssistantStart(event.message);
         break;
