@@ -1,3 +1,4 @@
+export { ANIMATION_FRAME_INTERVAL_MS, useAnimationPhase } from "./animation";
 export type { Component } from "./component";
 export { CURSOR_MARKER, stripCursorMarker } from "./cursor";
 export {

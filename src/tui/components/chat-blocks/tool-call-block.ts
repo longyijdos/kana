@@ -101,6 +101,10 @@ export class ToolCallBlock implements Component {
     return this.phaseTimer.active;
   }
 
+  get version(): number {
+    return this.renderVersion;
+  }
+
   invalidate(): void {
     this.renderVersion += 1;
     this.cachedWidth = undefined;

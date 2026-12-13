@@ -63,6 +63,11 @@ export class ToolGroupBlock implements Component {
   private readonly items: ToolGroupItem[] = [];
   private readonly workTimer: ElapsedTimer;
   private workStatus: WorkStatus = "none";
+  private groupVersion = 0;
+  private cachedWidth?: number;
+  private cachedGroupVersion?: number;
+  private cachedItemVersions?: number[];
+  private cachedLines?: string[];
 
   constructor(initialItems: readonly ToolGroupItem[] = [], now: Clock = Date.now) {
     this.items.push(...initialItems);
@@ -71,6 +76,7 @@ export class ToolGroupBlock implements Component {
 
   addBlock(item: ToolGroupItem): void {
     this.items.push(item);
+    this.clearCache();
   }
 
   startWorking(): void {
@@ -79,6 +85,7 @@ export class ToolGroupBlock implements Component {
     }
     this.workStatus = "working";
     this.workTimer.start();
+    this.clearCache();
   }
 
   settleWorked(): void {
@@ -87,6 +94,7 @@ export class ToolGroupBlock implements Component {
     }
     this.workTimer.stop();
     this.workStatus = "worked";
+    this.clearCache();
   }
 
   settleAborted(): void {
@@ -95,15 +103,18 @@ export class ToolGroupBlock implements Component {
     }
     this.workTimer.stop();
     this.workStatus = "aborted";
+    this.clearCache();
   }
 
   stopWorkingTimer(): void {
     this.workTimer.stop();
+    this.clearCache();
   }
 
   resumeWorkingTimer(): void {
     if (this.workStatus === "working") {
       this.workTimer.resume();
+      this.clearCache();
     }
   }
 
@@ -124,12 +135,17 @@ export class ToolGroupBlock implements Component {
   }
 
   invalidate(): void {
+    this.clearCache();
     for (const item of this.items) {
       item.invalidate();
     }
   }
 
   render(width: number, availableHeight?: number): string[] {
+    if (this.canUseCache(width)) {
+      return this.cachedLines!;
+    }
+
     const entries = buildGroupEntries(this.items);
     if (entries.length === 0 && this.workStatus === "none") {
       return [];
@@ -174,7 +190,53 @@ export class ToolGroupBlock implements Component {
       );
     }
 
-    return lines.map((line) => truncateToWidth(line, width));
+    const rendered = lines.map((line) => truncateToWidth(line, width));
+    if (this.isCacheable()) {
+      this.cachedWidth = width;
+      this.cachedGroupVersion = this.groupVersion;
+      this.cachedItemVersions = this.items.map((item) => item.version);
+      this.cachedLines = rendered;
+    }
+    return rendered;
+  }
+
+  private clearCache(): void {
+    this.groupVersion += 1;
+    this.cachedWidth = undefined;
+    this.cachedGroupVersion = undefined;
+    this.cachedItemVersions = undefined;
+    this.cachedLines = undefined;
+  }
+
+  private isCacheable(): boolean {
+    if (this.workStatus === "working") {
+      return false;
+    }
+    for (const item of this.items) {
+      if (item.hasActiveTimer()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private canUseCache(width: number): boolean {
+    if (
+      !this.cachedLines ||
+      this.cachedWidth !== width ||
+      this.cachedGroupVersion !== this.groupVersion ||
+      !this.cachedItemVersions ||
+      this.cachedItemVersions.length !== this.items.length ||
+      !this.isCacheable()
+    ) {
+      return false;
+    }
+    for (let index = 0; index < this.items.length; index += 1) {
+      if (this.cachedItemVersions[index] !== this.items[index]!.version) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 
@@ -660,6 +722,7 @@ function renderWorkFooter(
       renderActivityLine("Working", {
         detail: elapsedSeconds >= 1 ? formatWorkDuration(elapsedSeconds) : undefined,
         hint: timerActive ? "Esc to abort" : undefined,
+        animated: timerActive,
       }),
       width,
     );

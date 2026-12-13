@@ -1,4 +1,13 @@
-import { bold, type Color, color, truncateToWidth } from "../render";
+import {
+  blendRgb,
+  bold,
+  type Color,
+  color,
+  renderPulseGlyph,
+  renderShimmerText,
+  truncateToWidth,
+} from "../render";
+import { useAnimationPhase } from "../runtime";
 import { tuiTheme } from "../theme";
 
 export const PROMPT_PREFIX = "❯ ";
@@ -31,10 +40,26 @@ export function renderStripHeader(
 
 export function renderActivityLine(
   label: string,
-  options: { detail?: string; hint?: string } = {},
+  options: { detail?: string; hint?: string; animated?: boolean; phaseMs?: number } = {},
 ): string {
-  const glyph = color("◉", tuiTheme.warning);
-  const title = color(label, tuiTheme.textSecondary);
+  const phaseMs = options.phaseMs ?? (options.animated ? useAnimationPhase() : undefined);
+  const glyph =
+    phaseMs !== undefined
+      ? renderPulseGlyph("◉", {
+          base: tuiTheme.textMuted,
+          highlight: tuiTheme.warning,
+          phaseMs,
+          fallbackGlyph: "◌",
+        })
+      : color("◉", tuiTheme.warning);
+  const title =
+    phaseMs !== undefined
+      ? renderShimmerText(label, {
+          base: blendRgb(tuiTheme.textMuted, tuiTheme.textSecondary, 0.35),
+          highlight: tuiTheme.text,
+          phaseMs,
+        })
+      : color(label, tuiTheme.textSecondary);
   const detail = options.detail
     ? color(`${META_SEPARATOR}${options.detail}`, tuiTheme.textMuted)
     : "";

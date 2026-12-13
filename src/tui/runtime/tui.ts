@@ -1,4 +1,9 @@
-import { truncateToWidth, visibleWidth } from "../render";
+import { getTerminalColorMode, truncateToWidth, visibleWidth } from "../render";
+import {
+  ANIMATION_FRAME_INTERVAL_MS,
+  runAnimationFrame,
+  UNCOLORED_ANIMATION_FRAME_INTERVAL_MS,
+} from "./animation";
 import { type Component, Container } from "./component";
 import { CURSOR_MARKER } from "./cursor";
 import type { Terminal } from "./terminal";
@@ -22,9 +27,14 @@ export class Tui extends Container {
   private hasRendered = false;
   private renderRequested = false;
   private renderTimer?: ReturnType<typeof setTimeout>;
+  private animationTimer?: ReturnType<typeof setTimeout>;
+  private animationOriginMs?: number;
   private stopped = true;
 
-  constructor(readonly terminal: Terminal) {
+  constructor(
+    readonly terminal: Terminal,
+    private readonly now: () => number = Date.now,
+  ) {
     super();
   }
 
@@ -32,6 +42,8 @@ export class Tui extends Container {
     this.stopped = false;
     this.hasRendered = false;
     this.renderRequested = false;
+    this.clearAnimationTimer();
+    this.animationOriginMs = undefined;
     this.terminal.start(
       (data) => this.handleInput(data),
       () => this.requestRender(),
@@ -52,6 +64,8 @@ export class Tui extends Container {
       clearTimeout(this.renderTimer);
       this.renderTimer = undefined;
     }
+    this.clearAnimationTimer();
+    this.animationOriginMs = undefined;
     this.renderRequested = false;
 
     this.terminal.stop();
@@ -118,7 +132,13 @@ export class Tui extends Container {
 
     const width = Math.max(this.terminal.columns, 1);
     const height = Math.max(this.terminal.rows, 1);
-    const rendered = this.render(width, height);
+    const now = this.now();
+    const phaseMs =
+      this.animationOriginMs === undefined ? 0 : Math.max(0, now - this.animationOriginMs);
+    const { result: rendered, needsAnimation } = runAnimationFrame(phaseMs, () =>
+      this.render(width, height),
+    );
+    this.syncAnimationTimer(needsAnimation, now);
     const extractedCursor = extractCursorPosition(rendered);
     // A visible but disabled editor still emits its layout marker. Only a
     // focused component may own the hardware cursor; otherwise forced exit
@@ -368,6 +388,38 @@ export class Tui extends Container {
     buffer += `\x1b[${Math.min(cursor.column, width - 1) + 1}G\x1b[?25h`;
 
     return { buffer, row: cursor.row };
+  }
+
+  private syncAnimationTimer(needsAnimation: boolean, now: number): void {
+    if (!needsAnimation || this.stopped) {
+      this.clearAnimationTimer();
+      this.animationOriginMs = undefined;
+      return;
+    }
+
+    this.animationOriginMs ??= now;
+    if (this.animationTimer) {
+      return;
+    }
+
+    const intervalMs =
+      getTerminalColorMode() === "uncolored"
+        ? UNCOLORED_ANIMATION_FRAME_INTERVAL_MS
+        : ANIMATION_FRAME_INTERVAL_MS;
+    this.animationTimer = setTimeout(() => {
+      this.animationTimer = undefined;
+      if (this.stopped || this.renderRequested) {
+        return;
+      }
+      this.renderNow();
+    }, intervalMs);
+  }
+
+  private clearAnimationTimer(): void {
+    if (this.animationTimer) {
+      clearTimeout(this.animationTimer);
+      this.animationTimer = undefined;
+    }
   }
 }
 

@@ -50,6 +50,10 @@ export class HostedToolBlock implements Component {
     return this.timer.active;
   }
 
+  get version(): number {
+    return this.renderVersion;
+  }
+
   stopTimer(): void {
     this.timer.stop();
     this.invalidate();

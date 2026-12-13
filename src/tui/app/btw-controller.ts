@@ -92,7 +92,7 @@ export class BtwController {
           ? slot.content.render(width)
           : [
               slot.running
-                ? renderActivityLine("Working…")
+                ? renderActivityLine("Working…", { animated: true })
                 : color("No answer.", tuiTheme.textMuted),
             ];
         if (slot.error) {

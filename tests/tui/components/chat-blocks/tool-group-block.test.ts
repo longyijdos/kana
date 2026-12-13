@@ -379,6 +379,28 @@ describe("ToolGroupBlock", () => {
     aborted.settleAborted();
     expect(aborted.render(100).map(stripAnsi)).toEqual(["Aborted · 5s"]);
   });
+
+  test("caches settled render output until width, theme, or child version changes", () => {
+    const read = completed("read", { path: "src/app.ts" }, { content: "x" }, false, 4);
+    const group = new ToolGroupBlock([read]);
+    group.startWorking();
+    group.settleWorked();
+
+    const first = group.render(100);
+    const second = group.render(100);
+    expect(second).toBe(first);
+
+    const narrower = group.render(60);
+    expect(narrower).not.toBe(first);
+
+    group.invalidate();
+    const afterInvalidate = group.render(60);
+    expect(afterInvalidate).not.toBe(narrower);
+
+    read.invalidate();
+    const afterChildInvalidate = group.render(60);
+    expect(afterChildInvalidate).not.toBe(afterInvalidate);
+  });
 });
 
 let counter = 0;
