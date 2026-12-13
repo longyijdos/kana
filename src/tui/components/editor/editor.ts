@@ -291,11 +291,11 @@ export class Editor implements Component {
       const promptEnd = Math.max(0, display.value.length - line.startOffset);
       const tokens: HighlightedLineToken[] = this.loading
         ? [
-            { text: linePrompt + line.text.slice(0, promptEnd), color: tuiTheme.muted },
-            { text: line.text.slice(promptEnd), color: tuiTheme.shortcutHint },
+            { text: linePrompt + line.text.slice(0, promptEnd), color: tuiTheme.textMuted },
+            { text: line.text.slice(promptEnd), color: tuiTheme.command },
           ]
         : [
-            ...(linePrompt ? [{ text: linePrompt, color: tuiTheme.user }] : []),
+            ...(linePrompt ? [{ text: linePrompt, color: tuiTheme.accent }] : []),
             ...renderInputLine(line, index === layout.cursor.line, display, {
               placeholder: truncateToWidth(this.placeholder, this.inputColumns),
               renderText: (text, start) => this.renderInputTokens(text, start, display),
@@ -436,7 +436,7 @@ export class Editor implements Component {
     return splitEditorDisplayRange(display, absoluteStart, absoluteStart + text.length).flatMap(
       (segment) =>
         segment.collapsedPaste
-          ? [{ text: segment.text, color: tuiTheme.muted }]
+          ? [{ text: segment.text, color: tuiTheme.textMuted }]
           : this.renderSpecialInputTokens(segment.text, segment.startOffset, display.value),
     );
   }
@@ -449,13 +449,13 @@ export class Editor implements Component {
     const commandEnd = specialInputTokenEnd(displayValue);
 
     if (commandEnd === undefined || !text) {
-      return text ? [{ text, color: tuiTheme.userMessageText }] : [];
+      return text ? [{ text, color: tuiTheme.text }] : [];
     }
 
     const absoluteEnd = absoluteStart + text.length;
 
     if (absoluteStart >= commandEnd || absoluteEnd <= 0) {
-      return [{ text, color: tuiTheme.userMessageText }];
+      return [{ text, color: tuiTheme.text }];
     }
 
     const highlightEnd = Math.min(text.length, commandEnd - absoluteStart);
@@ -464,7 +464,7 @@ export class Editor implements Component {
 
     return [
       ...(command ? [{ text: command, color: tuiTheme.command }] : []),
-      ...(after ? [{ text: after, color: tuiTheme.userMessageText }] : []),
+      ...(after ? [{ text: after, color: tuiTheme.text }] : []),
     ];
   }
 
@@ -517,7 +517,7 @@ export class Editor implements Component {
             : formatPromptCommandHelpLine(suggestion as PromptCommand);
       const line = truncateToWidth(`${prefix}${helpLine}`, width);
 
-      lines.push(color(line, selected ? tuiTheme.commandSelected : tuiTheme.muted));
+      lines.push(color(line, selected ? tuiTheme.command : tuiTheme.textMuted));
     }
 
     if (viewport.hiddenAfter > 0) {
@@ -741,7 +741,7 @@ function formatImageSummary(images: UserImage[]): string {
   return renderStripHeader(
     "Images",
     `${images.length} · ${dimensions}${remaining} · ${formatByteSize(totalBytes)}`,
-    tuiTheme.contextUsage,
+    tuiTheme.info,
   );
 }
 

@@ -7,7 +7,7 @@ import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 
 type WelcomeBlockOptions = {
-  logoLines: readonly string[];
+  logoLines: readonly string[] | (() => readonly string[]);
   recentSessions?: readonly KanaSessionMetadata[];
   savedSessionsAvailable?: boolean;
   username?: string;
@@ -65,15 +65,17 @@ export class WelcomeBlock implements Component {
   }
 
   private renderCompact(width: number): string[] {
+    const logoLines = this.resolveLogoLines();
     return [
       truncateToWidth(`${bold(title("Kana"))} ${muted(`v${KANA_VERSION}`)}`, width),
-      ...this.options.logoLines.filter((line) => visibleWidth(line) <= width),
+      ...logoLines.filter((line) => visibleWidth(line) <= width),
       truncateToWidth(muted("Plan, act, and follow through from here."), width),
     ];
   }
 
   private leftColumn(width: number): string[] {
-    const logoWidth = Math.max(...this.options.logoLines.map(visibleWidth), 0);
+    const logoLines = this.resolveLogoLines();
+    const logoWidth = Math.max(...logoLines.map(visibleWidth), 0);
     const logoIndent = " ".repeat(Math.max(0, Math.floor((width - logoWidth) / 2)));
     const greeting = truncateToWidth(
       `Welcome back, ${this.options.username ?? os.userInfo().username}`,
@@ -87,9 +89,15 @@ export class WelcomeBlock implements Component {
       "",
       `${greetingIndent}${text(greeting)}`,
       "",
-      ...this.options.logoLines.map((line) => `${logoIndent}${line}`),
+      ...logoLines.map((line) => `${logoIndent}${line}`),
       "",
     ];
+  }
+
+  private resolveLogoLines(): readonly string[] {
+    return typeof this.options.logoLines === "function"
+      ? this.options.logoLines()
+      : this.options.logoLines;
   }
 
   private rightColumn(width: number): string[] {
@@ -142,19 +150,19 @@ export class WelcomeBlock implements Component {
 }
 
 function border(value: string): string {
-  return color(value, tuiTheme.welcomeBorder);
+  return color(value, tuiTheme.border);
 }
 
 function title(value: string): string {
-  return color(value, tuiTheme.welcomeTitle);
+  return color(value, tuiTheme.heading);
 }
 
 function muted(value: string): string {
-  return color(value, tuiTheme.welcomeMuted);
+  return color(value, tuiTheme.textMuted);
 }
 
 function text(value: string): string {
-  return color(value, tuiTheme.welcomeText);
+  return color(value, tuiTheme.text);
 }
 
 function formatSessionTitle(session: KanaSessionMetadata): string {

@@ -70,18 +70,18 @@ export class McpAuthActionMenu implements Component {
   render(width: number): string[] {
     const lines = [
       renderPanelTitle("MCP OAuth", singleLine(this.serverId)),
-      color(`Status: ${formatStatus(this.status)}`, tuiTheme.muted),
+      color(`Status: ${formatStatus(this.status)}`, tuiTheme.textMuted),
     ];
 
     if (this.operation !== undefined) {
-      lines.push(color(this.operation, tuiTheme.user), renderFooterHint(["Esc cancel"], width));
+      lines.push(color(this.operation, tuiTheme.accent), renderFooterHint(["Esc cancel"], width));
       return lines.map((line) => truncateToWidth(line, width));
     }
 
     for (const [index, action] of this.actions.entries()) {
       const selected = index === this.selectedIndex;
       const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${action.label}`;
-      lines.push(color(line, selected ? tuiTheme.user : tuiTheme.muted));
+      lines.push(color(line, selected ? tuiTheme.accent : tuiTheme.textMuted));
     }
     lines.push(renderFooterHint(["Enter select", "↑/↓ select", "Esc back"], width));
     return lines.map((line) => truncateToWidth(line, width));

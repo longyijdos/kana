@@ -24,7 +24,7 @@ export class ContextCompactController {
     }
 
     const block = new TextBlock("Compacting context…", {
-      color: tuiTheme.muted,
+      color: tuiTheme.textMuted,
     });
     this.activeBlock = block;
     this.options.transcript.addChild(block);

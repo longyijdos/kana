@@ -139,7 +139,7 @@ export class McpServerManagerController {
 
     const controller = new AbortController();
     const block = new TextBlock(formatAuthOperationStart(serverId, action), {
-      color: tuiTheme.muted,
+      color: tuiTheme.textMuted,
     });
     const operation = { controller, block, serverId };
     this.authOperation = operation;

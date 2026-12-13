@@ -105,6 +105,9 @@ describe("prompt commands", () => {
           name: "model",
         },
         {
+          name: "theme",
+        },
+        {
           name: "memory",
         },
         {

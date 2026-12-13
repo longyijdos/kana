@@ -108,6 +108,7 @@ Background Job 和 Subagent completion 与其它 runtime 输入共用 queued-inp
 | `/image <path>` | 将本地图片路径附加到编辑器，但不立即提交。 |
 | `/approval` | 临时更改当前 session 的工具审批模式；选择 `Never ask` 需要二次确认。 |
 | `/model` | 依次选择供应商、模型以及模型支持时的推理强度，保存配置并热切换当前 Agent。 |
+| `/theme` | 选择内置或自定义 TUI 主题，即时切换界面配色与代码高亮，并持久化配置。 |
 | `/memory` | 在底部选择操作和 scope；具体语义见[会话与记忆](sessions-and-memory.zh-CN.md)。 |
 | `/compact` | 不发送用户消息，直接压缩当前对话上下文。 |
 | `/usage` | 在底部选择统计范围，再打开对应的 API 用量。 |
@@ -115,7 +116,7 @@ Background Job 和 Subagent completion 与其它 runtime 输入共用 queued-inp
 
 `/usage` 会让 token 标签、数值和比例条保持稳定列位。Runs 区域把 main、subagent 和自动/手动 memory usage 分开；按模型明细会显示 token 总数，并根据当前可见数据动态计算数字列宽，因此更大的次数、token 总数或更长的模型名不会推动相邻数值错位。各类 outcome 仍保持紧凑的单行摘要，底部视图较窄时可能被截断。
 
-Clean 模式中 `/skills`、`/mcp`、`/memory`、`/agents`、`/fork` 和 `/resume` 保留为可发现命令，但执行时会显示明确的不可用错误。Skill 发现被完全绕过，因此以 `@` 开头不会出现匹配建议或调用展开。`/usage` 仍显示 Session、Project 和 Global 三个选项；选择 Session 会显示不可用错误，另外两个范围仍可读取历史汇总。`/new`、`/schedule`、`/jobs`、`/goal`、`/todo`、`/image`、`/approval`、`/compact`、`/model` 和本地 Shell 可在临时会话内使用。`/schedule` 消息、Job 与 `/goal` 控制状态也只存在于当前进程。`/todo` 读取进程内列表，`/model` 不写回配置文件。
+Clean 模式中 `/skills`、`/mcp`、`/memory`、`/agents`、`/fork` 和 `/resume` 保留为可发现命令，但执行时会显示明确的不可用错误。Skill 发现被完全绕过，因此以 `@` 开头不会出现匹配建议或调用展开。`/usage` 仍显示 Session、Project 和 Global 三个选项；选择 Session 会显示不可用错误，另外两个范围仍可读取历史汇总。`/new`、`/schedule`、`/jobs`、`/goal`、`/todo`、`/image`、`/approval`、`/compact`、`/model`、`/theme` 和本地 Shell 可在临时会话内使用。`/schedule` 消息、Job 与 `/goal` 控制状态也只存在于当前进程。`/todo` 读取进程内列表，`/model` 和 `/theme` 不写回配置文件。
 
 ## 临时旁路提问
 

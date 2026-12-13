@@ -1,13 +1,12 @@
 import { KANA_DARK_TUI_THEME } from "./themes/builtins";
-import type { TuiPalette, TuiTheme } from "./themes/types";
+import type { TuiPalette, TuiTheme, TuiThemeAppearance } from "./themes/types";
 
 export let tuiTheme: TuiPalette = KANA_DARK_TUI_THEME.colors;
-let configured = false;
+export let tuiThemeAppearance: TuiThemeAppearance = KANA_DARK_TUI_THEME.appearance;
+export let activeTuiThemeName: string = KANA_DARK_TUI_THEME.name;
 
 export function applyTuiTheme(theme: TuiTheme): void {
-  if (configured) {
-    throw new Error("The TUI theme is already fixed for this process.");
-  }
-  configured = true;
   tuiTheme = theme.colors;
+  tuiThemeAppearance = theme.appearance;
+  activeTuiThemeName = theme.name;
 }

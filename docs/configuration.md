@@ -287,7 +287,7 @@ For Custom, use the same Agent model fields as for built-ins. Set `provider = "c
 | `notification.backend` | `auto`, `off`, `bell`, `osc9`, `osc777`, `kitty` | `auto` | Terminal-notification output protocol. `auto` detects Kitty, iTerm, Ghostty, then VTE, otherwise falls back to bell. |
 | `notification.on_agent_completed` | Boolean | `true` | Notify when an Agent run completes normally. Aborted, failed, length-truncated, and `turn_limit` runs are not completion. |
 | `notification.on_approval_required` | Boolean | `true` | Notify when a tool-approval prompt is shown. |
-| `tui.theme` | Lowercase theme identifier | `kana-dark` | Select `kana-dark`, `kana-light`, or `<KANA_HOME>/themes/<name>.json`; changes take effect on the next TUI launch. |
+| `tui.theme` | Lowercase theme identifier | `kana-dark` | Select a built-in theme (`kana-dark`, `kana-light`, `kana-moss`, `tokyo-night`, `rose-pine`) or `<KANA_HOME>/themes/<name>.json`; switchable at runtime with `/theme`. |
 | `tui.hyperlinks` | Boolean | `true` | Allow the TUI to render Markdown links with OSC 8 when terminal support is confirmed; disabled, unknown, or unsupported terminals show `label (url)`. |
 | `tui.render_latex` | Boolean | `true` | Render supported Markdown math as terminal-friendly Unicode and character-cell layouts; when disabled, preserve the original LaTeX source. |
 | `tui.render_mermaid` | Boolean | `true` | Render supported fenced Mermaid blocks as terminal Unicode diagrams while text streams; when disabled, preserve them as code blocks. |
@@ -306,54 +306,34 @@ TUI option fields remain canonical in the table above. Their interaction semanti
 
 ### TUI themes
 
-The built-in `kana-dark` theme is the default; `kana-light` is selected explicitly for light terminal backgrounds. They pair GitHub Default palettes with Shiki's `github-dark-default` and `github-light-default` syntax themes. Kana does not detect the terminal background or change themes automatically. A user theme named `ocean` is stored at `<KANA_HOME>/themes/ocean.json` and selected with `theme = "ocean"`. Theme identifiers contain at most 64 lowercase ASCII letters, numbers, underscores, or hyphens, and must start with a letter or number. Built-in names are reserved and cannot be overridden by user files.
+Built-in themes are `kana-dark` (default), `kana-light`, `kana-moss`, `tokyo-night`, and `rose-pine`, each pairing a semantic palette with a bundled Shiki syntax theme (`github-dark-default`, `github-light-default`, `everforest-dark`, `tokyo-night`, and `rose-pine`). Kana does not detect the terminal background or change themes automatically. A user theme named `ocean` is stored at `<KANA_HOME>/themes/ocean.json` and selected with `theme = "ocean"` or `/theme`. Theme identifiers contain at most 64 lowercase ASCII letters, numbers, underscores, or hyphens, and must start with a letter or number. Built-in names are reserved and cannot be overridden by user files.
 
-Kana reads only the selected user-theme file when the TUI starts. The file must be a JSON object with exactly `syntaxTheme` and `colors`. `syntaxTheme` is a theme ID bundled by the installed Shiki version. Every color key below is required, unknown keys are rejected, and values use six-digit `#rrggbb` notation:
+Kana reads a user-theme file when starting or switching to it via `/theme`. A standalone theme file is a JSON object with `syntaxTheme`, all 14 semantic `colors`, and an optional `appearance` (`"dark"` or `"light"`, default `"dark"`). An extended theme sets `extends` to a built-in theme name and may override `appearance`, `syntaxTheme`, or any subset of `colors`. `syntaxTheme` must name a theme ID bundled by the installed Shiki version, unknown keys are rejected, and color values use six-digit `#rrggbb` notation:
 
 ```json
 {
+  "appearance": "dark",
   "syntaxTheme": "github-dark-default",
   "colors": {
-    "assistant": "#e6edf3",
-    "markdownText": "#e6edf3",
-    "markdownHeading": "#79c0ff",
-    "markdownQuote": "#8b949e",
-    "markdownRule": "#30363d",
-    "markdownTable": "#b1bac4",
-    "markdownCodeBlock": "#e6edf3",
-    "markdownInlineCode": "#d2a8ff",
-    "user": "#58a6ff",
-    "userMessageText": "#e6edf3",
-    "shortcutHint": "#d2a8ff",
+    "text": "#e6edf3",
+    "textSecondary": "#b1bac4",
+    "textMuted": "#8b949e",
+    "border": "#484f58",
+    "rule": "#30363d",
+    "accent": "#58a6ff",
+    "heading": "#79c0ff",
     "command": "#bc8cff",
-    "commandSelected": "#d2a8ff",
-    "bottomTitle": "#79c0ff",
-    "muted": "#8b949e",
-    "model": "#58a6ff",
-    "contextUsage": "#39c5cf",
-    "cwd": "#8b949e",
-    "toolActive": "#d29922",
-    "toolSuccess": "#3fb950",
-    "toolOutput": "#b1bac4",
+    "info": "#39c5cf",
+    "success": "#3fb950",
+    "warning": "#d29922",
     "error": "#ff7b72",
-    "usageInput": "#58a6ff",
-    "usageCache": "#39c5cf",
-    "usageOutput": "#3fb950",
-    "usageReasoning": "#bc8cff",
-    "usageWarning": "#e3b341",
-    "usageMuted": "#6e7681",
-    "statusIdle": "#e6edf3",
-    "diffDeleteBackground": "#563132",
-    "diffInsertBackground": "#1c4428",
-    "welcomeBorder": "#30363d",
-    "welcomeTitle": "#79c0ff",
-    "welcomeMuted": "#8b949e",
-    "welcomeText": "#e6edf3"
+    "diffInsertBg": "#1c4428",
+    "diffDeleteBg": "#563132"
   }
 }
 ```
 
-The selected palette and syntax theme remain fixed for the process lifetime. Editing `config.toml` or the JSON file affects the next launch; Kana does not scan, watch, or hot-reload the themes directory. Clean-mode TUI launches still use the configured theme. Headless `kana exec` validates the theme identifier as part of `config.toml` but does not read a theme JSON file.
+`/theme` lists built-in themes and valid user theme files in `<KANA_HOME>/themes`, switches both the UI palette and Shiki syntax highlighting immediately, and persists `[tui].theme` to `config.toml` (clean-mode launches switch in memory without modifying `config.toml`). Kana does not watch the themes directory; editing a JSON file takes effect the next time that theme is loaded. Headless `kana exec` validates the theme identifier as part of `config.toml` but does not read a theme JSON file.
 
 Logs always write under `<KANA_HOME>/logs`; the directory is not configurable. The selected log level filters records before persistence. Provider lifecycle record shapes are documented in [Providers](providers.md), while each subsystem owns its other stable diagnostic events.
 

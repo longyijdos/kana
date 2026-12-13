@@ -185,7 +185,7 @@ export function createSessionTranscript(
   // Match the restored-session UI so benchmark results include its real blocks.
   transcript.addChild(
     new TextBlock(`Resumed session ${sessionId}.`, {
-      color: tuiTheme.muted,
+      color: tuiTheme.textMuted,
     }),
   );
   addHistoryTimelineToTranscript(transcript, timeline);

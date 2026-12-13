@@ -19,7 +19,7 @@ describe("prompt editor status line", () => {
 
     expect(rendered).toStartWith("deepseek-v4-pro · high │ Context ~12% used │ Idle");
     expect(rendered).not.toContain("Ctrl+C exit");
-    expect(statusLine).toContain(color("Context ~12% used", tuiTheme.contextUsage));
+    expect(statusLine).toContain(color("Context ~12% used", tuiTheme.info));
   });
 
   test("keeps clean mode visible in the status line", () => {

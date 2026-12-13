@@ -287,7 +287,7 @@ Custom 和内置模型使用相同的 Agent 模型字段。`provider = "custom:<
 | `notification.backend` | `auto`、`off`、`bell`、`osc9`、`osc777`、`kitty` | `auto` | 终端通知输出协议。`auto` 依次识别 Kitty、iTerm、Ghostty、VTE，否则退回 bell。 |
 | `notification.on_agent_completed` | 布尔值 | `true` | 正常完成的 Agent 运行是否通知。中止、错误、长度截断或 `turn_limit` 不会视作完成。 |
 | `notification.on_approval_required` | 布尔值 | `true` | 显示工具审批时是否通知。 |
-| `tui.theme` | 小写主题标识符 | `kana-dark` | 选择 `kana-dark`、`kana-light` 或 `<KANA_HOME>/themes/<name>.json`；变更在下次启动 TUI 时生效。 |
+| `tui.theme` | 小写主题标识符 | `kana-dark` | 选择内置主题（`kana-dark`、`kana-light`、`kana-moss`、`tokyo-night`、`rose-pine`）或 `<KANA_HOME>/themes/<name>.json`；可在运行时用 `/theme` 切换。 |
 | `tui.hyperlinks` | 布尔值 | `true` | 是否允许 TUI 在确认终端支持时用 OSC 8 渲染 Markdown 链接；关闭、终端未知或不支持时显示 `label (url)`。 |
 | `tui.render_latex` | 布尔值 | `true` | 是否把支持的 Markdown 数学公式渲染为终端友好的 Unicode 和字符单元布局；关闭时保留原始 LaTeX。 |
 | `tui.render_mermaid` | 布尔值 | `true` | 是否在文本流式生成时把支持的 Mermaid 代码围栏渲染为终端 Unicode 图；关闭时保留为代码块。 |
@@ -306,54 +306,34 @@ Custom 和内置模型使用相同的 Agent 模型字段。`provider = "custom:<
 
 ### TUI 主题
 
-内置 `kana-dark` 是默认主题；浅色终端背景需要显式选择 `kana-light`。两者分别使用 GitHub Default 深浅 palette，以及 Shiki 的 `github-dark-default` 和 `github-light-default` 语法主题。Kana 不探测终端背景，也不会自动切换主题。名为 `ocean` 的用户主题保存在 `<KANA_HOME>/themes/ocean.json`，通过 `theme = "ocean"` 选择。主题标识符最多包含 64 个小写 ASCII 字母、数字、下划线或连字符，并且必须以字母或数字开头。内置名称被保留，不能由用户文件覆盖。
+内置主题包括 `kana-dark`（默认）、`kana-light`、`kana-moss`、`tokyo-night` 与 `rose-pine`，分别搭配成套的语义 palette 与 Shiki 语法主题（`github-dark-default`、`github-light-default`、`everforest-dark`、`tokyo-night`、`rose-pine`）。Kana 不探测终端背景，也不会自动切换主题。名为 `ocean` 的用户主题保存在 `<KANA_HOME>/themes/ocean.json`，可通过 `theme = "ocean"` 或 `/theme` 选择。主题标识符最多包含 64 个小写 ASCII 字母、数字、下划线或连字符，并且必须以字母或数字开头。内置名称被保留，不能由用户文件覆盖。
 
-Kana 只在 TUI 启动时读取选中的用户主题文件。文件必须是只包含 `syntaxTheme` 和 `colors` 的 JSON object；`syntaxTheme` 是当前安装的 Shiki 所捆绑的 theme ID。下例中的每个颜色键都必填，未知键会被拒绝，颜色值使用六位 `#rrggbb` 格式：
+Kana 会在启动或通过 `/theme` 切换时读取对应的用户主题文件。独立主题 JSON 需要提供 `syntaxTheme`、全部 14 个语义 `colors` 以及可选的 `appearance`（`"dark"` 或 `"light"`，默认 `"dark"`）；继承主题可设置 `extends` 指向任一内置主题，并按需覆写 `appearance`、`syntaxTheme` 或部分 `colors`。`syntaxTheme` 必须是当前安装的 Shiki 所捆绑的 theme ID，未知键会被拒绝，颜色值使用六位 `#rrggbb` 格式：
 
 ```json
 {
+  "appearance": "dark",
   "syntaxTheme": "github-dark-default",
   "colors": {
-    "assistant": "#e6edf3",
-    "markdownText": "#e6edf3",
-    "markdownHeading": "#79c0ff",
-    "markdownQuote": "#8b949e",
-    "markdownRule": "#30363d",
-    "markdownTable": "#b1bac4",
-    "markdownCodeBlock": "#e6edf3",
-    "markdownInlineCode": "#d2a8ff",
-    "user": "#58a6ff",
-    "userMessageText": "#e6edf3",
-    "shortcutHint": "#d2a8ff",
+    "text": "#e6edf3",
+    "textSecondary": "#b1bac4",
+    "textMuted": "#8b949e",
+    "border": "#484f58",
+    "rule": "#30363d",
+    "accent": "#58a6ff",
+    "heading": "#79c0ff",
     "command": "#bc8cff",
-    "commandSelected": "#d2a8ff",
-    "bottomTitle": "#79c0ff",
-    "muted": "#8b949e",
-    "model": "#58a6ff",
-    "contextUsage": "#39c5cf",
-    "cwd": "#8b949e",
-    "toolActive": "#d29922",
-    "toolSuccess": "#3fb950",
-    "toolOutput": "#b1bac4",
+    "info": "#39c5cf",
+    "success": "#3fb950",
+    "warning": "#d29922",
     "error": "#ff7b72",
-    "usageInput": "#58a6ff",
-    "usageCache": "#39c5cf",
-    "usageOutput": "#3fb950",
-    "usageReasoning": "#bc8cff",
-    "usageWarning": "#e3b341",
-    "usageMuted": "#6e7681",
-    "statusIdle": "#e6edf3",
-    "diffDeleteBackground": "#563132",
-    "diffInsertBackground": "#1c4428",
-    "welcomeBorder": "#30363d",
-    "welcomeTitle": "#79c0ff",
-    "welcomeMuted": "#8b949e",
-    "welcomeText": "#e6edf3"
+    "diffInsertBg": "#1c4428",
+    "diffDeleteBg": "#563132"
   }
 }
 ```
 
-所选 palette 与语法主题在进程生命周期内保持不变。修改 `config.toml` 或 JSON 文件只影响下次启动；Kana 不会扫描、监听或热加载 themes 目录。Clean mode 的 TUI 仍使用已配置主题。Headless `kana exec` 会把主题标识符作为 `config.toml` 的一部分进行校验，但不会读取主题 JSON 文件。
+`/theme` 会列出内置主题与 `<KANA_HOME>/themes` 下的有效用户主题文件，选中后即时切换 UI 配色与 Shiki 语法高亮，并把 `[tui].theme` 写回 `config.toml`（Clean mode 仅在当前进程生效，不修改配置文件）。Kana 不监听 themes 目录；直接编辑 JSON 文件会在下次加载该主题时生效。Headless `kana exec` 会把主题标识符作为 `config.toml` 的一部分进行校验，但不会读取主题 JSON 文件。
 
 日志固定写入 `<KANA_HOME>/logs`，目录不可配置；所选 log level 会在持久化前过滤记录。Provider 生命周期记录格式见[供应商](providers.zh-CN.md)，其它稳定诊断 event 由各子系统文档拥有。
 

@@ -74,13 +74,12 @@ export class HostedToolBlock implements Component {
     const title = formatHostedToolTitle(this.content);
     const titleColor =
       this.content.status === "cancelled"
-        ? tuiTheme.muted
+        ? tuiTheme.textMuted
         : inProgress
-          ? tuiTheme.toolActive
-          : tuiTheme.toolSuccess;
+          ? tuiTheme.warning
+          : tuiTheme.success;
     const activity = `${title.activity}${elapsedSeconds === undefined ? "" : ` (${elapsedSeconds}s)`}`;
-    const hint =
-      inProgress && this.timer.active ? color(" (Esc to abort)", tuiTheme.shortcutHint) : "";
+    const hint = inProgress && this.timer.active ? color(" (Esc to abort)", tuiTheme.command) : "";
     const lines = [truncateToWidth(`${bold(color(`◆ ${activity}`, titleColor))}${hint}`, width)];
     const prefix = "  └ ";
 
@@ -88,9 +87,9 @@ export class HostedToolBlock implements Component {
       // The target stays a single transcript row: horizontally truncated
       // instead of wrapping into arbitrarily many rows.
       lines.push(
-        `${color(prefix, tuiTheme.welcomeBorder)}${color(
+        `${color(prefix, tuiTheme.border)}${color(
           formatToolTargetLine(title.target, width - visibleWidth(prefix)),
-          tuiTheme.toolOutput,
+          tuiTheme.textSecondary,
         )}`,
       );
     }

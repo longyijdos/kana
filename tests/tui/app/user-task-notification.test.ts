@@ -36,6 +36,6 @@ describe("user task notification", () => {
       "User response:",
       "Labels are clear.",
     ]);
-    expect(rendered[0]).toContain(`\x1b[38;2;${tuiTheme.muted.join(";")}m`);
+    expect(rendered[0]).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
   });
 });

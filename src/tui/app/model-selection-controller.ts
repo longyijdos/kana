@@ -50,7 +50,7 @@ export class ModelSelectionController {
             true,
             true,
           )}.`,
-          { color: tuiTheme.muted },
+          { color: tuiTheme.textMuted },
         ),
       );
       this.options.status.update("idle", { activeTool: undefined });

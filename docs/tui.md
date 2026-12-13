@@ -108,6 +108,7 @@ An input can contain up to 10 images. The editor renders attachment count, dimen
 | `/image <path>` | Attach a local image path to the editor without submitting it. |
 | `/approval` | Temporarily change tool approval mode for the current session; selecting `Never ask` requires confirmation. |
 | `/model` | Choose provider and model plus reasoning effort when supported, persist them, and hot-swap the current Agent. |
+| `/theme` | Choose a built-in or user TUI theme, switch colors and syntax highlighting immediately, and persist the selection. |
 | `/memory` | Choose an action and scope in the bottom view; see [Sessions and memory](sessions-and-memory.md). |
 | `/compact` | Compact the current conversation context without sending a user message. |
 | `/usage` | Choose a scope in the bottom view, then open its API usage. |
@@ -115,7 +116,7 @@ An input can contain up to 10 images. The editor renders attachment count, dimen
 
 The `/usage` view keeps token labels, values, and proportional bars in stable columns. The Runs section separates main, subagent, and automatic/manual memory usage; the per-model breakdown shows token totals and sizes its numeric columns from the visible data, so larger counts, token totals, or model names do not shift neighboring values. Outcome counters remain a compact inline summary and may be truncated in a narrow bottom view.
 
-In clean mode, `/skills`, `/mcp`, `/memory`, `/agents`, `/fork`, and `/resume` remain discoverable commands but report an explicit unavailable error when invoked. Skill discovery is bypassed, so a leading `@` has no matching suggestions or invocation expansion. `/usage` still presents Session, Project, and Global; choosing Session reports that it is unavailable, while the other two scopes can still read historical aggregates. `/new`, `/schedule`, `/jobs`, `/goal`, `/todo`, `/image`, `/approval`, `/compact`, `/model`, and the local Shell remain usable inside the temporary conversation. `/schedule` messages, Jobs, and `/goal` control state likewise exist only in the current process. `/todo` reads the in-process list, and `/model` leaves the configuration file unchanged.
+In clean mode, `/skills`, `/mcp`, `/memory`, `/agents`, `/fork`, and `/resume` remain discoverable commands but report an explicit unavailable error when invoked. Skill discovery is bypassed, so a leading `@` has no matching suggestions or invocation expansion. `/usage` still presents Session, Project, and Global; choosing Session reports that it is unavailable, while the other two scopes can still read historical aggregates. `/new`, `/schedule`, `/jobs`, `/goal`, `/todo`, `/image`, `/approval`, `/compact`, `/model`, `/theme`, and the local Shell remain usable inside the temporary conversation. `/schedule` messages, Jobs, and `/goal` control state likewise exist only in the current process. `/todo` reads the in-process list, and `/model` and `/theme` leave the configuration file unchanged.
 
 ## Temporary side questions
 

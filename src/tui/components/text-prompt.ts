@@ -79,7 +79,7 @@ export class TextPrompt implements Component {
       preferredStartLine: this.inputViewportStartLine,
     });
     this.inputViewportStartLine = layout.startLine;
-    const border = (value: string) => color(value, tuiTheme.welcomeBorder);
+    const border = (value: string) => color(value, tuiTheme.border);
     const lines = [
       truncateToWidth(renderPanelTitle(summarizeText(this.options.title)), width),
       border(`╭${"─".repeat(frameWidth - 2)}╮`),
@@ -88,7 +88,7 @@ export class TextPrompt implements Component {
     for (const [index, line] of layout.lines.entries()) {
       const linePrompt = index === 0 ? PROMPT_PREFIX : " ".repeat(promptWidth);
       const content = renderHighlightedLine([
-        { text: linePrompt, color: tuiTheme.user },
+        { text: linePrompt, color: tuiTheme.accent },
         ...renderInputLine(line, index === layout.cursor.line, display, {
           placeholder: this.options.placeholder,
           renderText: (text, start) => this.renderInputTokens(text, start, display),
@@ -159,7 +159,7 @@ export class TextPrompt implements Component {
     return splitEditorDisplayRange(display, absoluteStart, absoluteStart + text.length).map(
       (segment) => ({
         text: segment.text,
-        color: segment.collapsedPaste ? tuiTheme.muted : tuiTheme.userMessageText,
+        color: segment.collapsedPaste ? tuiTheme.textMuted : tuiTheme.text,
       }),
     );
   }

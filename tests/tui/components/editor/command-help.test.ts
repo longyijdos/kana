@@ -22,6 +22,7 @@ describe("prompt command help", () => {
       "task",
       "tools",
       "image",
+      "theme",
       "usage",
     ]);
 

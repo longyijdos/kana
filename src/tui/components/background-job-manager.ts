@@ -81,7 +81,7 @@ export class BackgroundJobManager implements Component {
   render(width: number, availableHeight?: number): string[] {
     const lines = [truncateToWidth(renderPanelTitle("Background Jobs", "current session"), width)];
     if (this.jobs.length === 0) {
-      lines.push(color(this.notice ?? "No Background Jobs for this session.", tuiTheme.muted));
+      lines.push(color(this.notice ?? "No Background Jobs for this session.", tuiTheme.textMuted));
       lines.push(renderFooterHint(["R refresh", "Esc close"], width));
       return lines;
     }
@@ -97,7 +97,9 @@ export class BackgroundJobManager implements Component {
     for (const { item: job, selected } of viewport.rows) {
       const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const label = `${marker}${shortId(job.id)} · ${job.status} · ${singleLine(job.label)}`;
-      lines.push(truncateToWidth(color(label, selected ? tuiTheme.user : tuiTheme.muted), width));
+      lines.push(
+        truncateToWidth(color(label, selected ? tuiTheme.accent : tuiTheme.textMuted), width),
+      );
     }
     if (viewport.hiddenAfter > 0) {
       lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "Jobs"));
@@ -107,14 +109,14 @@ export class BackgroundJobManager implements Component {
     if (selected) {
       lines.push(
         truncateToWidth(
-          color(`${shortId(selected.id)} output tail (non-consuming)`, tuiTheme.muted),
+          color(`${shortId(selected.id)} output tail (non-consuming)`, tuiTheme.textMuted),
           width,
         ),
       );
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
     }
     if (this.notice) {
-      lines.push(truncateToWidth(color(this.notice, tuiTheme.muted), width));
+      lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
     }
     lines.push(
       renderFooterHint(["↑/↓ select", "←/→ page", "K stop", "R refresh", "Esc close"], width),
@@ -141,7 +143,7 @@ export class BackgroundJobManager implements Component {
   ): string[] {
     const preview = this.preview;
     if (!preview || preview.jobId !== this.selectedJob?.id) {
-      return [color("(loading output)", tuiTheme.muted)];
+      return [color("(loading output)", tuiTheme.textMuted)];
     }
     const text = stripTerminalControlSequences(preview.chunks.map((chunk) => chunk.text).join(""));
     const outputLines = text.split(/\r?\n/);
@@ -154,15 +156,15 @@ export class BackgroundJobManager implements Component {
         : Math.max(1, Math.min(4, Math.floor(availableHeight) - usedRows - 1));
     const visible = outputLines
       .slice(-maximum)
-      .map((line) => truncateToWidth(color(line, tuiTheme.muted), width));
+      .map((line) => truncateToWidth(color(line, tuiTheme.textMuted), width));
     const truncated = preview.truncated || outputLines.length > visible.length;
     if (visible.length === 0) {
-      return [color("(no output)", tuiTheme.muted)];
+      return [color("(no output)", tuiTheme.textMuted)];
     }
     if (!truncated) {
       return visible;
     }
-    const marker = color("…", tuiTheme.muted);
+    const marker = color("…", tuiTheme.textMuted);
     return maximum === 1 ? [marker] : [marker, ...visible.slice(-(maximum - 1))];
   }
 }

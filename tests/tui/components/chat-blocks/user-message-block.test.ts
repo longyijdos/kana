@@ -7,8 +7,8 @@ import { messageIdentityForTest } from "../../../helpers/messages";
 describe("tui user message block", () => {
   test("renders the same borderless rows as the prompt editor", () => {
     const rendered = new UserMessageBlock("hello\nworld").render(20);
-    const accent = `\x1b[38;2;${tuiTheme.user.join(";")}m`;
-    const text = `\x1b[38;2;${tuiTheme.userMessageText.join(";")}m`;
+    const accent = `\x1b[38;2;${tuiTheme.accent.join(";")}m`;
+    const text = `\x1b[38;2;${tuiTheme.text.join(";")}m`;
 
     expect(rendered.map(stripAnsi)).toEqual([
       "────────────────────",

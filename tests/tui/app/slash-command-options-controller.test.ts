@@ -248,6 +248,22 @@ describe("slash command options controller", () => {
     expect(harness.controller.active).toBe(false);
     expect(harness.restoreCalls).toEqual([true]);
   });
+
+  test("selects and applies a TUI theme through /theme", () => {
+    const harness = createHarness();
+
+    expect(harness.controller.openTheme()).toBe(true);
+    expect(harness.render()).toContain("Theme");
+    expect(harness.render()).toContain("› kana-dark · built-in");
+    expect(harness.render()).toContain("  tokyo-night · built-in");
+
+    harness.input("\x1b[B");
+    harness.input("\r");
+
+    expect(harness.themeCalls).toEqual(["tokyo-night"]);
+    expect(harness.controller.active).toBe(false);
+    expect(harness.restoreCalls).toEqual([true]);
+  });
 });
 
 function createHarness(collapseLongPastes = true, usageScopeReplacesBottom = false) {
@@ -256,6 +272,7 @@ function createHarness(collapseLongPastes = true, usageScopeReplacesBottom = fal
   const tui = createTuiStub();
   const compactCalls: Array<{ scope: string; request: string | undefined }> = [];
   const approvalCalls: string[] = [];
+  const themeCalls: string[] = [];
   const userTasks = new KanaUserTaskManager();
   let approvalMode: KanaToolApprovalMode = "unless_trusted";
   const showCalls: string[] = [];
@@ -292,6 +309,16 @@ function createHarness(collapseLongPastes = true, usageScopeReplacesBottom = fal
       approvalCalls.push(mode);
       restoreBottom(true);
     },
+    getThemeSettings: () => ({
+      active: "kana-dark",
+      available: [
+        { name: "kana-dark", source: "built-in" as const },
+        { name: "tokyo-night", source: "built-in" as const },
+      ],
+    }),
+    onThemeSelect: (name) => {
+      themeCalls.push(name);
+    },
     collapseLongPastes,
   });
 
@@ -301,6 +328,7 @@ function createHarness(collapseLongPastes = true, usageScopeReplacesBottom = fal
     controller,
     restoreCalls,
     showCalls,
+    themeCalls,
     userTasks,
     input: (data: string) => tui.getFocus()?.handleInput?.(data),
     render: () => layout.render(80, 24).map(stripAnsi),

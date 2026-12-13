@@ -248,10 +248,10 @@ describe("tui history transcript", () => {
     const userLine = rendered.find((line) => stripAnsi(line).includes("❯ Question")) ?? "";
     const headingLine = rendered.find((line) => stripAnsi(line) === "Answer") ?? "";
 
-    expect(tuiTheme.user).not.toEqual(tuiTheme.markdownHeading);
-    expect(userLine).toContain(`\x1b[38;2;${tuiTheme.user.join(";")}m❯ `);
+    expect(tuiTheme.accent).not.toEqual(tuiTheme.heading);
+    expect(userLine).toContain(`\x1b[38;2;${tuiTheme.accent.join(";")}m❯ `);
     expect(userLine).not.toContain("\x1b[48;");
-    expect(headingLine).toContain(color("Answer", tuiTheme.markdownHeading));
+    expect(headingLine).toContain(color("Answer", tuiTheme.heading));
   });
 
   test("renders tool results even when the original tool call is missing", () => {
@@ -443,7 +443,7 @@ describe("tui history transcript", () => {
     expect(stripAnsi(marker)).toBe(
       "Previous agent run was interrupted; recorded history was recovered safely.",
     );
-    expect(marker).toContain(`\x1b[38;2;${tuiTheme.muted.join(";")}m`);
+    expect(marker).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
   });
 
   test("renders context compaction markers in timeline order", () => {
@@ -476,7 +476,7 @@ describe("tui history transcript", () => {
     const marker = rendered.find((line) => stripAnsi(line).includes("Context compacted")) ?? "";
 
     expect(stripAnsi(marker)).toContain("Context compacted · 812k → ~430k tokens");
-    expect(marker).toContain(`\x1b[38;2;${tuiTheme.muted.join(";")}m`);
+    expect(marker).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
   });
 });
 

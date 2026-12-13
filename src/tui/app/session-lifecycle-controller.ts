@@ -60,7 +60,7 @@ export class SessionLifecycleController {
     if (timeline.length > 0) {
       this.options.transcript.addChild(
         new TextBlock(`Resumed session ${this.options.conversation.sessionId ?? ""}.`, {
-          color: tuiTheme.muted,
+          color: tuiTheme.textMuted,
         }),
       );
       addHistoryTimelineToTranscript(this.options.transcript, timeline, {
@@ -73,7 +73,7 @@ export class SessionLifecycleController {
 
     this.options.transcript.addChild(
       new WelcomeBlock({
-        logoLines: renderWelcomeLogoLines(),
+        logoLines: () => renderWelcomeLogoLines(),
         recentSessions: this.options.conversation.listSessions(),
         savedSessionsAvailable: this.options.savedSessionsAvailable,
       }),
@@ -112,7 +112,7 @@ export class SessionLifecycleController {
     this.options.editor.clear();
     this.options.transcript.addChild(
       new TextBlock(`Forked session ${session.id}.`, {
-        color: tuiTheme.muted,
+        color: tuiTheme.textMuted,
       }),
     );
     this.options.updateStatus("idle");

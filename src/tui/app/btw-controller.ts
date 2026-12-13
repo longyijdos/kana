@@ -89,7 +89,7 @@ export class BtwController {
       render: (width) => {
         const lines = slot.answer
           ? slot.content.render(width)
-          : [color(slot.running ? "Working…" : "No answer.", tuiTheme.muted)];
+          : [color(slot.running ? "Working…" : "No answer.", tuiTheme.textMuted)];
         if (slot.error) {
           return [
             ...lines,

@@ -160,7 +160,7 @@ export class McpLifecycleController {
     this.loadingController = new AbortController();
     const loadingOperation = Symbol("mcp-loading");
     this.loadingOperation = loadingOperation;
-    this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.muted }));
+    this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.textMuted }));
     this.options.updateStatus("starting");
     this.options.clearFocus();
     this.options.tui.requestRender();
@@ -176,7 +176,7 @@ export class McpLifecycleController {
       return;
     }
 
-    this.options.transcript.addChild(new TextBlock(status, { color: tuiTheme.muted }));
+    this.options.transcript.addChild(new TextBlock(status, { color: tuiTheme.textMuted }));
     this.options.tui.requestRender();
   }
 
@@ -204,7 +204,7 @@ export class McpLifecycleController {
     if (initialLoad) {
       this.loaded = true;
     }
-    this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.muted }));
+    this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.textMuted }));
     this.options.onMcpChanged();
     this.options.updateStatus("idle");
     this.options.focusEditor();
@@ -218,7 +218,7 @@ export class McpLifecycleController {
       this.options.transcript.addChild(new TextBlock(warning, { color: tuiTheme.error }));
     }
     if (result.status !== undefined) {
-      this.options.transcript.addChild(new TextBlock(result.status, { color: tuiTheme.muted }));
+      this.options.transcript.addChild(new TextBlock(result.status, { color: tuiTheme.textMuted }));
     }
   }
 }

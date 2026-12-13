@@ -62,7 +62,7 @@ describe("tool history controller", () => {
     const transcript = new Transcript();
     transcript.addChild(new LinesComponent(["plain block content that must stay hidden"]));
     transcript.addChild(
-      new TextBlock("a text block that must stay hidden", { color: tuiTheme.muted }),
+      new TextBlock("a text block that must stay hidden", { color: tuiTheme.textMuted }),
     );
     transcript.addChild(createShellBlock("only", "out", "echo only"));
     const { controller, tui } = createHarness(transcript);
@@ -221,7 +221,7 @@ describe("tool history controller", () => {
 
   test("empty history opens a lightweight empty picker and cancels without errors", () => {
     const transcript = new Transcript();
-    transcript.addChild(new TextBlock("just a message", { color: tuiTheme.muted }));
+    transcript.addChild(new TextBlock("just a message", { color: tuiTheme.textMuted }));
     const { controller, tui, contentViewer, restoreCalls } = createHarness(transcript);
 
     controller.open();

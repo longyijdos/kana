@@ -45,7 +45,7 @@ describe("session picker", () => {
       "  3d ago       bravo-se  Add fork prompt titles",
       HELP_LINE,
     ]);
-    expect(rendered[0]).toBe(bold(color("Sessions", tuiTheme.bottomTitle)));
+    expect(rendered[0]).toBe(bold(color("Sessions", tuiTheme.heading)));
 
     picker.handleInput("\x1b[B");
     picker.handleInput("\r");
@@ -117,7 +117,7 @@ describe("session picker", () => {
 
     expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.error)));
     expect(rendered.find((line) => line.includes("No, keep it"))).toBe(
-      color("› No, keep it", tuiTheme.user),
+      color("› No, keep it", tuiTheme.accent),
     );
   });
 

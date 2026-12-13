@@ -44,7 +44,7 @@ export class ToolApproval implements Component {
           ]
         : createOptions(options),
       defaultValue: userTask ? "no" : "yes",
-      titleColor: userTask ? tuiTheme.user : tuiTheme.toolActive,
+      titleColor: userTask ? tuiTheme.accent : tuiTheme.warning,
       highlight: highlightOverwriteMarker,
       onSelect: onDecision,
       onCancel: () => onDecision("no"),

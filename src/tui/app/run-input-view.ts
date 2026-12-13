@@ -33,7 +33,7 @@ export function createRunInputView(
 }
 
 function muted(text: string): TextBlock {
-  return new TextBlock(text, { color: tuiTheme.muted });
+  return new TextBlock(text, { color: tuiTheme.textMuted });
 }
 
 function stripHeader(content: string, header: string): string {

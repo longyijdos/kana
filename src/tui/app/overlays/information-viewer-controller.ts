@@ -103,9 +103,9 @@ export class InformationViewerController {
       render: (contentWidth) =>
         sections.flatMap((section, index) => [
           ...(index > 0 ? [""] : []),
-          bold(color(section.title, tuiTheme.markdownHeading)),
+          bold(color(section.title, tuiTheme.heading)),
           ...section.entries.flatMap((entry) =>
-            wrapPlainText(entry, contentWidth).map((line) => color(line, tuiTheme.muted)),
+            wrapPlainText(entry, contentWidth).map((line) => color(line, tuiTheme.textMuted)),
           ),
         ]),
     });

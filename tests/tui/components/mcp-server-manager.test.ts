@@ -35,7 +35,7 @@ describe("MCP server manager", () => {
     const rawRendered = manager.render(80);
     const rendered = rawRendered.map(stripAnsi);
 
-    expect(rawRendered[0]).toBe(bold(color("MCP servers", tuiTheme.bottomTitle)));
+    expect(rawRendered[0]).toBe(bold(color("MCP servers", tuiTheme.heading)));
     expect(rendered).toContain("› [x] filesystem spoofed  stdio");
     expect(rendered).toContain(
       "  command: npx -y @modelcontextprotocol/server-filesystem spoofed /workspace",

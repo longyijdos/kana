@@ -31,7 +31,7 @@ import { backgroundMarker, formatStatusActivity, overwriteMarker, toolText } fro
 export function highlightOverwriteMarker(text: string): string {
   return text
     .replaceAll(overwriteMarker, color(overwriteMarker, tuiTheme.error))
-    .replaceAll(backgroundMarker, color(backgroundMarker, tuiTheme.usageWarning));
+    .replaceAll(backgroundMarker, color(backgroundMarker, tuiTheme.warning));
 }
 
 export function formatToolTranscriptTitle(
@@ -121,7 +121,7 @@ export function formatToolOutput(
     return renderText(
       formatArtifactOutput(sanitizedResult, detail),
       width,
-      tuiTheme.toolOutput,
+      tuiTheme.textSecondary,
       detail,
     );
   }
@@ -130,7 +130,7 @@ export function formatToolOutput(
     return renderText(
       sanitizedResult === undefined ? "" : String(sanitizedResult),
       width,
-      tuiTheme.toolOutput,
+      tuiTheme.textSecondary,
       detail,
     );
   }
@@ -149,21 +149,26 @@ export function formatToolOutput(
         return renderText(
           formatRunCodeOutput(sanitizedResult),
           width,
-          isError ? tuiTheme.error : tuiTheme.toolOutput,
+          isError ? tuiTheme.error : tuiTheme.textSecondary,
           detail,
         );
       }
       break;
     case "list":
-      return renderText(formatListOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatListOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "glob":
-      return renderText(formatGlobOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatGlobOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "grep":
-      return renderText(formatGrepOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatGrepOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "read":
-      return renderText(formatReadOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatReadOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "view_image":
-      return renderText(formatViewImageOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(
+        formatViewImageOutput(sanitizedResult),
+        width,
+        tuiTheme.textSecondary,
+        detail,
+      );
     case "write":
       return formatWriteOutput(sanitizedToolCall, sanitizedResult, detail, width);
     case "edit":
@@ -172,8 +177,8 @@ export function formatToolOutput(
       // Preserve the old tail-style compact preview ("... N more lines").
       const output = formatShellOutput(sanitizedResult);
       return detail === "full"
-        ? renderText(output, width, tuiTheme.toolOutput, detail)
-        : renderCompactText(output, width, tuiTheme.toolOutput, "tail");
+        ? renderText(output, width, tuiTheme.textSecondary, detail)
+        : renderCompactText(output, width, tuiTheme.textSecondary, "tail");
     }
     case "todo_write": {
       const items = getTodoItems(sanitizedResult);
@@ -185,7 +190,7 @@ export function formatToolOutput(
       return [];
   }
 
-  return renderText(stringifyToolResult(sanitizedResult), width, tuiTheme.toolOutput, detail);
+  return renderText(stringifyToolResult(sanitizedResult), width, tuiTheme.textSecondary, detail);
 }
 
 function renderText(

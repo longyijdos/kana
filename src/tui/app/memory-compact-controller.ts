@@ -52,7 +52,7 @@ export class MemoryCompactController {
     const logger = this.options.getLogger();
     this.options.editor.clear();
     this.options.transcript.addChild(
-      new TextBlock(`Compacting ${formatTarget(target)} memory…`, { color: tuiTheme.muted }),
+      new TextBlock(`Compacting ${formatTarget(target)} memory…`, { color: tuiTheme.textMuted }),
     );
     logger.info("memory_compact.started", { target });
 
@@ -62,7 +62,7 @@ export class MemoryCompactController {
         const failed = summaries.some((summary) => summary.outcome === "error");
         this.options.transcript.addChild(
           new TextBlock(formatSummaries(summaries), {
-            color: failed ? tuiTheme.error : tuiTheme.muted,
+            color: failed ? tuiTheme.error : tuiTheme.textMuted,
           }),
         );
         logger.info("memory_compact.ended", {

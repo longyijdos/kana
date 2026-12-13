@@ -89,7 +89,7 @@ describe("Editor", () => {
       editor.setText("/quit later");
       const rendered = editor.render(40).join("\n");
       const command = `\x1b[38;2;${tuiTheme.command.join(";")}m`;
-      const text = `\x1b[38;2;${tuiTheme.userMessageText.join(";")}m`;
+      const text = `\x1b[38;2;${tuiTheme.text.join(";")}m`;
 
       expect(stripAnsi(rendered)).toContain("/quit later");
       expect(rendered).toContain(`${command}/quit${text} later`);
@@ -117,8 +117,8 @@ describe("Editor", () => {
       editor.setText("hello");
       editor.handleInput("\x1b[D");
       const normal = editor.render(80);
-      const muted = `\x1b[38;2;${tuiTheme.muted.join(";")}m`;
-      const hint = `\x1b[38;2;${tuiTheme.shortcutHint.join(";")}m`;
+      const muted = `\x1b[38;2;${tuiTheme.textMuted.join(";")}m`;
+      const hint = `\x1b[38;2;${tuiTheme.command.join(";")}m`;
 
       editor.setLoading(true);
       const loading = editor.render(80);
@@ -283,8 +283,8 @@ describe("Editor", () => {
 
       editor.setText("hello");
       const rendered = editor.render(20);
-      const accent = `\x1b[38;2;${tuiTheme.user.join(";")}m`;
-      const text = `\x1b[38;2;${tuiTheme.userMessageText.join(";")}m`;
+      const accent = `\x1b[38;2;${tuiTheme.accent.join(";")}m`;
+      const text = `\x1b[38;2;${tuiTheme.text.join(";")}m`;
 
       expect(rendered.slice(0, -1).map(stripAnsi)).toEqual(["❯ hello", "────────────────────"]);
       expect(rendered.join("\n")).not.toContain("\x1b[48;");

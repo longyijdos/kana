@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { getKanaConfigPaths, isKanaTuiThemeName } from "@/kana";
 import { formatError } from "@/utils";
-import { getBuiltInTuiTheme } from "./builtins";
+import { BUILT_IN_TUI_THEMES, getBuiltInTuiTheme } from "./builtins";
 import { parseUserTuiTheme } from "./parser";
-import type { ResolvedTuiTheme } from "./types";
+import type { ResolvedTuiTheme, TuiThemeOption } from "./types";
 
 export function loadTuiTheme(name: string, env: NodeJS.ProcessEnv = process.env): ResolvedTuiTheme {
   if (!isKanaTuiThemeName(name)) {
@@ -41,4 +41,33 @@ export function loadTuiTheme(name: string, env: NodeJS.ProcessEnv = process.env)
       cause: error,
     });
   }
+}
+
+export function listAvailableTuiThemes(
+  env: NodeJS.ProcessEnv = process.env,
+): readonly TuiThemeOption[] {
+  const builtIns: TuiThemeOption[] = BUILT_IN_TUI_THEMES.map((theme) => ({
+    name: theme.name,
+    source: "built-in",
+  }));
+  const { themesDirectory } = getKanaConfigPaths(env);
+  if (!existsSync(themesDirectory)) {
+    return builtIns;
+  }
+
+  let entries: string[];
+  try {
+    entries = readdirSync(themesDirectory);
+  } catch {
+    return builtIns;
+  }
+
+  const userThemes = entries
+    .filter((entry) => entry.endsWith(".json"))
+    .map((entry) => entry.slice(0, -".json".length))
+    .filter((name) => isKanaTuiThemeName(name) && getBuiltInTuiTheme(name) === undefined)
+    .sort((left, right) => left.localeCompare(right))
+    .map((name): TuiThemeOption => ({ name, source: "user" }));
+
+  return [...builtIns, ...userThemes];
 }

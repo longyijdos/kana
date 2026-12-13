@@ -24,7 +24,8 @@ import {
 } from "../components";
 import type { Terminal } from "../runtime";
 import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
-import { tuiTheme } from "../theme";
+import { activeTuiThemeName, applyTuiTheme, tuiTheme } from "../theme";
+import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
 import { renderTodoState } from "../tools";
 import { preloadSyntaxHighlighter } from "../utils/syntax-highlighter";
 import { AgentEventRenderer } from "./agent-event-renderer";
@@ -69,7 +70,7 @@ export class KanaTuiApp {
   private readonly tui: Tui;
   private readonly transcript = new Transcript();
   private readonly editor: Editor;
-  private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.muted });
+  private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.textMuted });
   private readonly layout: AppLayout;
   private readonly bottomArea: BottomAreaController;
   private readonly agentEvents: AgentEventRenderer;
@@ -358,6 +359,13 @@ export class KanaTuiApp {
       onModelSelect: (selection) => {
         this.modelSelection.switch(selection);
       },
+      getThemeSettings: () => ({
+        active: activeTuiThemeName,
+        available: (this.options.ui.theme?.list ?? listAvailableTuiThemes)(),
+      }),
+      onThemeSelect: (themeName) => {
+        this.switchTheme(themeName);
+      },
       showError: (error) => this.showInteractionError(error),
     });
     this.toolApproval = new ToolApprovalController({
@@ -517,6 +525,7 @@ export class KanaTuiApp {
       },
       openApproval: () => this.slashCommandOptions.openApproval(),
       openModel: () => this.slashCommandOptions.openModel(),
+      openTheme: () => this.slashCommandOptions.openTheme(),
       openMemory: () => this.openMemory(),
       compactContext: () => {
         this.editor.clear();
@@ -536,7 +545,12 @@ export class KanaTuiApp {
       resumed: this.conversation.sessionId !== undefined,
     });
     void preloadSyntaxHighlighter(this.options.ui.syntaxTheme).then(
-      () => this.tui.requestRender(),
+      () => {
+        if (!this.stopping) {
+          this.layout.invalidate();
+          this.tui.requestRender();
+        }
+      },
       () => undefined,
     );
 
@@ -546,7 +560,7 @@ export class KanaTuiApp {
     if (this.options.launch.mode === "clean") {
       this.transcript.addChild(
         new TextBlock("Clean mode · temporary session; customizations and saving are disabled.", {
-          color: tuiTheme.muted,
+          color: tuiTheme.textMuted,
         }),
       );
     }
@@ -945,7 +959,7 @@ export class KanaTuiApp {
         if (event.change === "round_limit") {
           this.transcript.addChild(
             new TextBlock(`Goal stopped · reached the ${event.goal.maxRounds}-round limit.`, {
-              color: tuiTheme.muted,
+              color: tuiTheme.textMuted,
             }),
           );
           this.tui.requestRender();
@@ -968,7 +982,7 @@ export class KanaTuiApp {
       new TextBlock(
         `Tool approval mode for this session: ${formatToolApprovalMode(currentMode)}.`,
         {
-          color: tuiTheme.muted,
+          color: tuiTheme.textMuted,
         },
       ),
     );
@@ -1102,6 +1116,42 @@ export class KanaTuiApp {
       const sessionId = this.conversation.sessionId;
       return sessionId ? get?.(sessionId) : undefined;
     };
+  }
+
+  private switchTheme(name: string): void {
+    try {
+      const theme = (this.options.ui.theme?.load ?? loadTuiTheme)(name);
+      this.options.ui.theme?.save?.(theme.name);
+      applyTuiTheme(theme);
+      this.transcript.addChild(
+        new TextBlock(`Switched theme to ${theme.name}.`, { color: tuiTheme.textMuted }),
+      );
+      this.layout.invalidate();
+      this.tui.requestRender();
+      this.getLogger().info("tui.theme_switched", {
+        name: theme.name,
+        source: theme.source,
+        syntaxTheme: theme.syntaxTheme,
+      });
+      void preloadSyntaxHighlighter(theme.syntaxTheme).then(
+        () => {
+          if (!this.stopping) {
+            this.layout.invalidate();
+            this.tui.requestRender();
+          }
+        },
+        (error) => {
+          this.getLogger().warn("tui.syntax_theme_load_failed", {
+            name: theme.name,
+            syntaxTheme: theme.syntaxTheme,
+            error,
+          });
+        },
+      );
+    } catch (error) {
+      this.getLogger().error("tui.theme_switch_failed", { name, error });
+      this.showInteractionError(error);
+    }
   }
 
   private updateStatus(...args: Parameters<StatusProjectionController["update"]>): void {

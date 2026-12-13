@@ -151,8 +151,8 @@ export class AssistantMessageBlock implements Component {
         lines.push("");
       }
       lines.push(
-        `${color(`Working (${workingElapsedSeconds}s)`, tuiTheme.muted)}` +
-          color(" (Esc to abort)", tuiTheme.shortcutHint),
+        `${color(`Working (${workingElapsedSeconds}s)`, tuiTheme.textMuted)}` +
+          color(" (Esc to abort)", tuiTheme.command),
       );
     }
 

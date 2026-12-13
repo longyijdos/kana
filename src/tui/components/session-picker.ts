@@ -105,7 +105,7 @@ export class SessionPicker implements Component {
     const lines = [truncateToWidth(renderPanelTitle("Sessions"), width)];
 
     if (this.sessions.length === 0) {
-      lines.push(color("No saved sessions for this workspace.", tuiTheme.muted));
+      lines.push(color("No saved sessions for this workspace.", tuiTheme.textMuted));
       lines.push(renderFooterHint(["Esc close"], width));
       return lines;
     }
@@ -128,7 +128,7 @@ export class SessionPicker implements Component {
     for (const { item: session, selected } of viewport.rows) {
       const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const label = `${marker}${formatSession(session, now)}`;
-      const rendered = selected ? color(label, tuiTheme.user) : color(label, tuiTheme.muted);
+      const rendered = selected ? color(label, tuiTheme.accent) : color(label, tuiTheme.textMuted);
 
       lines.push(truncateToWidth(rendered, width));
     }

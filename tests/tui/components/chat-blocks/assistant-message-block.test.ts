@@ -22,7 +22,7 @@ describe("assistant message block", () => {
     const rendered = block.render(80)[0] ?? "";
 
     expect(stripAnsi(rendered)).toContain("hello");
-    expect(rendered).toContain(color("hello", tuiTheme.markdownText));
+    expect(rendered).toContain(color("hello", tuiTheme.text));
   });
 
   test("renders hosted web actions separately with blank rows before following text", () => {
@@ -102,7 +102,7 @@ describe("assistant message block", () => {
     const workingLine = block.render(80)[0] ?? "";
 
     expect(stripAnsi(workingLine)).toBe("Working (0s) (Esc to abort)");
-    expect(workingLine).toContain(color(" (Esc to abort)", tuiTheme.shortcutHint));
+    expect(workingLine).toContain(color(" (Esc to abort)", tuiTheme.command));
 
     block.showWorking(false);
 

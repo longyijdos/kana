@@ -31,25 +31,25 @@ export class UsageSummaryBlock implements Component {
         label: "Main",
         runCount: this.summary.agents.main.runCount,
         tokenCount: this.summary.agents.main.usage?.totalTokens ?? 0,
-        tone: tuiTheme.usageInput,
+        tone: tuiTheme.accent,
       },
       {
         label: "Subagents",
         runCount: this.summary.agents.subagent.runCount,
         tokenCount: this.summary.agents.subagent.usage?.totalTokens ?? 0,
-        tone: tuiTheme.usageOutput,
+        tone: tuiTheme.success,
       },
       {
         label: "Memory auto",
         runCount: this.summary.agents.memoryAutomatic.runCount,
         tokenCount: this.summary.agents.memoryAutomatic.usage?.totalTokens ?? 0,
-        tone: tuiTheme.usageCache,
+        tone: tuiTheme.info,
       },
       {
         label: "Memory manual",
         runCount: this.summary.agents.memoryManual.runCount,
         tokenCount: this.summary.agents.memoryManual.usage?.totalTokens ?? 0,
-        tone: tuiTheme.usageReasoning,
+        tone: tuiTheme.command,
       },
     ];
     const runCountWidth = Math.max(1, ...agentRows.map((row) => String(row.runCount).length));
@@ -70,15 +70,15 @@ export class UsageSummaryBlock implements Component {
     );
 
     return [
-      bold(color("Tokens", tuiTheme.markdownHeading)),
-      line("Input", input, tuiTheme.usageInput),
-      line("Cached", cached, tuiTheme.usageCache),
-      line("Output", output, tuiTheme.usageOutput),
+      bold(color("Tokens", tuiTheme.heading)),
+      line("Input", input, tuiTheme.accent),
+      line("Cached", cached, tuiTheme.info),
+      line("Output", output, tuiTheme.success),
       usage?.reasoningTokens
-        ? line("Reasoning", usage.reasoningTokens, tuiTheme.usageReasoning)
+        ? line("Reasoning", usage.reasoningTokens, tuiTheme.command)
         : undefined,
       "",
-      bold(color("Runs", tuiTheme.markdownHeading)),
+      bold(color("Runs", tuiTheme.heading)),
       ...agentRows.map((row) =>
         runLine(
           row.label,
@@ -91,12 +91,12 @@ export class UsageSummaryBlock implements Component {
       ),
       "",
       [
-        `${color("Completed", tuiTheme.usageOutput)} ${this.summary.outcomes.stop}`,
-        `${color("Output limit", tuiTheme.usageWarning)} ${this.summary.outcomes.length}`,
-        `${color("Turn limit", tuiTheme.usageWarning)} ${this.summary.outcomes.turn_limit}`,
-        `${color("Aborted", tuiTheme.usageWarning)} ${this.summary.outcomes.aborted}`,
+        `${color("Completed", tuiTheme.success)} ${this.summary.outcomes.stop}`,
+        `${color("Output limit", tuiTheme.warning)} ${this.summary.outcomes.length}`,
+        `${color("Turn limit", tuiTheme.warning)} ${this.summary.outcomes.turn_limit}`,
+        `${color("Aborted", tuiTheme.warning)} ${this.summary.outcomes.aborted}`,
         `${color("Failed", tuiTheme.error)} ${this.summary.outcomes.error}`,
-      ].join(color(META_SEPARATOR, tuiTheme.muted)),
+      ].join(color(META_SEPARATOR, tuiTheme.textMuted)),
       ...modelRows.map((row) =>
         color(
           modelLine(
@@ -107,7 +107,7 @@ export class UsageSummaryBlock implements Component {
             modelRunCountWidth,
             modelTokenCountWidth,
           ),
-          tuiTheme.usageMuted,
+          tuiTheme.textMuted,
         ),
       ),
     ]

@@ -26,12 +26,12 @@ describe("tool approval", () => {
     expect(rendered).toContain("  bun test");
     expect(rendered).toContain("› Allow once");
     expect(rendered).toContain("  Deny");
-    expect(rawRendered[0]).toBe(bold(color("Allow Kana to run shell?", tuiTheme.toolActive)));
+    expect(rawRendered[0]).toBe(bold(color("Allow Kana to run shell?", tuiTheme.warning)));
     expect(rawRendered.find((line) => line.includes("Allow once"))).toBe(
-      color("› Allow once", tuiTheme.user),
+      color("› Allow once", tuiTheme.accent),
     );
     expect(rawRendered.find((line) => line.includes("bun test"))).toBe(
-      color("  bun test", tuiTheme.muted),
+      color("  bun test", tuiTheme.textMuted),
     );
   });
 
@@ -47,7 +47,7 @@ describe("tool approval", () => {
     );
 
     const rendered = approval.render(80);
-    expect(rendered[0]).toBe(bold(color("Kana has a task for you", tuiTheme.user)));
+    expect(rendered[0]).toBe(bold(color("Kana has a task for you", tuiTheme.accent)));
     expect(rendered).toContain("Check whether the labels are readable.");
     expect(rendered.join("\n")).not.toContain("owned");
     expect(rendered.map(stripAnsi)).toContain("› Let Kana handle it");
@@ -75,8 +75,8 @@ describe("tool approval", () => {
       "Allow Kana to run shell? (Shift+Tab to skip approvals)",
     );
     expect(rendered[0]).toBe(
-      bold(color("Allow Kana to run shell?", tuiTheme.toolActive)) +
-        color(" (Shift+Tab to skip approvals)", tuiTheme.shortcutHint),
+      bold(color("Allow Kana to run shell?", tuiTheme.warning)) +
+        color(" (Shift+Tab to skip approvals)", tuiTheme.command),
     );
     expect(rendered.map(stripAnsi)).toContain("› Allow once");
     expect(task.render(80).map(stripAnsi).join("\n")).not.toContain("Shift+Tab");

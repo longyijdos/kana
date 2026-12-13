@@ -76,7 +76,7 @@ export class ToolHistoryPicker implements Component {
 
     if (this.entries.length === 0) {
       lines.push(
-        color("No tool calls in this session.", tuiTheme.muted),
+        color("No tool calls in this session.", tuiTheme.textMuted),
         renderFooterHint(["Esc close"], width),
       );
       return lines;
@@ -99,7 +99,7 @@ export class ToolHistoryPicker implements Component {
     for (const { item: entry, selected } of viewport.rows) {
       const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const label = `${marker}${formatEntry(entry)}`;
-      const rendered = selected ? color(label, tuiTheme.user) : color(label, tuiTheme.muted);
+      const rendered = selected ? color(label, tuiTheme.accent) : color(label, tuiTheme.textMuted);
 
       lines.push(truncateToWidth(rendered, width));
     }

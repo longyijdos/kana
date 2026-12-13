@@ -113,7 +113,7 @@ export class ContentViewer implements Component {
     if (content.length === 0) {
       return [
         truncateToWidth(rawTitle, width),
-        color("No output yet.", tuiTheme.muted),
+        color("No output yet.", tuiTheme.textMuted),
         renderFooterHint(["Esc close"], width),
       ];
     }
@@ -135,7 +135,7 @@ export class ContentViewer implements Component {
     }
     const window = this.viewport.window(content.length);
     const counterText = `Lines ${window.start + 1}-${window.end} of ${content.length}`;
-    const counter = color(counterText, tuiTheme.muted);
+    const counter = color(counterText, tuiTheme.textMuted);
     const lines = inlineHeader
       ? [
           `${rawTitle}${" ".repeat(width - visibleWidth(rawTitle) - visibleWidth(counterText))}${counter}`,

@@ -127,12 +127,12 @@ export class ToolCallBlock implements Component {
 
     const titleColor =
       state === "cancelled"
-        ? tuiTheme.muted
+        ? tuiTheme.textMuted
         : this.isError
           ? tuiTheme.error
           : state === "done"
-            ? tuiTheme.toolSuccess
-            : tuiTheme.toolActive;
+            ? tuiTheme.success
+            : tuiTheme.warning;
     const lines = this.renderTitle(width, titleColor, elapsedSeconds);
     if (state !== "cancelled" && !this.options.summaryOnly) {
       lines.push(...this.renderOutput(width, "compact"));
@@ -254,9 +254,9 @@ export class ToolCallBlock implements Component {
       // The target stays a single transcript row: flattened and horizontally
       // truncated instead of wrapping into arbitrarily many rows.
       lines.push(
-        `${color(prefix, tuiTheme.welcomeBorder)}${color(
+        `${color(prefix, tuiTheme.border)}${color(
           formatToolTargetLine(title.target, width - visibleWidth(prefix)),
-          tuiTheme.toolOutput,
+          tuiTheme.textSecondary,
         )}`,
       );
     }
@@ -271,6 +271,6 @@ function colorTitleWithShortcutHint(
   titleColor: Parameters<typeof color>[1],
 ): string {
   return highlightOverwriteMarker(
-    `${bold(color(activity, titleColor))}${hint ? color(` (${hint})`, tuiTheme.shortcutHint) : ""}`,
+    `${bold(color(activity, titleColor))}${hint ? color(` (${hint})`, tuiTheme.command) : ""}`,
   );
 }

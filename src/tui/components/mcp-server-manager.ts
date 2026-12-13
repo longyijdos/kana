@@ -107,7 +107,7 @@ export class McpServerManager implements Component {
 
     if (this.servers.length === 0) {
       lines.push(
-        color("No MCP servers configured in mcp.json.", tuiTheme.muted),
+        color("No MCP servers configured in mcp.json.", tuiTheme.textMuted),
         renderFooterHint(["Esc close"], width),
       );
       return lines;
@@ -132,10 +132,12 @@ export class McpServerManager implements Component {
       const checkbox = server.enabled ? "[x]" : "[ ]";
       const label = `${marker}${checkbox} ${singleLine(server.id)}  ${server.type}`;
 
-      lines.push(truncateToWidth(color(label, selected ? tuiTheme.user : tuiTheme.muted), width));
+      lines.push(
+        truncateToWidth(color(label, selected ? tuiTheme.accent : tuiTheme.textMuted), width),
+      );
 
       if (selected) {
-        lines.push(truncateToWidth(color(formatServerDetail(server), tuiTheme.muted), width));
+        lines.push(truncateToWidth(color(formatServerDetail(server), tuiTheme.textMuted), width));
       }
     }
 

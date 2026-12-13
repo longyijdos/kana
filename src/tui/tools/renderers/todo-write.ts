@@ -21,12 +21,12 @@ export function formatTodoTarget(items: readonly KanaTodoItem[]): string | undef
 
 export function renderTodoState(items: readonly KanaTodoItem[], width: number): string[] {
   if (items.length === 0) {
-    return [color("No todos.", tuiTheme.toolOutput)];
+    return [color("No todos.", tuiTheme.textSecondary)];
   }
 
   const lines = [
     ...wrapPlainText(formatTodoCounts(items), width).map((line) =>
-      color(line, tuiTheme.toolOutput),
+      color(line, tuiTheme.textSecondary),
     ),
     "",
   ];
@@ -34,9 +34,9 @@ export function renderTodoState(items: readonly KanaTodoItem[], width: number): 
     const prefix = `${STATUS_MARKERS[item.status]} `;
     const content = item.content.replace(/\s+/g, " ").trim();
     const wrapped = wrapPlainText(content, Math.max(1, width - visibleWidth(prefix)));
-    lines.push(color(`${prefix}${wrapped[0] ?? ""}`, tuiTheme.toolOutput));
+    lines.push(color(`${prefix}${wrapped[0] ?? ""}`, tuiTheme.textSecondary));
     for (const continuation of wrapped.slice(1)) {
-      lines.push(color(`  ${continuation}`, tuiTheme.toolOutput));
+      lines.push(color(`  ${continuation}`, tuiTheme.textSecondary));
     }
   }
   return lines;

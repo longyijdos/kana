@@ -15,19 +15,19 @@ export function renderStatusLine(
   model: string | undefined,
   state: StatusLineState,
 ): string {
-  const separator = color(STATUS_SEPARATOR, tuiTheme.welcomeBorder);
+  const separator = color(STATUS_SEPARATOR, tuiTheme.border);
   const leftParts = [
-    model ? color(model, tuiTheme.model) : undefined,
+    model ? color(model, tuiTheme.accent) : undefined,
     state.cleanMode ? color("Clean", tuiTheme.command) : undefined,
     state.contextUsedPercent === undefined
       ? undefined
-      : color(`Context ~${state.contextUsedPercent}% used`, tuiTheme.contextUsage),
+      : color(`Context ~${state.contextUsedPercent}% used`, tuiTheme.info),
     phaseText(state.phase),
-    state.activeTool ? color(`Tool ${state.activeTool}`, tuiTheme.toolActive) : undefined,
+    state.activeTool ? color(`Tool ${state.activeTool}`, tuiTheme.warning) : undefined,
   ].filter((part): part is string => Boolean(part));
 
   const left = leftParts.join(separator);
-  const right = color(formatCwd(process.cwd()), tuiTheme.cwd);
+  const right = color(formatCwd(process.cwd()), tuiTheme.textMuted);
   if (!left) {
     return truncateToWidth(right, width);
   }
@@ -57,9 +57,9 @@ function phaseText(phase: string): string {
     case "searching":
     case "responding":
     case "tool":
-      return color(text, tuiTheme.toolActive);
+      return color(text, tuiTheme.warning);
     default:
-      return color(text, tuiTheme.statusIdle);
+      return color(text, tuiTheme.text);
   }
 }
 

@@ -91,7 +91,7 @@ describe("tool call rendering", () => {
 
     expect(stripAnsi(runningTitle)).toBe("◆ Reading (0s) (Esc to abort)");
     expect(runningTitle).toContain("\x1b[1m");
-    expect(runningTitle).toContain(color(" (Esc to abort)", tuiTheme.shortcutHint));
+    expect(runningTitle).toContain(color(" (Esc to abort)", tuiTheme.command));
 
     block.updateResult(
       {
@@ -109,7 +109,7 @@ describe("tool call rendering", () => {
     const lines = completed.map(stripAnsi);
 
     expect(lines[0]).toBe("◆ Read");
-    expect(completed[0]).toContain(color("◆ Read", tuiTheme.toolSuccess));
+    expect(completed[0]).toContain(color("◆ Read", tuiTheme.success));
     expect(lines[1]).toBe("  └ AGENTS.md");
     expect(lines).toContain("AGENTS.md:1-10 of 10");
     expect(lines).not.toContain("line 10");
@@ -281,7 +281,7 @@ describe("tool call rendering", () => {
     block.markExecutionStarted();
     const runningRendered = block.render(80);
     expect(runningRendered.map(stripAnsi)[0]).toBe("◆ Running (0s) [BACKGROUND] (Esc to abort)");
-    expect(runningRendered[0]).toContain(color("[BACKGROUND]", tuiTheme.usageWarning));
+    expect(runningRendered[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
 
     block.updateResult(
       {
@@ -295,7 +295,7 @@ describe("tool call rendering", () => {
       "◆ Ran [BACKGROUND]",
       "  └ bun run dev",
     ]);
-    expect(doneRendered[0]).toContain(color("[BACKGROUND]", tuiTheme.usageWarning));
+    expect(doneRendered[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
   });
 
   test("sanitizes terminal control sequences from tool output", () => {

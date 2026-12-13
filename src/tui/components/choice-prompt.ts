@@ -42,21 +42,21 @@ export class ChoicePrompt<T extends string> implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const titleColor = this.options.titleColor ?? tuiTheme.bottomTitle;
-    const selectionColor = this.options.selectionColor ?? tuiTheme.user;
+    const titleColor = this.options.titleColor ?? tuiTheme.heading;
+    const selectionColor = this.options.selectionColor ?? tuiTheme.accent;
     const highlight = this.options.highlight ?? ((line: string) => line);
     const titleLines = mapLines(this.options.title, (line) =>
       highlight(bold(color(line, titleColor))),
     )
       .map((line, index, lines) =>
         index === lines.length - 1 && this.options.titleHint
-          ? `${line}${color(` (${this.options.titleHint})`, tuiTheme.shortcutHint)}`
+          ? `${line}${color(` (${this.options.titleHint})`, tuiTheme.command)}`
           : line,
       )
       .map((line) => truncateToWidth(line, width));
     const detailLines = this.options.detail
       ? wrapPlainText(this.options.detail, width).map((line) =>
-          highlight(this.options.dimDetail === false ? line : color(line, tuiTheme.muted)),
+          highlight(this.options.dimDetail === false ? line : color(line, tuiTheme.textMuted)),
         )
       : [];
     const optionLines = this.options.options.map((option, index) =>
@@ -142,7 +142,7 @@ export class ChoicePrompt<T extends string> implements Component {
     const selected = index === this.selectedIndex;
     const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${option.label}`;
 
-    return color(line, selected ? selectionColor : tuiTheme.muted);
+    return color(line, selected ? selectionColor : tuiTheme.textMuted);
   }
 
   private renderDetail(

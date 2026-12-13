@@ -1,53 +1,39 @@
 import type { BundledTheme } from "shiki";
 
 export const TUI_THEME_COLOR_KEYS = [
-  "assistant",
-  "markdownText",
-  "markdownHeading",
-  "markdownQuote",
-  "markdownRule",
-  "markdownTable",
-  "markdownCodeBlock",
-  "markdownInlineCode",
-  "user",
-  "userMessageText",
-  "shortcutHint",
+  "text",
+  "textSecondary",
+  "textMuted",
+  "border",
+  "rule",
+  "accent",
+  "heading",
   "command",
-  "commandSelected",
-  "bottomTitle",
-  "muted",
-  "model",
-  "contextUsage",
-  "cwd",
-  "toolActive",
-  "toolSuccess",
-  "toolOutput",
+  "info",
+  "success",
+  "warning",
   "error",
-  "usageInput",
-  "usageCache",
-  "usageOutput",
-  "usageReasoning",
-  "usageWarning",
-  "usageMuted",
-  "statusIdle",
-  "diffDeleteBackground",
-  "diffInsertBackground",
-  "welcomeBorder",
-  "welcomeTitle",
-  "welcomeMuted",
-  "welcomeText",
+  "diffInsertBg",
+  "diffDeleteBg",
 ] as const;
 
 export type TuiThemeColorKey = (typeof TUI_THEME_COLOR_KEYS)[number];
+export type TuiThemeAppearance = "dark" | "light";
 type TuiThemeColor = readonly [red: number, green: number, blue: number];
 export type TuiPalette = Readonly<Record<TuiThemeColorKey, TuiThemeColor>>;
 
 export type TuiTheme = {
-  name: string;
-  syntaxTheme: BundledTheme;
-  colors: TuiPalette;
+  readonly name: string;
+  readonly appearance: TuiThemeAppearance;
+  readonly syntaxTheme: BundledTheme;
+  readonly colors: TuiPalette;
 };
 
 export type ResolvedTuiTheme = TuiTheme & {
-  source: "built-in" | "user";
+  readonly source: "built-in" | "user";
+};
+
+export type TuiThemeOption = {
+  readonly name: string;
+  readonly source: "built-in" | "user";
 };

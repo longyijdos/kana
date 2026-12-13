@@ -120,7 +120,7 @@ export class SessionOverlayController {
           ? `Deleted session ${session.title || session.id}.`
           : `Session not found: ${session.id}`,
         {
-          color: deleted ? tuiTheme.muted : tuiTheme.error,
+          color: deleted ? tuiTheme.textMuted : tuiTheme.error,
         },
       ),
     );

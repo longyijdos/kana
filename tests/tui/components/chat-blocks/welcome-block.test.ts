@@ -119,11 +119,14 @@ describe("tui welcome block", () => {
   });
 
   test("keeps the default logo compact within the welcome panel", () => {
-    const lines = renderWelcomeLogoLines();
+    const darkLines = renderWelcomeLogoLines("dark");
+    const lightLines = renderWelcomeLogoLines("light");
 
-    expect(lines).toHaveLength(7);
-    expect(Math.max(...lines.map(visibleWidth))).toBeLessThanOrEqual(22);
-    expect(lines.join("\n")).toContain("\x1b[48;2;");
+    expect(darkLines).toHaveLength(7);
+    expect(Math.max(...darkLines.map(visibleWidth))).toBeLessThanOrEqual(22);
+    expect(darkLines.join("\n")).toContain("\x1b[48;2;");
+    expect(lightLines).toHaveLength(7);
+    expect(lightLines).not.toEqual(darkLines);
   });
 
   test("keeps the logo visible without color support", () => {

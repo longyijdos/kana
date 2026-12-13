@@ -54,9 +54,9 @@ export class ToolPreparationBlock implements Component {
 
     const label = this.prepared ? "Prepared tools" : "Preparing tools";
     const hint =
-      this.prepared || !this.timer.active ? "" : color(" (Esc to abort)", tuiTheme.shortcutHint);
+      this.prepared || !this.timer.active ? "" : color(" (Esc to abort)", tuiTheme.command);
     const line = truncateToWidth(
-      `${color(`${label} (${elapsedSeconds}s)`, tuiTheme.muted)}${hint}`,
+      `${color(`${label} (${elapsedSeconds}s)`, tuiTheme.textMuted)}${hint}`,
       width,
     );
 

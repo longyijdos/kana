@@ -25,8 +25,8 @@ describe("choice prompt", () => {
       "  Yes, delete",
       "Enter select · ↑/↓ select",
     ]);
-    expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.bottomTitle)));
-    expect(rendered[2]).toBe(color("› No, keep it", tuiTheme.user));
+    expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.heading)));
+    expect(rendered[2]).toBe(color("› No, keep it", tuiTheme.accent));
   });
 
   test("colors a title hint separately and truncates the whole title line", () => {
@@ -42,8 +42,8 @@ describe("choice prompt", () => {
     });
 
     expect(prompt.render(80)[0]).toBe(
-      bold(color("Allow tool?", tuiTheme.bottomTitle)) +
-        color(" (Shift+Tab to stop asking)", tuiTheme.shortcutHint),
+      bold(color("Allow tool?", tuiTheme.heading)) +
+        color(" (Shift+Tab to stop asking)", tuiTheme.command),
     );
     expect(stripAnsi(prompt.render(20)[0] ?? "")).toBe("Allow tool? (Shift+…");
   });

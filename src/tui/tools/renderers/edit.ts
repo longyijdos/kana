@@ -28,7 +28,7 @@ export function formatEditOutput(
 
   if (replacements !== undefined) {
     lines.push(
-      color(`${replacements} replacement${replacements === 1 ? "" : "s"}`, tuiTheme.muted),
+      color(`${replacements} replacement${replacements === 1 ? "" : "s"}`, tuiTheme.textMuted),
     );
   }
 
@@ -47,7 +47,7 @@ export function formatEditOutput(
     const totalLines = diffGroups.reduce((total, group) => total + group.lines.length, 0);
     const omittedLines = totalLines - COMPACT_EDIT_LINE_LIMIT;
     if (omittedLines > 0) {
-      lines.push(color(`… ${omittedLines} more lines`, tuiTheme.muted));
+      lines.push(color(`… ${omittedLines} more lines`, tuiTheme.textMuted));
     }
 
     return lines;
@@ -98,12 +98,12 @@ function buildDiffGroups(edits: Array<{ oldText: string; newText: string }>): Di
     {
       lines: diffSourceLines(edit.oldText),
       marker: "-" as const,
-      lineBackground: tuiTheme.diffDeleteBackground,
+      lineBackground: tuiTheme.diffDeleteBg,
     },
     {
       lines: diffSourceLines(edit.newText),
       marker: "+" as const,
-      lineBackground: tuiTheme.diffInsertBackground,
+      lineBackground: tuiTheme.diffInsertBg,
     },
   ]);
 }

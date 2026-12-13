@@ -38,7 +38,7 @@ describe("skill manager", () => {
     expect(rendered).toContain(
       "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
     );
-    expect(rawRendered[0]).toBe(bold(color("Skills", tuiTheme.bottomTitle)));
+    expect(rawRendered[0]).toBe(bold(color("Skills", tuiTheme.heading)));
   });
 
   test("renders multiline descriptions as a single logical line", () => {

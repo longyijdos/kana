@@ -56,12 +56,17 @@ describe("tui markdown block", () => {
     expect(rendered[0]).toContain("\x1b[38;2;");
   });
 
-  test("rejects changing the Shiki theme after preload starts", async () => {
-    await preloadSyntaxHighlighter();
+  test("switches the Shiki syntax theme at runtime", async () => {
+    await preloadSyntaxHighlighter("github-dark-default");
+    const dark = new MarkdownBlock("```ts\nconst value = 1\n```").render(80)[0] ?? "";
 
-    await expect(preloadSyntaxHighlighter("light-plus")).rejects.toThrow(
-      "Syntax highlighting already uses github-dark-default; it cannot switch to light-plus at runtime.",
-    );
+    await preloadSyntaxHighlighter("github-light-default");
+    const light = new MarkdownBlock("```ts\nconst value = 1\n```").render(80)[0] ?? "";
+
+    expect(stripAnsi(light)).toBe("    const value = 1");
+    expect(light).not.toBe(dark);
+
+    await preloadSyntaxHighlighter("github-dark-default");
   });
 
   test("renders Mermaid code blocks as themed Unicode diagrams", () => {
@@ -84,7 +89,7 @@ describe("tui markdown block", () => {
       "└───────┘    └──────┘",
       "After",
     ]);
-    expect(rendered.join("\n")).toContain(`\x1b[38;2;${tuiTheme.markdownHeading.join(";")}m`);
+    expect(rendered.join("\n")).toContain(`\x1b[38;2;${tuiTheme.heading.join(";")}m`);
   });
 
   test("renders partial Mermaid while streaming and reports incomplete final diagrams", () => {
@@ -129,7 +134,7 @@ describe("tui markdown block", () => {
 
     expect(stripAnsi(rendered[0] ?? "")).toBe("Use bun test for checks.");
     expect(rendered[0]).toContain("\x1b[1m");
-    expect(rendered[0]).toContain(color("bun test", tuiTheme.markdownInlineCode));
+    expect(rendered[0]).toContain(color("bun test", tuiTheme.command));
   });
 
   test("renders strong emphasis before adjacent CJK text", () => {
@@ -152,15 +157,15 @@ describe("tui markdown block", () => {
   test("inherits emphasis across nested inline code", () => {
     const cases = [
       {
-        expected: bold(color("bar", tuiTheme.markdownInlineCode)),
+        expected: bold(color("bar", tuiTheme.command)),
         source: "**foo `bar` baz**",
       },
       {
-        expected: italic(color("bar", tuiTheme.markdownInlineCode)),
+        expected: italic(color("bar", tuiTheme.command)),
         source: "*foo `bar` baz*",
       },
       {
-        expected: italic(bold(color("bar", tuiTheme.markdownInlineCode))),
+        expected: italic(bold(color("bar", tuiTheme.command))),
         source: "***foo `bar` baz***",
       },
     ];
@@ -183,7 +188,7 @@ describe("tui markdown block", () => {
       "Keep foo_bar_baz and *literal* beside foo `bar` baz.",
     ]);
     expect(rendered[0]).not.toContain("\x1b[3m");
-    expect(rendered[0]).toContain(color("foo `bar` baz", tuiTheme.markdownInlineCode));
+    expect(rendered[0]).toContain(color("foo `bar` baz", tuiTheme.command));
   });
 
   test("renders only strict double-marker strikethrough", () => {
@@ -508,7 +513,7 @@ describe("tui markdown block", () => {
     expect(rendered).toContainEqual(expect.stringContaining("a|b"));
     expect(rendered).toContainEqual(expect.stringContaining("x|y"));
     expect(rendered).toContainEqual(expect.stringContaining("ok"));
-    expect(raw).toContainEqual(expect.stringContaining(color("x|y", tuiTheme.markdownInlineCode)));
+    expect(raw).toContainEqual(expect.stringContaining(color("x|y", tuiTheme.command)));
   });
 
   test("wraps wide table cells within the terminal width", () => {

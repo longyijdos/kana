@@ -76,7 +76,7 @@ export class SkillManager implements Component {
       truncateToWidth(
         color(
           "Disabled Skills are manual-only; all Skills remain available through @.",
-          tuiTheme.muted,
+          tuiTheme.textMuted,
         ),
         width,
       ),
@@ -84,7 +84,7 @@ export class SkillManager implements Component {
 
     if (this.skills.length === 0) {
       lines.push(
-        color("No skills found for this workspace.", tuiTheme.muted),
+        color("No skills found for this workspace.", tuiTheme.textMuted),
         renderFooterHint(["Esc close"], width),
       );
       return lines;
@@ -111,15 +111,15 @@ export class SkillManager implements Component {
       const lock = skill.mutable ? "" : " locked";
       const label = `${marker}${checkbox} ${skill.name}  ${scope}${lock}`;
       const rendered = selected
-        ? color(label, skill.mutable ? tuiTheme.user : tuiTheme.muted)
-        : color(label, tuiTheme.muted);
+        ? color(label, skill.mutable ? tuiTheme.accent : tuiTheme.textMuted)
+        : color(label, tuiTheme.textMuted);
 
       lines.push(truncateToWidth(rendered, width));
 
       if (selected && skill.description.trim()) {
         lines.push(
           truncateToWidth(
-            color(`  ${collapseWhitespace(skill.description)}`, tuiTheme.muted),
+            color(`  ${collapseWhitespace(skill.description)}`, tuiTheme.textMuted),
             width,
           ),
         );

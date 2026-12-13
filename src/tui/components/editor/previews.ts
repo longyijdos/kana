@@ -137,7 +137,7 @@ export function renderMemoryActivity(activity: readonly MemoryConsolidationActiv
   return renderStripHeader(
     "Memory",
     details.length > 0 ? details.join(META_SEPARATOR) : undefined,
-    tuiTheme.contextUsage,
+    tuiTheme.info,
   );
 }
 
@@ -168,14 +168,11 @@ function renderSection(
   const visibleCount = overflow ? detailRows - 1 : detailRows;
   for (const [prefix, label] of rows.slice(0, visibleCount)) {
     lines.push(
-      truncateToWidth(
-        `${color(prefix, tuiTheme.muted)}${color(label, tuiTheme.userMessageText)}`,
-        width,
-      ),
+      truncateToWidth(`${color(prefix, tuiTheme.textMuted)}${color(label, tuiTheme.text)}`, width),
     );
   }
   if (overflow) {
-    lines.push(color(`  … ${rows.length - visibleCount} more`, tuiTheme.muted));
+    lines.push(color(`  … ${rows.length - visibleCount} more`, tuiTheme.textMuted));
   }
   return lines;
 }

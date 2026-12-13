@@ -28,7 +28,7 @@ export function addHistoryTimelineToTranscript(
       case "context_compaction":
         transcript.addChild(
           new TextBlock(formatContextCompaction(entry.beforeTokens, entry.estimatedAfterTokens), {
-            color: tuiTheme.muted,
+            color: tuiTheme.textMuted,
           }),
         );
         break;
@@ -61,7 +61,7 @@ function addHistoryMessage(
       }
       transcript.addChild(
         message.provenance.kind !== "user_input"
-          ? new TextBlock(formatUserMessage(message), { color: tuiTheme.muted })
+          ? new TextBlock(formatUserMessage(message), { color: tuiTheme.textMuted })
           : new UserMessageBlock(message),
       );
       break;

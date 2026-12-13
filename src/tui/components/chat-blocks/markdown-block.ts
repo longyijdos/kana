@@ -79,7 +79,7 @@ export class MarkdownBlock implements Component {
     tokens: readonly Token[],
     width: number,
     lastLineComplete: boolean,
-    defaultColor: Color = this.options.color ?? tuiTheme.markdownText,
+    defaultColor: Color = this.options.color ?? tuiTheme.text,
   ): string[] {
     const lines: string[] = [];
 
@@ -143,7 +143,7 @@ export class MarkdownBlock implements Component {
       case "heading": {
         const heading = token as Tokens.Heading;
         return renderWrappedInlineTokens(heading.tokens, width, {
-          defaultColor: this.options.color ?? tuiTheme.markdownHeading,
+          defaultColor: this.options.color ?? tuiTheme.heading,
           forceBold: true,
           hyperlinks: this.options.hyperlinks,
           renderLatex: this.options.renderLatex,
@@ -151,7 +151,7 @@ export class MarkdownBlock implements Component {
       }
 
       case "hr":
-        return [color("─".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.markdownRule)];
+        return [color("─".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.rule)];
 
       case "code": {
         const code = token as Tokens.Code;
@@ -175,9 +175,9 @@ export class MarkdownBlock implements Component {
           quote.tokens,
           contentWidth,
           lastLineComplete,
-          tuiTheme.markdownQuote,
+          tuiTheme.textMuted,
         );
-        const bar = color("│ ", tuiTheme.markdownRule);
+        const bar = color("│ ", tuiTheme.rule);
         return content.map((line) => truncateToWidth(`${bar}${line}`, width));
       }
 
@@ -316,7 +316,7 @@ export class MarkdownBlock implements Component {
     const heading = line.match(/^\s*(#{1,6})\s+(.+)$/);
     if (heading) {
       return renderWrappedInline(heading[2] ?? "", width, {
-        defaultColor: this.options.color ?? tuiTheme.markdownHeading,
+        defaultColor: this.options.color ?? tuiTheme.heading,
         forceBold: true,
         hyperlinks: this.options.hyperlinks,
         renderLatex: this.options.renderLatex,
@@ -325,16 +325,16 @@ export class MarkdownBlock implements Component {
 
     const thematicBreak = line.match(/^\s*([-*_])(?:\s*\1){2,}\s*$/);
     if (thematicBreak) {
-      return [color("─".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.markdownRule)];
+      return [color("─".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.rule)];
     }
 
     const quote = parseQuote(line);
     if (quote) {
       const prefixWidth = quote.level * 2;
-      const bar = color("│ ".repeat(quote.level), tuiTheme.markdownRule);
+      const bar = color("│ ".repeat(quote.level), tuiTheme.rule);
 
       return renderWrappedInline(quote.content, Math.max(1, width - prefixWidth), {
-        defaultColor: tuiTheme.markdownQuote,
+        defaultColor: tuiTheme.textMuted,
         hyperlinks: this.options.hyperlinks,
         renderLatex: this.options.renderLatex,
       }).map((renderedLine) => truncateToWidth(`${bar}${renderedLine}`, width));
@@ -347,7 +347,7 @@ export class MarkdownBlock implements Component {
       const prefix = `${indent}[${checked}] `;
 
       return renderWrappedInline(taskList[3] ?? "", width, {
-        defaultColor: this.options.color ?? tuiTheme.markdownText,
+        defaultColor: this.options.color ?? tuiTheme.text,
         hyperlinks: this.options.hyperlinks,
         prefix,
         renderLatex: this.options.renderLatex,
@@ -361,7 +361,7 @@ export class MarkdownBlock implements Component {
       const prefix = `${indent}- `;
 
       return renderWrappedInline(unorderedList[2] ?? "", width, {
-        defaultColor: this.options.color ?? tuiTheme.markdownText,
+        defaultColor: this.options.color ?? tuiTheme.text,
         hyperlinks: this.options.hyperlinks,
         prefix,
         renderLatex: this.options.renderLatex,
@@ -376,7 +376,7 @@ export class MarkdownBlock implements Component {
       const prefix = `${indent}${number} `;
 
       return renderWrappedInline(orderedList[2] ?? "", width, {
-        defaultColor: this.options.color ?? tuiTheme.markdownText,
+        defaultColor: this.options.color ?? tuiTheme.text,
         hyperlinks: this.options.hyperlinks,
         prefix,
         renderLatex: this.options.renderLatex,
@@ -385,7 +385,7 @@ export class MarkdownBlock implements Component {
     }
 
     return renderWrappedInline(line, width, {
-      defaultColor: this.options.color ?? tuiTheme.markdownText,
+      defaultColor: this.options.color ?? tuiTheme.text,
       hyperlinks: this.options.hyperlinks,
       renderLatex: this.options.renderLatex,
     });
@@ -401,7 +401,7 @@ export class MarkdownBlock implements Component {
 
     return splitLines(output).flatMap((line) =>
       wrapPlainLine(line, safeWidth).map((wrapped) =>
-        truncateToWidth(color(wrapped, this.options.color ?? tuiTheme.markdownText), safeWidth),
+        truncateToWidth(color(wrapped, this.options.color ?? tuiTheme.text), safeWidth),
       ),
     );
   }
@@ -451,9 +451,7 @@ export class MarkdownBlock implements Component {
 
       for (const [index, wrappedLine] of wrapped.entries()) {
         const codePrefix = index === 0 ? prefix : " ".repeat(visibleWidth(prefix));
-        rendered.push(
-          truncateToWidth(`${codePrefix}${color(wrappedLine, tuiTheme.markdownCodeBlock)}`, width),
-        );
+        rendered.push(truncateToWidth(`${codePrefix}${color(wrappedLine, tuiTheme.text)}`, width));
       }
     }
 
@@ -464,7 +462,7 @@ export class MarkdownBlock implements Component {
     const safeWidth = Math.max(1, width);
 
     return wrapPlainLine(warning, safeWidth).map((line) =>
-      truncateToWidth(color(line, tuiTheme.usageWarning), safeWidth),
+      truncateToWidth(color(line, tuiTheme.warning), safeWidth),
     );
   }
 

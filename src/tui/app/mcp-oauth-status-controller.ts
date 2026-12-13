@@ -53,7 +53,7 @@ export class McpOAuthStatusController {
       return existing;
     }
 
-    const block = new TextBlock("", { color: tuiTheme.muted });
+    const block = new TextBlock("", { color: tuiTheme.textMuted });
     this.blocks.set(serverId, block);
     this.options.transcript.addChild(block);
     return block;

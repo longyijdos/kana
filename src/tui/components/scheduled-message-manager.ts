@@ -95,7 +95,9 @@ export class ScheduledMessageManager implements Component {
     const lines = [truncateToWidth(renderPanelTitle("Scheduled messages", "process only"), width)];
 
     if (this.items.length === 0) {
-      lines.push(color(this.notice ?? "No scheduled messages for this session.", tuiTheme.muted));
+      lines.push(
+        color(this.notice ?? "No scheduled messages for this session.", tuiTheme.textMuted),
+      );
       lines.push(renderFooterHint(["A add", "R refresh", "Esc close"], width));
       return lines;
     }
@@ -121,14 +123,16 @@ export class ScheduledMessageManager implements Component {
       const origin = item.origin === "agent" ? "Kana" : "you";
       const label = `${marker}${state}${frequency} · ${origin} · ${singleLine(item.message)}`;
 
-      lines.push(truncateToWidth(color(label, selected ? tuiTheme.user : tuiTheme.muted), width));
+      lines.push(
+        truncateToWidth(color(label, selected ? tuiTheme.accent : tuiTheme.textMuted), width),
+      );
     }
 
     if (viewport.hiddenAfter > 0) {
       lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "messages"));
     }
     if (this.notice) {
-      lines.push(truncateToWidth(color(this.notice, tuiTheme.muted), width));
+      lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
     }
     lines.push(
       renderFooterHint(

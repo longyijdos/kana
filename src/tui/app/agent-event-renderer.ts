@@ -124,7 +124,7 @@ export class AgentEventRenderer {
         this.options.transcript.addChild(
           event.message.provenance.kind === "user_input"
             ? new UserMessageBlock(event.message)
-            : new TextBlock(formatUserMessage(event.message), { color: tuiTheme.muted }),
+            : new TextBlock(formatUserMessage(event.message), { color: tuiTheme.textMuted }),
         );
         break;
       case "context_compaction_start":
@@ -135,7 +135,7 @@ export class AgentEventRenderer {
       case "context_compacted":
         this.options.transcript.addChild(
           new TextBlock(formatContextCompaction(event.beforeTokens, event.estimatedAfterTokens), {
-            color: tuiTheme.muted,
+            color: tuiTheme.textMuted,
           }),
         );
         if (event.reason !== "manual") {

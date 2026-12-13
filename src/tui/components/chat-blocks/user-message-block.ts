@@ -25,6 +25,11 @@ export class UserMessageBlock implements Component {
         : message;
   }
 
+  invalidate(): void {
+    this.cachedWidth = undefined;
+    this.cachedLines = undefined;
+  }
+
   render(width: number, _availableHeight?: number): string[] {
     if (this.cachedLines && this.cachedWidth === width) {
       return this.cachedLines;
@@ -36,14 +41,11 @@ export class UserMessageBlock implements Component {
       : [];
     const imageRows = (this.message.images ?? []).map((image, index) => ({
       text: formatImage(image, index),
-      color: tuiTheme.muted,
+      color: tuiTheme.textMuted,
     }));
-    const rows = [
-      ...imageRows,
-      ...messageLines.map((text) => ({ text, color: tuiTheme.userMessageText })),
-    ];
+    const rows = [...imageRows, ...messageLines.map((text) => ({ text, color: tuiTheme.text }))];
     if (rows.length === 0) {
-      rows.push({ text: "", color: tuiTheme.userMessageText });
+      rows.push({ text: "", color: tuiTheme.text });
     }
     const separator = renderRule(width);
     const lines = [
@@ -52,7 +54,7 @@ export class UserMessageBlock implements Component {
         const rendered = renderHighlightedLine([
           {
             text: index === 0 ? PROMPT_PREFIX : " ".repeat(prefixWidth),
-            color: index === 0 ? tuiTheme.user : undefined,
+            color: index === 0 ? tuiTheme.accent : undefined,
           },
           row,
         ]);

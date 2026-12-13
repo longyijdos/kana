@@ -43,7 +43,7 @@ describe("AgentEventRenderer", () => {
 
       const rendered = transcript.render(80);
       expect(rendered.map(stripAnsi)).toEqual([expected]);
-      expect(rendered[0]).toContain(`\x1b[38;2;${tuiTheme.muted.join(";")}m`);
+      expect(rendered[0]).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
     },
   );
 

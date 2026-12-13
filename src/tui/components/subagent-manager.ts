@@ -103,10 +103,10 @@ export class SubagentManager implements Component {
 
   render(width: number, availableHeight?: number): string[] {
     const lines = [truncateToWidth(renderPanelTitle("Agents", "current session"), width)];
-    lines.push(color(renderProfileSummary(this.profiles, width), tuiTheme.muted));
-    lines.push(color("Runs", tuiTheme.muted));
+    lines.push(color(renderProfileSummary(this.profiles, width), tuiTheme.textMuted));
+    lines.push(color("Runs", tuiTheme.textMuted));
     if (this.subagents.length === 0) {
-      lines.push(color("  No subagent runs for this session.", tuiTheme.muted));
+      lines.push(color("  No subagent runs for this session.", tuiTheme.textMuted));
     } else {
       const window = this.configureViewport(availableHeight);
       if (window.hiddenBefore > 0) {
@@ -116,14 +116,16 @@ export class SubagentManager implements Component {
         const subagent = this.subagents[index] as KanaSubagentSummary;
         const selected = index === this.viewport.selectedIndex;
         const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${shortId(subagent.id)} · ${subagent.profile} · run ${subagent.runNumber} · ${subagent.status} · ${singleLine(subagent.label)}`;
-        lines.push(truncateToWidth(color(line, selected ? tuiTheme.user : tuiTheme.muted), width));
+        lines.push(
+          truncateToWidth(color(line, selected ? tuiTheme.accent : tuiTheme.textMuted), width),
+        );
       }
       if (window.hiddenAfter > 0) {
         lines.push(renderOverflowIndicator(window.hiddenAfter, "more", "runs"));
       }
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
     }
-    if (this.notice) lines.push(truncateToWidth(color(this.notice, tuiTheme.muted), width));
+    if (this.notice) lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
     lines.push(
       renderFooterHint(
         ["Enter transcript", "↑/↓ select", "←/→ page", "K cancel", "R refresh", "Esc close"],
@@ -180,7 +182,7 @@ export class SubagentManager implements Component {
     const selected = this.selectedSubagent;
     const preview = this.preview;
     if (!selected || !preview || preview.id !== selected.id) {
-      return [color("(loading result)", tuiTheme.muted)];
+      return [color("(loading result)", tuiTheme.textMuted)];
     }
     const outputLines = preview.view
       .render(width)
@@ -188,10 +190,10 @@ export class SubagentManager implements Component {
       .filter(Boolean);
     const visible = outputLines
       .slice(-maximum)
-      .map((line) => truncateToWidth(color(line, tuiTheme.muted), width));
-    if (visible.length === 0) return [color("(no visible activity)", tuiTheme.muted)];
+      .map((line) => truncateToWidth(color(line, tuiTheme.textMuted), width));
+    if (visible.length === 0) return [color("(no visible activity)", tuiTheme.textMuted)];
     if (outputLines.length === visible.length) return visible;
-    const marker = color("…", tuiTheme.muted);
+    const marker = color("…", tuiTheme.textMuted);
     return maximum === 1 ? [marker] : [marker, ...visible.slice(-(maximum - 1))];
   }
 }

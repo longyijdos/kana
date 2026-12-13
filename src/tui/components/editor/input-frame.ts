@@ -69,14 +69,14 @@ export function renderInputLine(
     renderText(text: string, absoluteStart: number): HighlightedLineToken[];
   },
 ): HighlightedLineToken[] {
-  const cursor = { text: CURSOR_MARKER, color: tuiTheme.userMessageText };
+  const cursor = { text: CURSOR_MARKER, color: tuiTheme.text };
   if (!showCursor) {
     return options.renderText(line.text, line.startOffset);
   }
   if (!display.value) {
     return [
       cursor,
-      ...(options.placeholder ? [{ text: options.placeholder, color: tuiTheme.muted }] : []),
+      ...(options.placeholder ? [{ text: options.placeholder, color: tuiTheme.textMuted }] : []),
     ];
   }
   if (display.cursorOffset < line.startOffset || display.cursorOffset > line.endOffset) {
