@@ -1,51 +1,39 @@
 import type { AssistantMessage, ToolCallContent } from "@/core";
 import type { KanaTodoItem } from "@/kana";
-import {
-  appendToolGroupItem,
-  ToolCallBlock,
-  ToolPreparationBlock,
-  type Transcript,
-} from "../components";
+import { appendToolGroupItem, ToolCallBlock, type Transcript } from "../components";
 
 export class ToolCallBlocks {
   private readonly pendingTools = new Map<string, ToolCallBlock>();
-  // Streamed calls stay detached from the transcript until approval, execution,
-  // or a terminal result establishes an actual per-tool lifecycle boundary.
+  // Streamed calls stay detached from the transcript until execution or a
+  // terminal result establishes an actual per-tool lifecycle boundary.
   private readonly knownToolCalls = new Map<string, ToolCallContent>();
-  private preparationBlock?: ToolPreparationBlock;
 
   constructor(private readonly transcript: Transcript) {}
 
   clear(): void {
     this.stopTimers();
-    this.removePreparation();
     this.pendingTools.clear();
     this.knownToolCalls.clear();
   }
 
   hasActiveTimers(): boolean {
-    return (
-      this.preparationBlock?.hasActiveTimer() === true ||
-      [...this.pendingTools.values()].some((block) => block.hasActiveTimer())
-    );
+    return [...this.pendingTools.values()].some((block) => block.hasActiveTimer());
   }
 
   stopTimers(): void {
-    this.preparationBlock?.stopTimer();
     for (const block of this.pendingTools.values()) {
       block.stopTimer();
     }
   }
 
   markPendingCancelled(): void {
-    this.finishPreparation();
     for (const block of this.pendingTools.values()) {
       block.markCancelled();
     }
     this.knownToolCalls.clear();
   }
 
-  createOrUpdateFromMessage(message: AssistantMessage): void {
+  createOrUpdateFromMessage(message: AssistantMessage): boolean {
     let hasToolCall = false;
 
     for (const content of message.content) {
@@ -58,21 +46,13 @@ export class ToolCallBlocks {
       this.pendingTools.get(content.id)?.updateArgs(content.args);
     }
 
-    if (hasToolCall && !this.preparationBlock && this.pendingTools.size === 0) {
-      this.preparationBlock = new ToolPreparationBlock();
-      this.transcript.addChild(this.preparationBlock);
-    }
+    return hasToolCall;
   }
 
   markStarted(toolCallId: string, toolName: string, args: unknown): void {
-    this.finishPreparation();
     const block = this.getOrCreate(toolCallId, toolName, args);
 
     block.markExecutionStarted();
-  }
-
-  stopPreparationTimer(): void {
-    this.preparationBlock?.stopTimer();
   }
 
   pauseTimer(toolCallId: string): void {
@@ -81,14 +61,6 @@ export class ToolCallBlocks {
 
   resumeTimer(toolCallId: string): void {
     this.pendingTools.get(toolCallId)?.resumeTimer();
-  }
-
-  markPreparationPrepared(): void {
-    this.preparationBlock?.markPrepared();
-  }
-
-  finishPreparation(): void {
-    this.removePreparation();
   }
 
   updatePartialResult(toolCallId: string, result: unknown): void {
@@ -106,7 +78,6 @@ export class ToolCallBlocks {
     durationMs?: number,
     cancelled?: true,
   ): void {
-    this.finishPreparation();
     const toolCall = this.knownToolCalls.get(toolCallId);
     const block =
       this.pendingTools.get(toolCallId) ??
@@ -135,15 +106,5 @@ export class ToolCallBlocks {
     }
 
     return block;
-  }
-
-  private removePreparation(): void {
-    if (!this.preparationBlock) {
-      return;
-    }
-
-    this.preparationBlock.stopTimer();
-    this.transcript.removeChild(this.preparationBlock);
-    this.preparationBlock = undefined;
   }
 }

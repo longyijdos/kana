@@ -2,7 +2,7 @@ import type { AssistantMessage } from "@/core";
 import { color, truncateToWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
-import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
+import type { Clock } from "../../utils/elapsed-timer";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { MarkdownBlock } from "./markdown-block";
 
@@ -21,20 +21,15 @@ type AssistantMessageBlockOptions = {
 };
 
 export class AssistantMessageBlock implements Component {
-  private workingVisible = false;
   private contentBlocks: (HostedToolBlock | MarkdownBlock)[] = [];
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
-  private readonly workingTimer: ElapsedTimer;
   private cachedWidth?: number;
   private cachedLines?: string[];
-  private cachedWorkingElapsedSeconds?: number;
 
   constructor(
     private readonly now: Clock = Date.now,
     private readonly options: AssistantMessageBlockOptions = {},
-  ) {
-    this.workingTimer = new ElapsedTimer(now);
-  }
+  ) {}
 
   update(message: AssistantMessage, options: AssistantMessageBlockUpdateOptions = {}): void {
     const contentBlocks: (HostedToolBlock | MarkdownBlock)[] = [];
@@ -79,26 +74,8 @@ export class AssistantMessageBlock implements Component {
     this.invalidate();
   }
 
-  showWorking(value: boolean): void {
-    if (this.workingVisible === value) {
-      return;
-    }
-
-    this.workingVisible = value;
-    if (value) {
-      this.workingTimer.start();
-    } else {
-      this.workingTimer.stop();
-    }
-    this.invalidate();
-  }
-
-  isWorking(): boolean {
-    return this.workingVisible;
-  }
-
   hasVisibleContent(): boolean {
-    return this.contentBlocks.length > 0 || this.workingVisible;
+    return this.contentBlocks.length > 0;
   }
 
   hasActiveHostedTools(): boolean {
@@ -106,7 +83,6 @@ export class AssistantMessageBlock implements Component {
   }
 
   stopActivityTimers(): void {
-    this.showWorking(false);
     for (const block of this.hostedToolBlocks.values()) {
       block.stopTimer();
     }
@@ -115,7 +91,6 @@ export class AssistantMessageBlock implements Component {
   invalidate(): void {
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
-    this.cachedWorkingElapsedSeconds = undefined;
 
     for (const block of this.contentBlocks) {
       block.invalidate();
@@ -123,17 +98,9 @@ export class AssistantMessageBlock implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const workingElapsedSeconds = this.workingVisible
-      ? this.workingTimer.elapsedSeconds()
-      : undefined;
     const hasActiveHostedTools = this.hasActiveHostedTools();
 
-    if (
-      this.cachedLines &&
-      !hasActiveHostedTools &&
-      this.cachedWidth === width &&
-      this.cachedWorkingElapsedSeconds === workingElapsedSeconds
-    ) {
+    if (this.cachedLines && !hasActiveHostedTools && this.cachedWidth === width) {
       return this.cachedLines;
     }
 
@@ -177,19 +144,8 @@ export class AssistantMessageBlock implements Component {
     }
     flushHostedRun();
 
-    if (this.workingVisible) {
-      if (hasRenderedContentBlock) {
-        lines.push("");
-      }
-      lines.push(
-        `${color(`Working (${workingElapsedSeconds}s)`, tuiTheme.textMuted)}` +
-          color(" (Esc to abort)", tuiTheme.command),
-      );
-    }
-
     this.cachedWidth = width;
     this.cachedLines = lines;
-    this.cachedWorkingElapsedSeconds = workingElapsedSeconds;
 
     return lines;
   }

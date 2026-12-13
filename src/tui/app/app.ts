@@ -19,8 +19,8 @@ import {
   ChoicePrompt,
   createSubagentInspectionView,
   Editor,
+  LiveActivityDock,
   TextBlock,
-  TodoChecklistBlock,
   Transcript,
 } from "../components";
 import type { Terminal } from "../runtime";
@@ -70,7 +70,7 @@ export type { KanaTuiAppOptions } from "./app-options";
 export class KanaTuiApp {
   private readonly tui: Tui;
   private readonly transcript = new Transcript();
-  private readonly todoChecklist = new TodoChecklistBlock();
+  private readonly activityDock = new LiveActivityDock();
   private readonly editor: Editor;
   private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.textMuted });
   private readonly layout: AppLayout;
@@ -176,10 +176,10 @@ export class KanaTuiApp {
       this.tui.requestRender();
     });
     this.queuedInputs.syncRuntimeQueue(this.conversation.inputQueue);
-    this.todoChecklist.setItems(this.conversation.todoState);
+    this.activityDock.setTodoItems(this.conversation.todoState);
     this.layout = new AppLayout({
       main: this.transcript,
-      dock: this.todoChecklist,
+      dock: this.activityDock,
       bottom: this.editor,
     });
     this.bottomArea = new BottomAreaController({
@@ -199,6 +199,7 @@ export class KanaTuiApp {
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
       tui: this.tui,
+      activityDock: this.activityDock,
       ...this.richText,
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
       updateStatus: (phase, extra) => this.updateStatus(phase, extra),
@@ -942,7 +943,7 @@ export class KanaTuiApp {
       case "session_changed":
         void this.btw.dispose();
         this.queuedInputs.clear();
-        this.todoChecklist.setItems(this.conversation.todoState);
+        this.activityDock.setTodoItems(this.conversation.todoState);
         this.backgroundActivity.bind();
         if (this.toolApproval.resetTemporaryMode() !== undefined) {
           this.getLogger().info("tui.tool_approval_mode_reset", {
@@ -957,7 +958,7 @@ export class KanaTuiApp {
         break;
 
       case "todo_state_changed":
-        this.todoChecklist.setItems(event.change.items);
+        this.activityDock.setTodoItems(event.change.items);
         this.agentEvents.handleTodoStateChange(event.change);
         break;
 
@@ -975,6 +976,7 @@ export class KanaTuiApp {
   }
 
   private finishConversationRun(): void {
+    this.activityDock.clearActivity();
     this.status.finishRun(true);
     this.tui.requestRender();
   }

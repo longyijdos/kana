@@ -84,8 +84,7 @@ describe("ToolGroupBlock", () => {
     const lines = group.render(100).map(stripAnsi);
     expect(lines).toEqual([
       "◆ Ran git status · 120 ms",
-      "… 5 more actions (2 reads, 2 edits, 1 command) · 1 failed",
-      "◆ Edited src/e.ts (+1 -1)",
+      "… 6 more actions (2 reads, 3 edits, 1 command) · 1 failed",
       "◆ Edited src/f.ts (+1 -1)",
       expect.stringContaining("◆ Running bun run check"),
       "  └ running checks...",
@@ -229,6 +228,73 @@ describe("ToolGroupBlock", () => {
       expect.objectContaining({ toolName: "read" }),
       localEdit,
       localShell,
+    ]);
+  });
+
+  test("clusters active exploration calls in place without row bounce", () => {
+    const first = new ToolCallBlock({
+      type: "tool_call",
+      id: "call-read-1",
+      name: "read",
+      args: { path: "src/a.ts" },
+    });
+    first.markExecutionStarted();
+    const group = new ToolGroupBlock([first]);
+
+    expect(group.render(100)).toHaveLength(1);
+    first.updateResult({ path: "src/a.ts" }, false, 4);
+    expect(group.render(100).map(stripAnsi)).toEqual(["◆ Read src/a.ts · 4 ms"]);
+
+    const second = new ToolCallBlock({
+      type: "tool_call",
+      id: "call-read-2",
+      name: "read",
+      args: { path: "src/b.ts" },
+    });
+    second.markExecutionStarted();
+    group.addBlock(second);
+
+    const whileSecondRuns = group.render(100).map(stripAnsi);
+    expect(whileSecondRuns).toHaveLength(1);
+    expect(whileSecondRuns[0]).toContain("◆ Reading 2 files (a.ts, b.ts)");
+
+    second.updateResult({ path: "src/b.ts" }, false, 5);
+    expect(group.render(100).map(stripAnsi)).toEqual(["◆ Read 2 files (a.ts, b.ts)"]);
+  });
+
+  test("keeps collapsed window height flat as new tools start and settle", () => {
+    const group = new ToolGroupBlock([
+      completed("shell", { command: "step 1" }, { exitCode: 0 }, false, 10),
+      completed("edit", { path: "src/1.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+      completed("edit", { path: "src/2.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+      completed("edit", { path: "src/3.ts", edits: [{ oldText: "a", newText: "b" }] }, {}, false),
+    ]);
+    expect(group.render(100)).toHaveLength(4);
+
+    const fifth = new ToolCallBlock({
+      type: "tool_call",
+      id: "call-fifth",
+      name: "edit",
+      args: { path: "src/4.ts", edits: [{ oldText: "a", newText: "b" }] },
+    });
+    fifth.markExecutionStarted();
+    group.addBlock(fifth);
+
+    const runningFifth = group.render(100).map(stripAnsi);
+    expect(runningFifth).toHaveLength(4);
+    expect(runningFifth[0]).toBe("◆ Ran step 1 · 10 ms");
+    expect(runningFifth[1]).toBe("… 2 more actions (2 edits)");
+    expect(runningFifth[2]).toBe("◆ Edited src/3.ts (+1 -1)");
+    expect(runningFifth[3]).toContain("◆ Editing src/4.ts");
+
+    fifth.updateResult({}, false, 12);
+    const settledFifth = group.render(100).map(stripAnsi);
+    expect(settledFifth).toHaveLength(4);
+    expect(settledFifth).toEqual([
+      "◆ Ran step 1 · 10 ms",
+      "… 2 more actions (2 edits)",
+      "◆ Edited src/3.ts (+1 -1)",
+      "◆ Edited src/4.ts (+1 -1) · 12 ms",
     ]);
   });
 });

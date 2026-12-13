@@ -1,9 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { type AssistantMessage, createMessageIdentity, type UserMessage } from "../../../src/core";
 import { AgentEventRenderer } from "../../../src/tui/app/agent-event-renderer";
+import { AppLayout } from "../../../src/tui/app/app-layout";
 import type { RunPhase } from "../../../src/tui/app/status-phase";
 import {
   collectTranscriptToolBlocks,
+  LiveActivityDock,
   type StatusLineState,
   type Transcript,
   Transcript as TranscriptComponent,
@@ -201,8 +203,10 @@ describe("AgentEventRenderer", () => {
 
   test("catches up buffered text before showing a tool call", () => {
     const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
+      activityDock,
       tui: {
         requestRender() {},
       } as unknown as Tui,
@@ -253,17 +257,19 @@ describe("AgentEventRenderer", () => {
     });
 
     expect(stripAnsi(transcript.children[0]?.render(500).join("") ?? "")).toBe(text);
-    expect(transcript.children).toHaveLength(2);
-    expect(stripAnsi(transcript.children[1]?.render(80)[0] ?? "")).toBe(
-      "Preparing tools (0s) (Esc to abort)",
+    expect(transcript.children).toHaveLength(1);
+    expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe(
+      "◉ Preparing tools · 0s (Esc to abort)",
     );
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("aggregates streamed tool preparation until individual tools start", () => {
+  test("aggregates streamed tool preparation in the dock until individual tools start", () => {
     const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
+      activityDock,
       tui: {
         requestRender() {},
       } as unknown as Tui,
@@ -315,8 +321,8 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(transcript.children).toHaveLength(2);
-    expect(stripAnsi(transcript.render(120).join("\n"))).toContain("Preparing tools (0s)");
+    expect(transcript.children).toHaveLength(0);
+    expect(stripAnsi(activityDock.render(120).join("\n"))).toContain("◉ Preparing tools · 0s");
     expect(stripAnsi(transcript.render(120).join("\n"))).not.toContain("src/tools/read.ts");
 
     renderer.handle({
@@ -330,8 +336,8 @@ describe("AgentEventRenderer", () => {
       args: firstToolCall.args,
     });
 
-    expect(transcript.children).toHaveLength(2);
-    expect(stripAnsi(transcript.render(120).join("\n"))).not.toContain("Preparing tools");
+    expect(transcript.children).toHaveLength(1);
+    expect(stripAnsi(activityDock.render(120).join("\n"))).toContain("◉ Running read · 0s");
     expect(stripAnsi(transcript.render(120).join("\n"))).toContain("src/tools/read.ts");
 
     renderer.handle({
@@ -340,7 +346,7 @@ describe("AgentEventRenderer", () => {
       toolName: secondToolCall.name,
       args: secondToolCall.args,
     });
-    expect(transcript.children).toHaveLength(2);
+    expect(transcript.children).toHaveLength(1);
     expect(collectTranscriptToolBlocks(transcript)).toHaveLength(2);
 
     renderer.handle(toolEnd(firstToolCall.id, firstToolCall.name, false));
@@ -627,10 +633,12 @@ describe("AgentEventRenderer", () => {
     }
   });
 
-  test("removes aggregate tool preparation without materializing calls when aborted", () => {
+  test("clears dock preparation without materializing transcript calls when aborted", () => {
     const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
+      activityDock,
       tui: {
         requestRender() {},
       } as unknown as Tui,
@@ -666,17 +674,20 @@ describe("AgentEventRenderer", () => {
     renderer.handle({ type: "message_end", message: { ...message, stopReason: "aborted" } });
     renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
 
-    expect(stripAnsi(transcript.render(80).join("\n"))).toBe("");
-    expect(transcript.children).toHaveLength(1);
+    expect(transcript.render(80)).toEqual([]);
+    expect(transcript.children).toHaveLength(0);
+    expect(activityDock.render(80)).toEqual([]);
   });
 
-  test("starts one working timer at turn start and keeps it through adjacent thinking items", () => {
+  test("starts one working timer in the dock at turn start and keeps it through adjacent thinking items", () => {
     let now = 0;
     const dateNow = spyOn(Date, "now").mockImplementation(() => now);
     const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock(() => now);
     const phases: RunPhase[] = [];
     const renderer = new AgentEventRenderer({
       transcript,
+      activityDock,
       tui: {
         requestRender() {},
       } as unknown as Tui,
@@ -708,7 +719,8 @@ describe("AgentEventRenderer", () => {
 
     try {
       renderer.handle({ type: "turn_start", turn: 1 });
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("Working (0s) (Esc to abort)");
+      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe("◉ Working · 0s (Esc to abort)");
+      expect(transcript.children).toHaveLength(0);
       expect(phases.at(-1)).toBe("working");
 
       renderer.handle({
@@ -736,7 +748,7 @@ describe("AgentEventRenderer", () => {
           snapshot: firstThinking,
         },
       });
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("Working (2s) (Esc to abort)");
+      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
 
       now = 3_000;
       renderer.handle({
@@ -748,7 +760,7 @@ describe("AgentEventRenderer", () => {
           snapshot: adjacentThinking,
         },
       });
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("Working (3s) (Esc to abort)");
+      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe("◉ Working · 3s (Esc to abort)");
 
       renderer.handle({
         type: "message_update",
@@ -759,17 +771,22 @@ describe("AgentEventRenderer", () => {
           snapshot: toolMessage,
         },
       });
-      expect(stripAnsi(transcript.children[0]?.render(80).join("\n") ?? "")).toBe("");
+      expect(stripAnsi(activityDock.render(80)[0] ?? "")).toBe(
+        "◉ Preparing tools · 0s (Esc to abort)",
+      );
+      expect(transcript.children).toHaveLength(0);
     } finally {
       renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
       dateNow.mockRestore();
     }
   });
 
-  test("freezes tool preparation instead of shrinking the transcript on approval", () => {
+  test("switches the dock to awaiting approval in place without altering transcript height", () => {
     const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
+      activityDock,
       tui: {
         requestRender() {},
       } as unknown as Tui,
@@ -801,21 +818,16 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    const before = transcript.children.length;
-    const beforeLines = transcript.render(120).join("\n").split("\n").length;
-    expect(stripAnsi(transcript.render(120).join("\n"))).toContain(
-      "Preparing tools (0s) (Esc to abort)",
+    expect(transcript.children).toHaveLength(0);
+    expect(stripAnsi(activityDock.render(120)[0] ?? "")).toBe(
+      "◉ Preparing tools · 0s (Esc to abort)",
     );
 
-    // Simulate entering tool approval: freeze instead of removing the block.
     renderer.prepareForToolInteraction();
 
-    expect(transcript.children).toHaveLength(before);
-    expect(stripAnsi(transcript.render(120).join("\n"))).toContain("Prepared tools (0s)");
-    expect(stripAnsi(transcript.render(120).join("\n"))).not.toContain("(Esc to abort)");
-    expect(transcript.render(120).join("\n").split("\n").length).toBe(beforeLines);
+    expect(transcript.children).toHaveLength(0);
+    expect(activityDock.render(120).map(stripAnsi)).toEqual(["◉ Waiting for approval"]);
 
-    // The first real ToolCallBlock replaces the preparation block.
     renderer.handle({
       type: "tool_execution_start",
       toolCallId: toolCall.id,
@@ -823,18 +835,21 @@ describe("AgentEventRenderer", () => {
       args: toolCall.args,
     });
 
-    expect(stripAnsi(transcript.render(120).join("\n"))).not.toContain("Prepared tools");
+    expect(stripAnsi(activityDock.render(120)[0] ?? "")).toContain("◉ Running shell");
     expect(stripAnsi(transcript.render(120).join("\n"))).toContain("◆ Running");
-    expect(transcript.children).toHaveLength(2);
+    expect(transcript.children).toHaveLength(1);
 
     renderer.handle(toolEnd(toolCall.id, toolCall.name, false));
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+    expect(activityDock.render(120)).toEqual([]);
   });
 
-  test("replaces frozen preparation with a terminal block on denial without a start event", () => {
+  test("materializes a terminal block on denial without a start event", () => {
     const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock();
     const renderer = new AgentEventRenderer({
       transcript,
+      activityDock,
       tui: {
         requestRender() {},
       } as unknown as Tui,
@@ -867,7 +882,7 @@ describe("AgentEventRenderer", () => {
     });
     renderer.prepareForToolInteraction();
 
-    expect(stripAnsi(transcript.render(120).join("\n"))).toContain("Prepared tools");
+    expect(activityDock.render(120).map(stripAnsi)).toEqual(["◉ Waiting for approval"]);
 
     // Denial/cancel publishes a terminal result without tool_execution_start.
     renderer.handle({
@@ -878,8 +893,72 @@ describe("AgentEventRenderer", () => {
       isError: true,
     });
 
-    expect(stripAnsi(transcript.render(120).join("\n"))).not.toContain("Prepared tools");
-    expect(transcript.children).toHaveLength(2);
+    expect(transcript.children).toHaveLength(1);
+    expect(collectTranscriptToolBlocks(transcript)).toHaveLength(1);
+
+    renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+    expect(activityDock.render(120)).toEqual([]);
+  });
+
+  test("keeps total layout height flat across back-to-back collapsed tool turns", () => {
+    const transcript = new TranscriptComponent();
+    const activityDock = new LiveActivityDock();
+    const layout = new AppLayout({
+      main: transcript,
+      dock: activityDock,
+      bottom: { render: () => ["editor", "status"] },
+    });
+    const renderer = new AgentEventRenderer({
+      transcript,
+      activityDock,
+      tui: { requestRender() {} } as unknown as Tui,
+      updateStatus() {},
+    });
+
+    const runEditTurn = (turn: number) => {
+      const toolCall = {
+        type: "tool_call" as const,
+        id: `call-turn-${turn}`,
+        name: "edit",
+        args: { path: `src/f${turn}.ts`, edits: [{ oldText: "a", newText: "b" }] },
+      };
+      const message: AssistantMessage = {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [toolCall],
+      };
+
+      const heights: number[] = [];
+      renderer.handle({ type: "turn_start", turn });
+      heights.push(layout.render(100, 30).length);
+      renderer.handle({ type: "message_start", message: { ...message, content: [] } });
+      heights.push(layout.render(100, 30).length);
+      renderer.handle({
+        type: "message_update",
+        message,
+        assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, snapshot: message },
+      });
+      heights.push(layout.render(100, 30).length);
+      renderer.handle({ type: "message_end", message: { ...message, stopReason: "toolUse" } });
+      heights.push(layout.render(100, 30).length);
+      renderer.handle({
+        type: "tool_execution_start",
+        toolCallId: toolCall.id,
+        toolName: toolCall.name,
+        args: toolCall.args,
+      });
+      heights.push(layout.render(100, 30).length);
+      renderer.handle(toolEnd(toolCall.id, toolCall.name, false));
+      heights.push(layout.render(100, 30).length);
+      return heights;
+    };
+
+    for (let turn = 1; turn <= 4; turn += 1) {
+      runEditTurn(turn);
+    }
+
+    const steadyHeights = [...runEditTurn(5), ...runEditTurn(6), ...runEditTurn(7)];
+    expect(new Set(steadyHeights).size).toBe(1);
 
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });

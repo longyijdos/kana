@@ -5,6 +5,8 @@ import {
   AssistantMessageBlock,
   appendToolGroupItem,
   HostedToolBlock,
+  type LiveActivityDock,
+  type LiveActivityKind,
   type StatusLineState,
   TextBlock,
   type Transcript,
@@ -26,6 +28,7 @@ import { ToolCallBlocks } from "./tool-call-blocks";
 export type AgentEventRendererOptions = {
   transcript: Transcript;
   tui: Tui;
+  activityDock?: LiveActivityDock;
   hyperlinks?: boolean;
   renderLatex?: boolean;
   renderMermaid?: boolean;
@@ -36,11 +39,9 @@ export type AgentEventRendererOptions = {
 export class AgentEventRenderer {
   private readonly toolCallBlocks: ToolCallBlocks;
   private readonly textPresenter: StreamingTextPresenter;
-  private streamingAssistant?: AssistantMessageBlock;
   private readonly assistantTextBlocks = new Map<number, AssistantMessageBlock>();
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
-  private hasEmittedHostedInMessage = false;
-  private assistantStarted = false;
+  private messageStarted = false;
   private activityTimer?: ReturnType<typeof setInterval>;
   private readonly activeTools = new Map<string, string>();
   private toolErrorCount = 0;
@@ -54,13 +55,10 @@ export class AgentEventRenderer {
       onSettled: () => {
         // Provider abort snapshots can leave hosted tools in progress. Stop
         // activity timers before releasing the last mutable block references.
-        this.streamingAssistant?.stopActivityTimers();
         this.stopHostedToolTimers();
-        this.streamingAssistant = undefined;
         this.assistantTextBlocks.clear();
         this.hostedToolBlocks.clear();
-        this.hasEmittedHostedInMessage = false;
-        this.assistantStarted = false;
+        this.messageStarted = false;
       },
       requestRender: () => this.options.tui.requestRender(),
       smoothTextStreaming: options.smoothTextStreaming,
@@ -69,11 +67,9 @@ export class AgentEventRenderer {
 
   prepareForToolInteraction(): void {
     this.textPresenter.catchUp();
-    // Freeze the preparation block instead of removing it: approval may wait
-    // on user input, and deleting the block would shrink the transcript by the
-    // single line plus the inter-block blank separator. The block stays visible
-    // as `Prepared tools (Xs)` until the first real ToolCallBlock replaces it.
-    this.toolCallBlocks.markPreparationPrepared();
+    this.setActivity("awaiting_approval");
+    this.updateActivityTimer();
+    this.options.tui.requestRender();
   }
 
   handleTodoStateChange(change: KanaTodoStateChange): void {
@@ -83,15 +79,11 @@ export class AgentEventRenderer {
 
   resetRun(): void {
     this.textPresenter.flush();
-    this.discardPendingAssistant();
-    this.stopActivityTimer();
-    this.streamingAssistant?.stopActivityTimers();
-    this.stopHostedToolTimers();
-    this.streamingAssistant = undefined;
+    this.options.activityDock?.clearActivity();
+    this.stopActiveTimers();
     this.assistantTextBlocks.clear();
     this.hostedToolBlocks.clear();
-    this.hasEmittedHostedInMessage = false;
-    this.assistantStarted = false;
+    this.messageStarted = false;
     this.toolCallBlocks.clear();
     this.activeTools.clear();
     this.toolErrorCount = 0;
@@ -100,15 +92,14 @@ export class AgentEventRenderer {
   handle(event: AgentEvent): void {
     switch (event.type) {
       case "agent_start":
+        this.setActivity("working");
         this.options.updateStatus("starting");
         break;
       case "agent_end":
         if (event.reason === "aborted") {
           this.toolCallBlocks.markPendingCancelled();
-        } else {
-          this.toolCallBlocks.finishPreparation();
         }
-        this.discardPendingAssistant();
+        this.options.activityDock?.clearActivity();
         this.stopActiveTimers();
         this.activeTools.clear();
         if (event.errorMessage !== undefined) {
@@ -126,9 +117,7 @@ export class AgentEventRenderer {
         this.activeTools.clear();
         this.toolErrorCount = 0;
         this.textPresenter.flush();
-        // Working is a client-observable pre-output phase, so start it at the
-        // turn boundary instead of waiting for an optional reasoning event.
-        this.beginWorking();
+        this.setActivity("working");
         this.options.updateStatus("working");
         break;
       case "turn_end":
@@ -141,8 +130,7 @@ export class AgentEventRenderer {
         );
         break;
       case "context_compaction_start":
-        // Keep the compaction summary before the eventual assistant block.
-        this.discardPendingAssistant();
+        this.setActivity("compacting");
         this.options.updateStatus("compacting");
         break;
       case "context_compacted":
@@ -151,8 +139,10 @@ export class AgentEventRenderer {
             color: tuiTheme.textMuted,
           }),
         );
-        if (event.reason !== "manual") {
-          this.beginWorking();
+        if (event.reason === "manual") {
+          this.options.activityDock?.clearActivity();
+        } else {
+          this.setActivity("working");
         }
         this.options.updateStatus(event.reason === "manual" ? "done" : "working", {
           contextUsedPercent: Math.min(
@@ -181,6 +171,7 @@ export class AgentEventRenderer {
         break;
       case "tool_execution_pause":
         this.toolCallBlocks.pauseTimer(event.toolCallId);
+        this.setActivity("awaiting_approval");
         break;
       case "tool_execution_resume":
         this.toolCallBlocks.resumeTimer(event.toolCallId);
@@ -207,14 +198,14 @@ export class AgentEventRenderer {
 
   private handleAssistantStart(message: AssistantMessage): void {
     this.textPresenter.flush();
-    this.beginWorking();
-    this.assistantStarted = true;
+    this.messageStarted = true;
     this.textPresenter.start(message);
+    this.setActivity("working");
     this.options.updateStatus("working");
   }
 
   private handleAssistantUpdate(event: Extract<AgentEvent, { type: "message_update" }>): void {
-    if (!this.streamingAssistant) {
+    if (!this.messageStarted) {
       this.handleAssistantStart(event.message);
     }
 
@@ -225,22 +216,35 @@ export class AgentEventRenderer {
     ) {
       this.textPresenter.catchUp();
     }
-    this.toolCallBlocks.createOrUpdateFromMessage(event.message);
+    const hasToolCalls = this.toolCallBlocks.createOrUpdateFromMessage(event.message);
     const phase = phaseForAssistantMessage(event.message);
-    this.streamingAssistant?.showWorking(phase === "working");
+    if (hasToolCalls && this.activeTools.size === 0) {
+      this.setActivity("preparing_tools");
+    } else if (phase === "searching") {
+      this.setActivity("searching");
+    } else if (phase === "responding") {
+      this.setActivity("responding");
+    } else if (this.activeTools.size === 0) {
+      this.setActivity("working");
+    }
     this.options.updateStatus(phase);
   }
 
   private handleAssistantEnd(message: AssistantMessage): void {
-    this.streamingAssistant?.showWorking(false);
-    this.toolCallBlocks.stopPreparationTimer();
+    if (this.activeTools.size === 0) {
+      this.options.activityDock?.stopTimer();
+    }
     this.textPresenter.finish(message, message.stopReason === "toolUse");
     this.options.updateStatus(phaseForStopReason(message.stopReason));
   }
 
+  private setActivity(kind: LiveActivityKind, detail?: string): void {
+    this.options.activityDock?.setActivity(kind, detail);
+  }
+
   private updateActivityTimer(): void {
     const hasActiveActivity =
-      this.streamingAssistant?.isWorking() === true ||
+      this.options.activityDock?.hasActiveTimer() === true ||
       this.hasActiveHostedTools() ||
       this.toolCallBlocks.hasActiveTimers();
 
@@ -252,18 +256,10 @@ export class AgentEventRenderer {
   }
 
   private stopActiveTimers(): void {
-    this.streamingAssistant?.stopActivityTimers();
+    this.options.activityDock?.stopTimer();
     this.stopHostedToolTimers();
     this.toolCallBlocks.stopTimers();
     this.stopActivityTimer();
-  }
-
-  private beginWorking(): void {
-    if (!this.streamingAssistant) {
-      this.streamingAssistant = this.createAssistantBlock();
-      this.options.transcript.addChild(this.streamingAssistant);
-    }
-    this.streamingAssistant.showWorking(true);
   }
 
   private createAssistantBlock(): AssistantMessageBlock {
@@ -281,11 +277,9 @@ export class AgentEventRenderer {
         if (block) {
           block.update(content);
         } else {
-          this.removeUnusedWorkingPlaceholder();
           block = new HostedToolBlock(content, Date.now);
           this.hostedToolBlocks.set(content.id, block);
           appendToolGroupItem(this.options.transcript, block);
-          this.hasEmittedHostedInMessage = true;
         }
         continue;
       }
@@ -293,41 +287,14 @@ export class AgentEventRenderer {
       if (content.type === "text" && content.text.trim()) {
         let block = this.assistantTextBlocks.get(index);
         if (!block) {
-          if (
-            !this.hasEmittedHostedInMessage &&
-            this.streamingAssistant &&
-            !this.isAssignedTextBlock(this.streamingAssistant)
-          ) {
-            block = this.streamingAssistant;
-          } else {
-            this.removeUnusedWorkingPlaceholder();
-            block = this.createAssistantBlock();
-            this.options.transcript.addChild(block);
-          }
+          block = this.createAssistantBlock();
+          this.options.transcript.addChild(block);
           this.assistantTextBlocks.set(index, block);
         }
         const segmentComplete = complete || index < message.content.length - 1;
         block.update({ ...message, content: [content] }, { complete: segmentComplete });
       }
     }
-  }
-
-  private removeUnusedWorkingPlaceholder(): void {
-    if (!this.streamingAssistant || this.isAssignedTextBlock(this.streamingAssistant)) {
-      return;
-    }
-    this.streamingAssistant.stopActivityTimers();
-    this.options.transcript.removeChild(this.streamingAssistant);
-    this.streamingAssistant = undefined;
-  }
-
-  private isAssignedTextBlock(candidate: AssistantMessageBlock): boolean {
-    for (const block of this.assistantTextBlocks.values()) {
-      if (block === candidate) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private hasActiveHostedTools(): boolean {
@@ -345,15 +312,6 @@ export class AgentEventRenderer {
     }
   }
 
-  private discardPendingAssistant(): void {
-    if (!this.streamingAssistant || this.assistantStarted) {
-      return;
-    }
-    this.streamingAssistant.stopActivityTimers();
-    this.options.transcript.removeChild(this.streamingAssistant);
-    this.streamingAssistant = undefined;
-  }
-
   private stopActivityTimer(): void {
     if (this.activityTimer) {
       clearInterval(this.activityTimer);
@@ -369,8 +327,14 @@ export class AgentEventRenderer {
   }
 
   private updateToolStatus(): void {
+    const activeTool = formatActiveTools(this.activeTools);
+    if (activeTool) {
+      this.setActivity("running_tools", activeTool);
+    } else {
+      this.setActivity("working");
+    }
     this.options.updateStatus(this.toolErrorCount > 0 ? "error" : "tool", {
-      activeTool: formatActiveTools(this.activeTools),
+      activeTool,
     });
   }
 }

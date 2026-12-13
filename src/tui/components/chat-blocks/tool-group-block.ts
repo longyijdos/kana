@@ -22,7 +22,6 @@ import { META_SEPARATOR } from "../chrome";
 import { AssistantMessageBlock } from "./assistant-message-block";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
-import { ToolPreparationBlock } from "./tool-preparation-block";
 import type { Transcript } from "./transcript";
 
 const EXPLORATION_TOOLS = new Set([
@@ -35,7 +34,7 @@ const EXPLORATION_TOOLS = new Set([
   "mcp_get_tool",
 ]);
 
-const MAX_VISIBLE_SETTLED_ENTRIES = 4;
+const MAX_VISIBLE_ENTRIES = 4;
 const HEAD_ANCHOR_COUNT = 1;
 const TAIL_RECENT_COUNT = 2;
 const MAX_DETAIL_PREVIEW_LINES = 3;
@@ -140,14 +139,11 @@ export function appendToolGroupItem(transcript: Transcript, item: ToolGroupItem)
   return created;
 }
 
-// Skips trailing empty assistant placeholders and active preparation markers
-// so back-to-back local and hosted tool turns collapse into one group.
+// Skips trailing empty assistant placeholders so back-to-back local and hosted
+// tool turns collapse into one group.
 export function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undefined {
   for (let index = transcript.children.length - 1; index >= 0; index -= 1) {
     const child = transcript.children[index];
-    if (child instanceof ToolPreparationBlock) {
-      continue;
-    }
     if (child instanceof AssistantMessageBlock && !child.hasVisibleContent()) {
       continue;
     }
@@ -185,7 +181,10 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
       continue;
     }
 
-    if (item.state === "done" && EXPLORATION_TOOLS.has(item.toolName)) {
+    if (
+      EXPLORATION_TOOLS.has(item.toolName) &&
+      (item.state === "done" || (item.state === "running" && !item.hasPartialResult()))
+    ) {
       explorationRun.push(item);
       continue;
     }
@@ -199,28 +198,33 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
 }
 
 function selectVisibleEntryIndices(entries: readonly GroupEntry[]): Set<number> {
+  if (entries.length <= MAX_VISIBLE_ENTRIES) {
+    return new Set(entries.keys());
+  }
+
   const visible = new Set<number>();
   const settledIndices: number[] = [];
+  let activeCount = 0;
 
   for (const [index, entry] of entries.entries()) {
     if (isEntryActive(entry)) {
       visible.add(index);
+      activeCount += 1;
     } else {
       settledIndices.push(index);
     }
   }
 
-  // Keep a single contiguous collapsed window in the middle so past failures
-  // never fragment the group or push the summary row out of the viewport.
-  if (settledIndices.length <= MAX_VISIBLE_SETTLED_ENTRIES) {
-    for (const index of settledIndices) {
-      visible.add(index);
-    }
-  } else {
+  // Keep a single contiguous collapsed window whose tail slots accommodate
+  // active entries in place so running→done transitions do not bounce height.
+  if (settledIndices.length > 0 && !visible.has(0)) {
     for (const index of settledIndices.slice(0, HEAD_ANCHOR_COUNT)) {
       visible.add(index);
     }
-    for (const index of settledIndices.slice(-TAIL_RECENT_COUNT)) {
+  }
+  const tailBudget = Math.max(0, TAIL_RECENT_COUNT - activeCount);
+  if (tailBudget > 0) {
+    for (const index of settledIndices.slice(-tailBudget)) {
       visible.add(index);
     }
   }
@@ -235,7 +239,7 @@ function isEntryActive(entry: GroupEntry): boolean {
   if (entry.kind === "hosted") {
     return entry.block.hostedContent.status === "in_progress";
   }
-  return false;
+  return entry.blocks.some((block) => block.state === "running");
 }
 
 function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
@@ -385,6 +389,7 @@ function formatDoneStat(block: ToolCallBlock): string | undefined {
 }
 
 function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): string {
+  const activeBlock = findLastRunningBlock(blocks);
   const readCount = blocks.filter(
     (b) => b.toolName === "read" || b.toolName === "view_image",
   ).length;
@@ -394,11 +399,14 @@ function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): str
 
   let heading: string;
   if (readCount === blocks.length) {
-    heading = `Read ${readCount} ${readCount === 1 ? "file" : "files"}`;
+    const verb = activeBlock ? "Reading" : "Read";
+    heading = `${verb} ${readCount} ${readCount === 1 ? "file" : "files"}`;
   } else if (searchCount === blocks.length) {
-    heading = `Searched ${searchCount} ${searchCount === 1 ? "pattern" : "patterns"}`;
+    const verb = activeBlock ? "Searching" : "Searched";
+    heading = `${verb} ${searchCount} ${searchCount === 1 ? "pattern" : "patterns"}`;
   } else if (listCount === blocks.length) {
-    heading = `Listed ${listCount} ${listCount === 1 ? "directory" : "directories"}`;
+    const verb = activeBlock ? "Listing" : "Listed";
+    heading = `${verb} ${listCount} ${listCount === 1 ? "directory" : "directories"}`;
   } else {
     const breakdown = [
       readCount > 0 ? `${readCount} ${readCount === 1 ? "read" : "reads"}` : undefined,
@@ -406,12 +414,30 @@ function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): str
       listCount > 0 ? `${listCount} ${listCount === 1 ? "list" : "lists"}` : undefined,
       mcpReadCount > 0 ? `${mcpReadCount} MCP` : undefined,
     ].filter((part): part is string => part !== undefined);
-    heading = `Explored · ${breakdown.join(", ")}`;
+    heading = `${activeBlock ? "Exploring" : "Explored"} · ${breakdown.join(", ")}`;
   }
 
   const samples = collectClusterSamples(blocks);
   const sampleText = samples ? color(` (${samples})`, tuiTheme.textMuted) : "";
-  return truncateToWidth(`${bold(color(`◆ ${heading}`, tuiTheme.success))}${sampleText}`, width);
+  const elapsedText =
+    activeBlock?.liveElapsedSeconds !== undefined
+      ? color(`${META_SEPARATOR}${activeBlock.liveElapsedSeconds}s`, tuiTheme.textMuted)
+      : "";
+  const titleColor = activeBlock ? tuiTheme.warning : tuiTheme.success;
+  return truncateToWidth(
+    `${bold(color(`◆ ${heading}`, titleColor))}${sampleText}${elapsedText}`,
+    width,
+  );
+}
+
+function findLastRunningBlock(blocks: readonly ToolCallBlock[]): ToolCallBlock | undefined {
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]!;
+    if (block.state === "running") {
+      return block;
+    }
+  }
+  return undefined;
 }
 
 function collectClusterSamples(blocks: readonly ToolCallBlock[]): string | undefined {

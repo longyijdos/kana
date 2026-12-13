@@ -23,16 +23,16 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 
 | Agent 事件 | TUI 行为 |
 | --- | --- |
-| `turn_start` | 立即创建一个临时的 `Working (Ns)` 块，并把状态阶段设为 `working`。这段与供应商无关的活动覆盖可见正文、工具或 hosted 动作开始前的时间。 |
-| `message_start` / `message_update` / `message_end` | 创建、更新、完成有序助手内容块；Markdown 文本与 provider-hosted 动作保留供应商顺序。Core thinking 事件会让既有 `working` 活动继续计时；正文、工具或 hosted tool 开始时，transcript 活动和状态栏会一起切换到对应阶段。Provider 流式生成一个或多个本地工具调用及其参数时，TUI 只显示一个共享的 `Preparing tools` 计时，而不是为每个调用提前创建工具块；助手消息结束时冻结该计时。 |
-| `tool_execution_start` | 移除共享的准备活动，将对应的单工具块追加到当前连续的 `ToolGroupBlock`（若中间有可见文本则开启新组），并从零开始显示 running 耗时；并行调用仍按 `toolCallId` 独立维护，并随各自的 start 事件依次出现。 |
+| `turn_start` | 在底部分隔线上方的常驻实时活动区（`LiveActivityDock`）激活 `Working` 阶段并把状态栏设为 `working`，不向 transcript 插入临时占位块。 |
+| `message_start` / `message_update` / `message_end` | 按供应商顺序创建、更新并完成可见助手块（Markdown 正文使用 `AssistantMessageBlock`，provider-hosted 动作归入 `ToolGroupBlock`）。Core thinking 事件会让实时活动区的 `Working` 计时持续推进；流式生成本地工具调用时将活动区原地切换为 `Preparing tools`（进入审批时切换为 `Waiting for approval`），托管搜索与正文输出则原地同步活动区和状态栏阶段。 |
+| `tool_execution_start` | 将对应的单工具块追加到当前连续的 `ToolGroupBlock`（若中间有可见文本则开启新组），从零开始显示 running 耗时，并把实时活动区更新为 `Running <tool>`；并行调用仍按 `toolCallId` 独立维护，并随各自的 start 事件依次出现。 |
 | `tool_execution_update` | 更新 shell 等工具的部分输出。 |
 | `tool_execution_end` | 写入结构化结果并标记成功、失败或取消。用户中止的调用显示为已取消，而不是工具失败。 |
-| `todo_state_changed` | 把完整接受快照关联到对应的实时 `todo_write` 工具块，并同步更新底部分隔线上方的常驻 `Plan` 清单以及 `/todo` 使用的 session 状态。 |
+| `todo_state_changed` | 把完整接受快照关联到对应的实时 `todo_write` 工具块，并同步更新底部分隔线上方的常驻活动区（`Plan` 清单）以及 `/todo` 使用的 session 状态。 |
 | `turn_input` | 在当前 run 的回合边界提交并渲染 Enter 排队的用户消息。 |
-| `agent_end` | 按终态更新状态阶段并清除活动工具。Provider 失败导致 run 结束时，将错误详情追加到实时 transcript；run 被中止时移除尚未解析为单工具块的聚合准备活动，`turn_limit` 显示为独立的 `Turn limit` 错误阶段。 |
+| `agent_end` | 清除实时活动区的运行态指示，按终态更新状态阶段并清除活动工具。Provider 失败导致 run 结束时，将错误详情追加到实时 transcript；run 被中止时清除尚未执行的准备态而不生成单工具块，`turn_limit` 显示为独立的 `Turn limit` 错误阶段。 |
 
-实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又能稳留在主屏可见视口内：相邻的已完成只读探索调用聚合成单行摘要，已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，进行中的调用显示实时耗时与有界流式尾巴，近期失败调用直接展示精简报错（`run_code` 优先展示 `error.message` 而非前置 stdout），超长序列会把中间已结束动作收拢为唯一一行按类计数的 `… N more actions (…)` 汇总（展开统计 `run_code` 内部子调用并标红折叠的失败数）。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。已完成的 `todo_write` 调用在 `/tools` 中保持可查，但不再在 transcript 里反复占位；当前 session 的待办项会在 transcript 与底部分隔线之间常驻渲染为 `Plan` 清单（随终端剩余高度自适应收缩，矮屏时收敛为单行，空列表或全部完成时自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
+实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又在主屏可见视口内保持高度稳定：相邻的只读探索调用原地聚合成单行摘要（从进行中的 warning 样式原地切换为完成的 success 样式，不增删行），已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，进行中的调用显示实时耗时与有界流式尾巴，近期失败调用直接展示精简报错（`run_code` 优先展示 `error.message` 而非前置 stdout），超长序列会把中间已结束动作收拢为唯一一行按类计数的 `… N more actions (…)` 汇总，并由尾部槽位原地承接正在运行的调用（展开统计 `run_code` 内部子调用并标红折叠的失败数）。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。已完成的 `todo_write` 调用在 `/tools` 中保持可查，但不再在 transcript 里反复占位；当前 session 的未完成待办项与运行期瞬态阶段（`Working`、`Preparing tools`、`Waiting for approval`、`Running …`、`Searching the web`、`Responding`、`Compacting context`）统一由底部分隔线上方的 `LiveActivityDock` 承接，存在未完成待办时将实时阶段合并进 `Plan` 标题行（随终端剩余高度自适应收缩，矮屏时收敛为单行，空闲且无未完成待办时自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
 
 Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSeek V4 Flash）属于 provider-hosted 动作，不创建本地工具审批或 ToolRuntime 执行。在实时运行和恢复历史中，每次调用都渲染为紧凑单行（`Searching the web`、`Searched the web · <query>`、`Opened a web page · <url>` 或 `Searched within a web page · …`），并与相邻的本地工具调用合并进同一个 `ToolGroupBlock`（已结束条数超过 4 条时共用中间的 `… N more actions (…)` 汇总折叠；`/tools` 与 `Ctrl+O` 仍只检查本地 `ToolCallBlock`）。搜索期间状态栏阶段为 `searching`。进行中的搜索显示耗时和 `Esc to abort`；中止时 Agent 会发布并持久化语义化的 cancelled 状态，TUI 则冻结计时并显示 `Web search stopped`。最终回答中的供应商 Markdown 链接按正文原样渲染，TUI 不回插引用编号或追加 `Sources` 区块。
 

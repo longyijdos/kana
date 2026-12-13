@@ -141,7 +141,7 @@ describe("assistant message block", () => {
     expect(block.render(80)).toEqual([]);
   });
 
-  test("clears the working placeholder when working is no longer active", () => {
+  test("renders nothing for thinking-only assistant messages", () => {
     const block = new AssistantMessageBlock();
 
     block.update({
@@ -154,14 +154,6 @@ describe("assistant message block", () => {
         },
       ],
     });
-    block.showWorking(true);
-
-    const workingLine = block.render(80)[0] ?? "";
-
-    expect(stripAnsi(workingLine)).toBe("Working (0s) (Esc to abort)");
-    expect(workingLine).toContain(color(" (Esc to abort)", tuiTheme.command));
-
-    block.showWorking(false);
 
     expect(block.render(80)).toEqual([]);
   });
