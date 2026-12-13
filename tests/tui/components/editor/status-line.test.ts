@@ -1,23 +1,59 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Editor } from "@/tui/components";
 import { color, stripAnsi } from "@/tui/render";
 import { tuiTheme } from "@/tui/theme";
+import { readGitBranch } from "@/tui/utils/git-branch";
 
 describe("prompt editor status line", () => {
-  test("renders model and context usage without run phase clutter", () => {
+  test("renders model, context meter, approval mode, goal progress, and git branch", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
 
     editor.updateStatus({
-      contextUsedPercent: 12,
+      contextUsedPercent: 18,
+      approvalMode: "unless_trusted",
+      goalProgress: { round: 2, maxRounds: 5 },
+      gitBranch: "feat/tui",
     });
 
     const statusLine = editor.render(120).at(-1) ?? "";
     const rendered = stripAnsi(statusLine);
 
-    expect(rendered).toStartWith("deepseek-v4-pro · high │ Context ~12% used");
+    expect(rendered).toStartWith("deepseek-v4-pro · high │ ━─────── 18% ctx │ Ask │ Goal 2/5");
+    expect(rendered).toEndWith("(feat/tui)");
     expect(rendered).not.toContain("Idle");
     expect(rendered).not.toContain("Ctrl+C exit");
-    expect(statusLine).toContain(color("Context ~12% used", tuiTheme.info));
+    expect(statusLine).toContain(color("18% ctx", tuiTheme.info));
+  });
+
+  test("colors context usage by warning and error thresholds and highlights auto-approve", () => {
+    const editor = new Editor({ model: "deepseek-v4-pro · high" });
+
+    editor.updateStatus({ contextUsedPercent: 76, approvalMode: "never" });
+    const warningLine = editor.render(120).at(-1) ?? "";
+    expect(warningLine).toContain(color("76% ctx", tuiTheme.warning));
+    expect(warningLine).toContain(color("Auto-approve", tuiTheme.warning));
+
+    editor.updateStatus({ contextUsedPercent: 90, approvalMode: "always" });
+    const errorLine = editor.render(120).at(-1) ?? "";
+    expect(errorLine).toContain(color("90% ctx", tuiTheme.error));
+    expect(stripAnsi(errorLine)).toContain("Always ask");
+  });
+
+  test("drops the context bar and branch gracefully on narrow terminals", () => {
+    const editor = new Editor({ model: "deepseek-v4-pro · high" });
+    editor.updateStatus({
+      contextUsedPercent: 42,
+      approvalMode: "never",
+      gitBranch: "feature/very-long-branch-name",
+    });
+
+    const compact = stripAnsi(editor.render(62).at(-1) ?? "");
+    expect(compact).toContain("42% ctx");
+    expect(compact).toContain("Auto-approve");
+    expect(compact).not.toContain("━━━");
   });
 
   test("keeps clean mode visible in the status line", () => {
@@ -64,5 +100,35 @@ describe("prompt editor status line", () => {
     const restoredView = stripAnsi(editor.render(120).join("\n"));
     expect(restoredView).toContain("deepseek-v4-pro · high");
     expect(restoredView).toContain("Plan ·");
+  });
+
+  test("reads git branch from .git directories, worktree gitdir files, and detached HEADs", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kana-git-branch-"));
+    try {
+      expect(readGitBranch(root)).toBeUndefined();
+
+      const repo = path.join(root, "repo");
+      const nested = path.join(repo, "src", "tui");
+      fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+      fs.mkdirSync(nested, { recursive: true });
+      fs.writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/feat/status\n");
+      expect(readGitBranch(nested)).toBe("feat/status");
+
+      fs.writeFileSync(
+        path.join(repo, ".git", "HEAD"),
+        "0123456789abcdef0123456789abcdef01234567\n",
+      );
+      expect(readGitBranch(nested)).toBe("0123456");
+
+      const worktreeGitDir = path.join(root, "worktree-meta");
+      const worktree = path.join(root, "worktree");
+      fs.mkdirSync(worktreeGitDir, { recursive: true });
+      fs.mkdirSync(worktree, { recursive: true });
+      fs.writeFileSync(path.join(worktreeGitDir, "HEAD"), "ref: refs/heads/worktree-branch\n");
+      fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${worktreeGitDir}\n`);
+      expect(readGitBranch(worktree)).toBe("worktree-branch");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

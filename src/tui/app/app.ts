@@ -27,6 +27,7 @@ import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
 import { activeTuiThemeName, applyTuiTheme, tuiTheme } from "../theme";
 import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
 import { renderTodoState } from "../tools";
+import { readGitBranch } from "../utils/git-branch";
 import { preloadSyntaxHighlighter } from "../utils/syntax-highlighter";
 import { AgentEventRenderer } from "./agent-event-renderer";
 import { AppLayout } from "./app-layout";
@@ -374,6 +375,13 @@ export class KanaTuiApp {
           agent.kind === "subagent" ? `${agent.label} · ${toolName}` : toolName,
         );
       },
+      onModeChanged: (approvalMode) => {
+        this.status.update({ approvalMode });
+      },
+    });
+    this.status.update({
+      approvalMode: this.toolApproval.mode,
+      gitBranch: readGitBranch(),
     });
     this.bottomArea.setFallback(() => this.toolApproval.activePrompt ?? this.editor);
     this.conversation.setBeforeToolExecution(({ toolCall, signal, agent }) =>
@@ -902,6 +910,7 @@ export class KanaTuiApp {
           this.status.recordUsage(event.event.message.usage);
         } else if (event.event.type === "turn_end") {
           this.updateContextUsage(event.event.estimatedContextTokens);
+          this.refreshWorkspaceStatus();
           this.tui.requestRender();
         } else if (event.event.type === "context_compacted") {
           this.status.recordUsage(event.event.usage);
@@ -931,6 +940,8 @@ export class KanaTuiApp {
             mode: this.toolApproval.mode,
           });
         }
+        this.syncGoalStatus();
+        this.refreshWorkspaceStatus();
         break;
 
       case "input_queue_changed":
@@ -943,14 +954,15 @@ export class KanaTuiApp {
         break;
 
       case "goal_state_changed":
+        this.syncGoalStatus();
         if (event.change === "round_limit") {
           this.transcript.addChild(
             new TextBlock(`Goal stopped · reached the ${event.goal.maxRounds}-round limit.`, {
               color: tuiTheme.textMuted,
             }),
           );
-          this.tui.requestRender();
         }
+        this.tui.requestRender();
         break;
     }
   }
@@ -958,6 +970,8 @@ export class KanaTuiApp {
   private finishConversationRun(): void {
     this.agentEvents.finishRun();
     this.status.finishRun(true);
+    this.syncGoalStatus();
+    this.refreshWorkspaceStatus();
     this.tui.requestRender();
   }
 
@@ -1084,6 +1098,7 @@ export class KanaTuiApp {
 
   private finishAuxiliaryRun(): void {
     this.status.finishRun();
+    this.refreshWorkspaceStatus();
     this.conversation.notifyCanStartQueuedRun();
   }
 
@@ -1143,6 +1158,20 @@ export class KanaTuiApp {
 
   private updateContextUsage(estimatedTokens?: number): void {
     this.status.updateContextUsage(estimatedTokens);
+  }
+
+  private syncGoalStatus(): void {
+    const goal = this.conversation.goal;
+    this.status.update({
+      goalProgress:
+        goal?.status === "active"
+          ? { round: goal.admittedRounds, maxRounds: goal.maxRounds }
+          : undefined,
+    });
+  }
+
+  private refreshWorkspaceStatus(): void {
+    this.status.update({ gitBranch: readGitBranch() });
   }
 }
 
