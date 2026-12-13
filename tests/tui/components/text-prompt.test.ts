@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TextPrompt } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { CURSOR_MARKER, stripCursorMarker } from "../../../src/tui/runtime";
 import { tuiTheme } from "../../../src/tui/theme";
 
@@ -17,8 +17,8 @@ describe("text prompt", () => {
     const visible = rendered.map((line) => stripAnsi(stripCursorMarker(line)));
 
     expect(visible[0]).toBe("Compaction request (optional)");
-    expect(rendered[0]).toBe(color("Compaction request (optional)", tuiTheme.bottomTitle));
-    expect(visible.some((line) => line.includes("> No additional request"))).toBe(true);
+    expect(rendered[0]).toBe(bold(color("Compaction request (optional)", tuiTheme.bottomTitle)));
+    expect(visible.some((line) => line.includes("❯ No additional request"))).toBe(true);
     expect(rendered.filter((line) => line.includes(CURSOR_MARKER))).toHaveLength(1);
     expect(visible.some((line) => line.includes("idle"))).toBe(false);
   });
@@ -49,7 +49,7 @@ describe("text prompt", () => {
 
     prompt.handleInput("\x1b[200~first\t\r\n");
     prompt.handleInput("second\x1b[201~");
-    expect(stripAnsi(prompt.render(40).join("\n"))).toContain("> first␉");
+    expect(stripAnsi(prompt.render(40).join("\n"))).toContain("❯ first␉");
     prompt.handleInput("\x1b[13;2u");
     prompt.handleInput("third");
     prompt.handleInput("\r");

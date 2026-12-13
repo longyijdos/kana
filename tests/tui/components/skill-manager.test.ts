@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SkillManager, type SkillManagerDecision } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 
 describe("skill manager", () => {
@@ -32,11 +32,13 @@ describe("skill manager", () => {
     expect(rendered).toContain(
       "Disabled Skills are manual-only; all Skills remain available through @.",
     );
-    expect(rendered).toContain("> [x] project-skill  project locked");
+    expect(rendered).toContain("› [x] project-skill  project locked");
     expect(rendered).toContain("  Project-local skill.");
     expect(rendered).toContain("  [ ] global-skill  global");
-    expect(rendered).toContain("Enter toggle automatic use · Esc apply and close");
-    expect(rawRendered[0]).toBe(color("Skills", tuiTheme.bottomTitle));
+    expect(rendered).toContain(
+      "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
+    );
+    expect(rawRendered[0]).toBe(bold(color("Skills", tuiTheme.bottomTitle)));
   });
 
   test("renders multiline descriptions as a single logical line", () => {
@@ -107,7 +109,7 @@ describe("skill manager", () => {
     manager.handleInput("\r");
 
     expect(decisions).toEqual([]);
-    expect(manager.render(80).map(stripAnsi)).toContain("> [x] global-skill  global");
+    expect(manager.render(80).map(stripAnsi)).toContain("› [x] global-skill  global");
 
     manager.handleInput("\x1b");
     expect(decisions).toEqual([
@@ -126,12 +128,12 @@ describe("skill manager", () => {
     expect(manager.render(80).map(stripAnsi)).toEqual([
       "Skills",
       "Disabled Skills are manual-only; all Skills remain available through @.",
-      "> [ ] skill-1  global",
+      "› [ ] skill-1  global",
       "  Skill 1.",
       "  [ ] skill-2  global",
       "  [ ] skill-3  global",
-      "... 2 more skills",
-      "Enter toggle automatic use · Esc apply and close",
+      "… 2 more skills",
+      "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
     ]);
 
     manager.handleInput("\x1b[B");
@@ -141,13 +143,13 @@ describe("skill manager", () => {
     expect(manager.render(80).map(stripAnsi)).toEqual([
       "Skills",
       "Disabled Skills are manual-only; all Skills remain available through @.",
-      "... 1 earlier skills",
+      "… 1 earlier skills",
       "  [ ] skill-2  global",
       "  [ ] skill-3  global",
-      "> [ ] skill-4  global",
+      "› [ ] skill-4  global",
       "  Skill 4.",
-      "... 1 more skills",
-      "Enter toggle automatic use · Esc apply and close",
+      "… 1 more skills",
+      "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
     ]);
   });
 
@@ -156,22 +158,22 @@ describe("skill manager", () => {
     const manager = new SkillManager(skills, () => {}, 3);
 
     manager.handleInput("\x1b[6~");
-    expect(selectedSkill(manager)).toBe("> [ ] skill-4  global");
+    expect(selectedSkill(manager)).toBe("› [ ] skill-4  global");
 
     manager.handleInput("\x1b[C");
-    expect(selectedSkill(manager)).toBe("> [ ] skill-7  global");
+    expect(selectedSkill(manager)).toBe("› [ ] skill-7  global");
 
     manager.handleInput("\x1b[4~");
-    expect(selectedSkill(manager)).toBe("> [ ] skill-10  global");
+    expect(selectedSkill(manager)).toBe("› [ ] skill-10  global");
 
     manager.handleInput("\x1b[D");
-    expect(selectedSkill(manager)).toBe("> [ ] skill-7  global");
+    expect(selectedSkill(manager)).toBe("› [ ] skill-7  global");
 
     manager.handleInput("\x1b[1~");
-    expect(selectedSkill(manager)).toBe("> [ ] skill-1  global");
+    expect(selectedSkill(manager)).toBe("› [ ] skill-1  global");
 
     manager.handleInput("\x1b[5~");
-    expect(selectedSkill(manager)).toBe("> [ ] skill-1  global");
+    expect(selectedSkill(manager)).toBe("› [ ] skill-1  global");
   });
 
   test("applies an unchanged empty draft with escape", () => {
@@ -194,7 +196,7 @@ function selectedSkill(manager: SkillManager): string | undefined {
   return manager
     .render(80)
     .map(stripAnsi)
-    .find((line) => line.startsWith("> "));
+    .find((line) => line.startsWith("› "));
 }
 
 function createSkills(length: number) {

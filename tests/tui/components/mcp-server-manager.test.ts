@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { McpServerManager, type McpServerManagerDecision } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 
 describe("MCP server manager", () => {
@@ -35,21 +35,23 @@ describe("MCP server manager", () => {
     const rawRendered = manager.render(80);
     const rendered = rawRendered.map(stripAnsi);
 
-    expect(rawRendered[0]).toBe(color("MCP servers", tuiTheme.bottomTitle));
-    expect(rendered).toContain("> [x] filesystem spoofed  stdio");
+    expect(rawRendered[0]).toBe(bold(color("MCP servers", tuiTheme.bottomTitle)));
+    expect(rendered).toContain("› [x] filesystem spoofed  stdio");
     expect(rendered).toContain(
       "  command: npx -y @modelcontextprotocol/server-filesystem spoofed /workspace",
     );
     expect(rendered).toContain("  [ ] github  stdio");
-    expect(rendered).toContain("Enter toggle · Esc apply and close");
+    expect(rendered).toContain("Enter toggle · ↑/↓ select · ←/→ page · Esc apply and close");
     expect(rendered.every((line) => !line.includes("\n") && !line.includes("\r"))).toBe(true);
 
     manager.handleInput("\x1b[B");
     manager.handleInput("\x1b[B");
     const httpRendered = manager.render(80).map(stripAnsi);
-    expect(httpRendered).toContain("> [ ] remote  http");
+    expect(httpRendered).toContain("› [ ] remote  http");
     expect(httpRendered).toContain("  url: https://example.com/mcp spoofed · OAuth: unauthorized");
-    expect(httpRendered).toContain("Enter toggle · A auth actions · Esc apply and close");
+    expect(httpRendered).toContain(
+      "Enter toggle · ↑/↓ select · ←/→ page · A auth actions · Esc apply and close",
+    );
   });
 
   test("opens auth actions for the selected OAuth HTTP server", () => {
@@ -110,22 +112,22 @@ describe("MCP server manager", () => {
     const manager = new McpServerManager(servers, () => {}, 3);
 
     manager.handleInput("\x1b[6~");
-    expect(selectedServer(manager)).toBe("> [ ] server-4  stdio");
+    expect(selectedServer(manager)).toBe("› [ ] server-4  stdio");
 
     manager.handleInput("\x1b[C");
-    expect(selectedServer(manager)).toBe("> [ ] server-7  stdio");
+    expect(selectedServer(manager)).toBe("› [ ] server-7  stdio");
 
     manager.handleInput("\x1b[4~");
-    expect(selectedServer(manager)).toBe("> [ ] server-9  stdio");
+    expect(selectedServer(manager)).toBe("› [ ] server-9  stdio");
 
     manager.handleInput("\x1b[D");
-    expect(selectedServer(manager)).toBe("> [ ] server-6  stdio");
+    expect(selectedServer(manager)).toBe("› [ ] server-6  stdio");
 
     manager.handleInput("\x1b[1~");
-    expect(selectedServer(manager)).toBe("> [ ] server-1  stdio");
+    expect(selectedServer(manager)).toBe("› [ ] server-1  stdio");
 
     manager.handleInput("\x1b[5~");
-    expect(selectedServer(manager)).toBe("> [ ] server-1  stdio");
+    expect(selectedServer(manager)).toBe("› [ ] server-1  stdio");
   });
 
   test("reports an unchanged draft and renders an empty configuration", () => {
@@ -149,5 +151,5 @@ function selectedServer(manager: McpServerManager): string | undefined {
   return manager
     .render(80)
     .map(stripAnsi)
-    .find((line) => line.startsWith("> "));
+    .find((line) => line.startsWith("› "));
 }

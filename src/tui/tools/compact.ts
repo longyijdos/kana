@@ -56,5 +56,5 @@ function headLines(value: string, limit: number): string {
   const visible = lines.slice(0, limit);
   const hidden = lines.length - visible.length;
 
-  return hidden > 0 ? `${visible.join("\n")}\n... ${hidden} more lines` : visible.join("\n");
+  return hidden > 0 ? `${visible.join("\n")}\n… ${hidden} more lines` : visible.join("\n");
 }

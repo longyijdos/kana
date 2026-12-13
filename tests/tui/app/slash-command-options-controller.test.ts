@@ -4,7 +4,7 @@ import { AppLayout } from "../../../src/tui/app/app-layout";
 import { BottomAreaController } from "../../../src/tui/app/bottom-area-controller";
 import { SlashCommandOptionsController } from "../../../src/tui/app/slash-command-options-controller";
 import { Editor, Transcript } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import type { Component, Tui } from "../../../src/tui/runtime";
 import { tuiTheme } from "../../../src/tui/theme";
 
@@ -62,12 +62,12 @@ describe("slash command options controller", () => {
     harness.controller.openTask();
     harness.input("\x1b[B");
     const list = harness.render().join("\n");
-    expect(list).toContain(`> ${task.id.slice(5, 13)} · detail line 1`);
+    expect(list).toContain(`› ${task.id.slice(5, 13)} · detail line 1`);
     expect(list).toContain("…");
     expect(list).not.toContain("detail line 30");
 
     harness.input("\r");
-    expect(harness.render()).toContain("> View full task");
+    expect(harness.render()).toContain("› View full task");
     expect(harness.render()).toContain("  Submit completed result");
     expect(harness.render()).toContain("  Return to Kana");
 
@@ -75,16 +75,16 @@ describe("slash command options controller", () => {
     const firstPage = harness.render().join("\n");
     expect(firstPage).toContain("detail line 1");
     expect(firstPage.match(/x/g)).toHaveLength(160);
-    expect(firstPage).toContain("Left/Right page");
+    expect(firstPage).toContain("←/→ page");
     expect(firstPage).not.toContain("Continue");
 
     for (let index = 0; index < 10; index += 1) harness.input("\x1b[C");
     expect(harness.render().join("\n")).toContain("detail line 30");
 
     harness.input("\x1b");
-    expect(harness.render()).toContain("> View full task");
+    expect(harness.render()).toContain("› View full task");
     harness.input("\x1b");
-    expect(harness.render().join("\n")).toContain(`> ${task.id.slice(5, 13)} · detail line 1`);
+    expect(harness.render().join("\n")).toContain(`› ${task.id.slice(5, 13)} · detail line 1`);
   });
 
   test("collects a memory compact scope and optional request", () => {
@@ -95,7 +95,7 @@ describe("slash command options controller", () => {
     harness.input("\r");
 
     expect(harness.render()).toContain("Memory scope");
-    expect(harness.render()).toContain("> Project");
+    expect(harness.render()).toContain("› Project");
 
     harness.input("\x1b[B");
     harness.input("\r");
@@ -164,12 +164,12 @@ describe("slash command options controller", () => {
     harness.input("\x1b");
 
     expect(harness.render()).toContain("Memory scope");
-    expect(harness.render()).toContain("> Global");
+    expect(harness.render()).toContain("› Global");
 
     harness.input("\x1b");
 
     expect(harness.render()).toContain("Memory action");
-    expect(harness.render()).toContain("> Compact");
+    expect(harness.render()).toContain("› Compact");
 
     harness.input("\x1b");
 
@@ -212,7 +212,7 @@ describe("slash command options controller", () => {
     harness.controller.openApproval();
 
     expect(harness.render()).toContain("Tool approval mode");
-    expect(harness.render()).toContain("> Ask unless trusted");
+    expect(harness.render()).toContain("› Ask unless trusted");
 
     harness.input("\x1b[A");
     harness.input("\r");
@@ -230,8 +230,8 @@ describe("slash command options controller", () => {
     harness.input("\r");
 
     expect(harness.render()).toContain("Disable tool approvals?");
-    expect(harness.render()).toContain("> No, keep current mode");
-    expect(harness.renderRaw()).toContain(color("Disable tool approvals?", tuiTheme.error));
+    expect(harness.render()).toContain("› No, keep current mode");
+    expect(harness.renderRaw()).toContain(bold(color("Disable tool approvals?", tuiTheme.error)));
     expect(harness.approvalCalls).toEqual([]);
 
     harness.input("\r");

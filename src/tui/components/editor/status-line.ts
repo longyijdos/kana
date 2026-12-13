@@ -1,5 +1,6 @@
-import { capitalize, color, dim, truncateToWidth } from "../../render";
+import { capitalize, color, truncateToWidth, visibleWidth } from "../../render";
 import { tuiTheme } from "../../theme";
+import { STATUS_SEPARATOR } from "../chrome";
 
 export type StatusLineState = {
   phase: string;
@@ -14,7 +15,8 @@ export function renderStatusLine(
   model: string | undefined,
   state: StatusLineState,
 ): string {
-  const parts = [
+  const separator = color(STATUS_SEPARATOR, tuiTheme.welcomeBorder);
+  const leftParts = [
     model ? color(model, tuiTheme.model) : undefined,
     state.cleanMode ? color("Clean", tuiTheme.command) : undefined,
     state.contextUsedPercent === undefined
@@ -22,10 +24,21 @@ export function renderStatusLine(
       : color(`Context ~${state.contextUsedPercent}% used`, tuiTheme.contextUsage),
     phaseText(state.phase),
     state.activeTool ? color(`Tool ${state.activeTool}`, tuiTheme.toolActive) : undefined,
-    color(formatCwd(process.cwd()), tuiTheme.cwd),
   ].filter((part): part is string => Boolean(part));
 
-  return truncateToWidth(parts.join(dim(" | ")), width);
+  const left = leftParts.join(separator);
+  const right = color(formatCwd(process.cwd()), tuiTheme.cwd);
+  if (!left) {
+    return truncateToWidth(right, width);
+  }
+
+  const leftWidth = visibleWidth(left);
+  const rightWidth = visibleWidth(right);
+  if (leftWidth + 2 + rightWidth <= width) {
+    return `${left}${" ".repeat(width - leftWidth - rightWidth)}${right}`;
+  }
+
+  return truncateToWidth(`${left}${separator}${right}`, width);
 }
 
 function phaseText(phase: string): string {

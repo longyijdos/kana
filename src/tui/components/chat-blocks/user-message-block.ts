@@ -11,8 +11,7 @@ import {
 } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
-
-const PREFIX = "> ";
+import { PROMPT_PREFIX, renderRule } from "../chrome";
 
 export class UserMessageBlock implements Component {
   private cachedWidth?: number;
@@ -31,27 +30,31 @@ export class UserMessageBlock implements Component {
       return this.cachedLines;
     }
 
-    const prefixWidth = visibleWidth(PREFIX);
+    const prefixWidth = visibleWidth(PROMPT_PREFIX);
     const messageLines = this.message.content
       ? wrapPlainText(showControlCharacters(this.message.content), width - prefixWidth - 1)
       : [];
+    const imageRows = (this.message.images ?? []).map((image, index) => ({
+      text: formatImage(image, index),
+      color: tuiTheme.muted,
+    }));
     const rows = [
-      ...(this.message.images ?? []).map((image, index) => formatImage(image, index)),
-      ...messageLines,
+      ...imageRows,
+      ...messageLines.map((text) => ({ text, color: tuiTheme.userMessageText })),
     ];
     if (rows.length === 0) {
-      rows.push("");
+      rows.push({ text: "", color: tuiTheme.userMessageText });
     }
-    const separator = "-".repeat(width);
+    const separator = renderRule(width);
     const lines = [
       separator,
-      ...rows.map((line, index) => {
+      ...rows.map((row, index) => {
         const rendered = renderHighlightedLine([
           {
-            text: index === 0 ? PREFIX : " ".repeat(prefixWidth),
+            text: index === 0 ? PROMPT_PREFIX : " ".repeat(prefixWidth),
             color: index === 0 ? tuiTheme.user : undefined,
           },
-          { text: line, color: tuiTheme.userMessageText },
+          row,
         ]);
         return truncateToWidth(rendered, width);
       }),

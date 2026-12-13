@@ -11,27 +11,27 @@ describe("tui user message block", () => {
     const text = `\x1b[38;2;${tuiTheme.userMessageText.join(";")}m`;
 
     expect(rendered.map(stripAnsi)).toEqual([
-      "--------------------",
-      "> hello",
+      "────────────────────",
+      "❯ hello",
       "  world",
-      "--------------------",
+      "────────────────────",
     ]);
     expect(rendered.join("\n")).not.toContain("\x1b[48;");
     expect(rendered.join("\n")).not.toContain("\x1b[K");
-    expect(rendered[1]).toContain(`${accent}> ${text}hello`);
+    expect(rendered[1]).toContain(`${accent}❯ ${text}hello`);
   });
 
   test("wraps by cell width and aligns continuation rows with the text", () => {
     const rendered = new UserMessageBlock("ab界cd").render(8);
 
-    expect(rendered.map(stripAnsi)).toEqual(["--------", "> ab界c", "  d", "--------"]);
+    expect(rendered.map(stripAnsi)).toEqual(["────────", "❯ ab界c", "  d", "────────"]);
     expect(rendered.every((line) => visibleWidth(line) <= 8)).toBe(true);
   });
 
   test("displays control characters as text after a prompt is submitted", () => {
     const rendered = new UserMessageBlock("A\t\x1b[31m\r\nB").render(20);
 
-    expect(rendered.slice(1, -1).map(stripAnsi)).toEqual(["> A␉␛[31m", "  B"]);
+    expect(rendered.slice(1, -1).map(stripAnsi)).toEqual(["❯ A␉␛[31m", "  B"]);
     expect(rendered.join("\n")).not.toContain("\x1b[31m");
   });
 

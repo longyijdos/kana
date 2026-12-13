@@ -1,10 +1,17 @@
 import type { BackgroundJobPeekSnapshot, BackgroundJobSummary } from "@/jobs";
 import { shortId } from "@/utils";
-import { color, dim, singleLine, stripTerminalControlSequences, truncateToWidth } from "../render";
+import { color, singleLine, stripTerminalControlSequences, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 const JOB_VISIBLE_LIMIT = 5;
 const JOB_RESERVED_ROWS = 7;
@@ -72,10 +79,10 @@ export class BackgroundJobManager implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const lines = [color("Background Jobs · current session", tuiTheme.bottomTitle)];
+    const lines = [truncateToWidth(renderPanelTitle("Background Jobs", "current session"), width)];
     if (this.jobs.length === 0) {
-      lines.push(dim(this.notice ?? "No Background Jobs for this session."));
-      lines.push(dim("R refresh · Esc close"));
+      lines.push(color(this.notice ?? "No Background Jobs for this session.", tuiTheme.muted));
+      lines.push(renderFooterHint(["R refresh", "Esc close"], width));
       return lines;
     }
 
@@ -85,26 +92,33 @@ export class BackgroundJobManager implements Component {
     );
     const viewport = this.viewport.visible(this.jobs);
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier Jobs`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", "Jobs"));
     }
     for (const { item: job, selected } of viewport.rows) {
-      const marker = selected ? "> " : "  ";
+      const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const label = `${marker}${shortId(job.id)} · ${job.status} · ${singleLine(job.label)}`;
       lines.push(truncateToWidth(color(label, selected ? tuiTheme.user : tuiTheme.muted), width));
     }
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more Jobs`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "Jobs"));
     }
 
     const selected = this.selectedJob;
     if (selected) {
-      lines.push(dim(`${shortId(selected.id)} output tail (non-consuming)`));
+      lines.push(
+        truncateToWidth(
+          color(`${shortId(selected.id)} output tail (non-consuming)`, tuiTheme.muted),
+          width,
+        ),
+      );
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
     }
     if (this.notice) {
-      lines.push(truncateToWidth(dim(this.notice), width));
+      lines.push(truncateToWidth(color(this.notice, tuiTheme.muted), width));
     }
-    lines.push(dim("↑/↓ select · ←/→ page · K stop · R refresh · Esc close"));
+    lines.push(
+      renderFooterHint(["↑/↓ select", "←/→ page", "K stop", "R refresh", "Esc close"], width),
+    );
     return lines;
   }
 
@@ -127,7 +141,7 @@ export class BackgroundJobManager implements Component {
   ): string[] {
     const preview = this.preview;
     if (!preview || preview.jobId !== this.selectedJob?.id) {
-      return [dim("(loading output)")];
+      return [color("(loading output)", tuiTheme.muted)];
     }
     const text = stripTerminalControlSequences(preview.chunks.map((chunk) => chunk.text).join(""));
     const outputLines = text.split(/\r?\n/);
@@ -138,15 +152,18 @@ export class BackgroundJobManager implements Component {
       availableHeight === undefined
         ? 4
         : Math.max(1, Math.min(4, Math.floor(availableHeight) - usedRows - 1));
-    const visible = outputLines.slice(-maximum).map((line) => truncateToWidth(dim(line), width));
+    const visible = outputLines
+      .slice(-maximum)
+      .map((line) => truncateToWidth(color(line, tuiTheme.muted), width));
     const truncated = preview.truncated || outputLines.length > visible.length;
     if (visible.length === 0) {
-      return [dim("(no output)")];
+      return [color("(no output)", tuiTheme.muted)];
     }
     if (!truncated) {
       return visible;
     }
-    return maximum === 1 ? [dim("…")] : [dim("…"), ...visible.slice(-(maximum - 1))];
+    const marker = color("…", tuiTheme.muted);
+    return maximum === 1 ? [marker] : [marker, ...visible.slice(-(maximum - 1))];
   }
 }
 

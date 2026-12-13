@@ -1,4 +1,4 @@
-import { color, dim, truncateToWidth } from "../../render";
+import { color, truncateToWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
@@ -55,7 +55,10 @@ export class ToolPreparationBlock implements Component {
     const label = this.prepared ? "Prepared tools" : "Preparing tools";
     const hint =
       this.prepared || !this.timer.active ? "" : color(" (Esc to abort)", tuiTheme.shortcutHint);
-    const line = truncateToWidth(`${dim(`${label} (${elapsedSeconds}s)`)}${hint}`, width);
+    const line = truncateToWidth(
+      `${color(`${label} (${elapsedSeconds}s)`, tuiTheme.muted)}${hint}`,
+      width,
+    );
 
     this.cachedWidth = width;
     this.cachedElapsedSeconds = elapsedSeconds;

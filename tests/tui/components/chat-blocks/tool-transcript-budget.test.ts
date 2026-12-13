@@ -57,7 +57,7 @@ describe("compact tool transcript bounds", () => {
     const compact = block.render(WIDTH).map(stripAnsi);
 
     expect(compact.length).toBeLessThanOrEqual(MAX_TOOL_ROWS);
-    expect(compact).toContain("... 92 more lines");
+    expect(compact).toContain("… 92 more lines");
     expect(compact).toContain("line 93");
     expect(compact).toContain("line 100");
     expect(compact).not.toContain("line 92");
@@ -98,7 +98,7 @@ describe("compact tool transcript bounds", () => {
 
     // 1 title + 1 target + 1 byte-count row + 1 omission marker + 7 content rows.
     expect(compact.length).toBeLessThanOrEqual(11);
-    expect(compact.join("\n")).toContain("... 23 more lines");
+    expect(compact.join("\n")).toContain("… 23 more lines");
     expect(compact).toContain("+ line 24");
     expect(compact).toContain("+ line 30");
     expect(compact.join("\n")).not.toContain("+ line 23");
@@ -121,13 +121,13 @@ describe("compact tool transcript bounds", () => {
     const compact = block.render(WIDTH).map(stripAnsi);
 
     expect(compact.length).toBeLessThanOrEqual(MAX_TOOL_ROWS);
-    expect(compact.join("\n")).toContain("... 993 more lines");
+    expect(compact.join("\n")).toContain("… 993 more lines");
     expect(compact.some((line) => line.startsWith("- "))).toBe(true);
     expect(compact.some((line) => line.startsWith("+ "))).toBe(false);
     expect(compact.join("\n")).toContain("- old line 1");
     expect(compact.join("\n")).toContain("- old line 7");
     expect(compact.join("\n")).not.toContain("- old line 8");
-    expect(compact.at(-1)).toBe("... 993 more lines");
+    expect(compact.at(-1)).toBe("… 993 more lines");
     expect(block.hasExpandableOutput()).toBe(true);
 
     const full = block.getToolDetailView().render(WIDTH).map(stripAnsi);
@@ -163,7 +163,7 @@ describe("compact tool transcript bounds", () => {
       "+ new one line 1",
       "+ new one line 2",
     ]);
-    expect(compact.at(-1)).toBe("... 1 more lines");
+    expect(compact.at(-1)).toBe("… 1 more lines");
     expect(block.hasExpandableOutput()).toBe(true);
 
     const full = block.getToolDetailView().render(WIDTH).map(stripAnsi);
@@ -213,7 +213,7 @@ describe("compact tool transcript bounds", () => {
     const compact = block.render(WIDTH).map(stripAnsi);
 
     expect(compact.length).toBeLessThanOrEqual(MAX_TOOL_ROWS);
-    expect(compact.join("\n")).toMatch(/\.\.\. \d+ more lines/);
+    expect(compact.join("\n")).toMatch(/… \d+ more lines/);
     expect(result.items).toHaveLength(10_000);
     expect(block.hasExpandableOutput()).toBe(true);
 

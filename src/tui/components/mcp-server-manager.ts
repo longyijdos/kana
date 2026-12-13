@@ -1,8 +1,15 @@
-import { color, dim, setsEqual, singleLine, truncateToWidth } from "../render";
+import { color, setsEqual, singleLine, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEnter, isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 const MCP_SERVER_MANAGER_VISIBLE_LIMIT = 10;
 const MCP_SERVER_MANAGER_RESERVED_ROWS = 5;
@@ -96,10 +103,13 @@ export class McpServerManager implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const lines = [color("MCP servers", tuiTheme.bottomTitle)];
+    const lines = [truncateToWidth(renderPanelTitle("MCP servers"), width)];
 
     if (this.servers.length === 0) {
-      lines.push(dim("No MCP servers configured in mcp.json."), dim("Esc close"));
+      lines.push(
+        color("No MCP servers configured in mcp.json.", tuiTheme.muted),
+        renderFooterHint(["Esc close"], width),
+      );
       return lines;
     }
 
@@ -114,31 +124,37 @@ export class McpServerManager implements Component {
     const viewport = this.viewport.visible(this.servers);
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier servers`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", "servers"));
     }
 
     for (const { item: server, selected } of viewport.rows) {
-      const marker = selected ? "> " : "  ";
+      const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const checkbox = server.enabled ? "[x]" : "[ ]";
       const label = `${marker}${checkbox} ${singleLine(server.id)}  ${server.type}`;
 
       lines.push(truncateToWidth(color(label, selected ? tuiTheme.user : tuiTheme.muted), width));
 
       if (selected) {
-        lines.push(truncateToWidth(dim(formatServerDetail(server)), width));
+        lines.push(truncateToWidth(color(formatServerDetail(server), tuiTheme.muted), width));
       }
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more servers`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "servers"));
     }
 
     const selected = this.servers[this.viewport.selectedIndex];
+    const hasOAuth = selected?.type === "http" && selected.oauth !== undefined;
     lines.push(
-      dim(
-        selected?.type === "http" && selected.oauth !== undefined
-          ? "Enter toggle · A auth actions · Esc apply and close"
-          : "Enter toggle · Esc apply and close",
+      renderFooterHint(
+        [
+          "Enter toggle",
+          "↑/↓ select",
+          "←/→ page",
+          ...(hasOAuth ? ["A auth actions"] : []),
+          "Esc apply and close",
+        ],
+        width,
       ),
     );
     return lines;

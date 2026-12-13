@@ -1,7 +1,8 @@
-import { color, dim, singleLine, truncateToWidth } from "../render";
+import { color, singleLine, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isDown, isEnter, isEscape, isUp } from "../runtime";
 import { tuiTheme } from "../theme";
+import { renderFooterHint, renderPanelTitle, SELECT_PREFIX, UNSELECT_PREFIX } from "./chrome";
 import type { McpServerOAuthStatus } from "./mcp-server-manager";
 
 export type McpAuthAction = "authorize" | "reauthorize" | "sign_out";
@@ -68,20 +69,21 @@ export class McpAuthActionMenu implements Component {
 
   render(width: number): string[] {
     const lines = [
-      color(`MCP OAuth · ${singleLine(this.serverId)}`, tuiTheme.bottomTitle),
-      dim(`Status: ${formatStatus(this.status)}`),
+      renderPanelTitle("MCP OAuth", singleLine(this.serverId)),
+      color(`Status: ${formatStatus(this.status)}`, tuiTheme.muted),
     ];
 
     if (this.operation !== undefined) {
-      lines.push(color(this.operation, tuiTheme.user), dim("Esc cancel"));
+      lines.push(color(this.operation, tuiTheme.user), renderFooterHint(["Esc cancel"], width));
       return lines.map((line) => truncateToWidth(line, width));
     }
 
     for (const [index, action] of this.actions.entries()) {
-      const line = `${index === this.selectedIndex ? "> " : "  "}${action.label}`;
-      lines.push(index === this.selectedIndex ? color(line, tuiTheme.user) : line);
+      const selected = index === this.selectedIndex;
+      const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${action.label}`;
+      lines.push(color(line, selected ? tuiTheme.user : tuiTheme.muted));
     }
-    lines.push(dim("Enter select · Esc back"));
+    lines.push(renderFooterHint(["Enter select", "↑/↓ select", "Esc back"], width));
     return lines.map((line) => truncateToWidth(line, width));
   }
 

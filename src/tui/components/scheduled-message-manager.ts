@@ -1,9 +1,16 @@
 import type { WakeEventOrigin } from "@/kana";
-import { color, dim, pad2, singleLine, truncateToWidth } from "../render";
+import { color, pad2, singleLine, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 const SCHEDULED_MESSAGE_VISIBLE_LIMIT = 10;
 const SCHEDULED_MESSAGE_RESERVED_ROWS = 4;
@@ -85,11 +92,11 @@ export class ScheduledMessageManager implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const lines = [color("Scheduled messages · process only", tuiTheme.bottomTitle)];
+    const lines = [truncateToWidth(renderPanelTitle("Scheduled messages", "process only"), width)];
 
     if (this.items.length === 0) {
-      lines.push(dim(this.notice ?? "No scheduled messages for this session."));
-      lines.push(dim("A add · R refresh · Esc close"));
+      lines.push(color(this.notice ?? "No scheduled messages for this session.", tuiTheme.muted));
+      lines.push(renderFooterHint(["A add", "R refresh", "Esc close"], width));
       return lines;
     }
 
@@ -104,11 +111,11 @@ export class ScheduledMessageManager implements Component {
     const viewport = this.viewport.visible(this.items);
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier messages`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", "messages"));
     }
 
     for (const { item, selected } of viewport.rows) {
-      const marker = selected ? "> " : "  ";
+      const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const state = formatDueAt(item.dueAt, this.snapshotAt);
       const frequency = item.everyMinutes === undefined ? "" : ` · every ${item.everyMinutes}m`;
       const origin = item.origin === "agent" ? "Kana" : "you";
@@ -118,12 +125,17 @@ export class ScheduledMessageManager implements Component {
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more messages`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "messages"));
     }
     if (this.notice) {
-      lines.push(truncateToWidth(dim(this.notice), width));
+      lines.push(truncateToWidth(color(this.notice, tuiTheme.muted), width));
     }
-    lines.push(dim("A add · D delete · R refresh · Esc close"));
+    lines.push(
+      renderFooterHint(
+        ["↑/↓ select", "←/→ page", "A add", "D delete", "R refresh", "Esc close"],
+        width,
+      ),
+    );
     return lines;
   }
 }

@@ -112,12 +112,12 @@ describe("subagent manager", () => {
     );
     manager.replace([profile()], runs);
 
-    expect(stripAnsi(manager.render(100, 9).join("\n"))).toContain("... 3 more runs");
+    expect(stripAnsi(manager.render(100, 9).join("\n"))).toContain("… 3 more runs");
 
     for (let index = 0; index < 4; index += 1) manager.handleInput("\x1b[B");
     const scrolled = stripAnsi(manager.render(100, 9).join("\n"));
-    expect(scrolled).toContain("... 2 earlier runs");
-    expect(scrolled).toContain("... 2 more runs");
+    expect(scrolled).toContain("… 2 earlier runs");
+    expect(scrolled).toContain("… 2 more runs");
   });
 
   test("gives multiple runs priority and shrinks a truncated result preview", () => {

@@ -2,7 +2,7 @@ import { Agent, type AgentStableContext } from "@/agent";
 import type { Logger } from "@/logging";
 import { formatError } from "@/utils";
 import { type ContentView, ContentViewer, MarkdownBlock, TextBlock } from "../components";
-import { dim } from "../render";
+import { color } from "../render";
 import { tuiTheme } from "../theme";
 import type { BottomAreaController } from "./bottom-area-controller";
 
@@ -89,7 +89,7 @@ export class BtwController {
       render: (width) => {
         const lines = slot.answer
           ? slot.content.render(width)
-          : [dim(slot.running ? "Working…" : "No answer.")];
+          : [color(slot.running ? "Working…" : "No answer.", tuiTheme.muted)];
         if (slot.error) {
           return [
             ...lines,

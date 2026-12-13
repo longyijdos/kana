@@ -79,7 +79,7 @@ function selectedMessage(manager: ScheduledMessageManager): string | undefined {
   return manager
     .render(100)
     .map(stripAnsi)
-    .find((line) => line.startsWith("> "));
+    .find((line) => line.startsWith("› "));
 }
 
 function item(

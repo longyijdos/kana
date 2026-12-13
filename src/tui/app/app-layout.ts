@@ -1,4 +1,4 @@
-import { dim } from "../render";
+import { renderRule } from "../components/chrome";
 import type { Component } from "../runtime";
 
 const BOTTOM_HEIGHT_TIERS = [
@@ -50,7 +50,7 @@ export class AppLayout implements Component {
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
     return [
       ...this.main.render(width, mainHeight),
-      dim("─".repeat(Math.max(1, width))),
+      renderRule(width),
       ...bottomLines,
       ...Array.from({ length: Math.max(0, bottomContentHeight - bottomLines.length) }, () => ""),
     ];

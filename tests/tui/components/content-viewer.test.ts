@@ -10,17 +10,17 @@ describe("content viewer", () => {
     );
 
     const firstPage = viewer.render(8).map(stripAnsi);
-    expect(firstPage).toContain("Lines 1-2 of 3");
+    expect(firstPage[1]).toBe("Lines 1…");
     expect(firstPage).toContain("  abcdef");
     expect(firstPage).toContain("  ghijkl");
 
     viewer.handleInput("\x1b[C");
     const secondPage = viewer.render(8).map(stripAnsi);
-    expect(secondPage).toContain("Lines 2-3 of 3");
+    expect(secondPage[1]).toBe("Lines 2…");
     expect(secondPage).toContain("  mnop");
 
     const resized = viewer.render(10).map(stripAnsi);
-    expect(resized).toContain("Lines 1-2 of 2");
+    expect(resized[1]).toBe("Lines 1-2…");
     expect(resized).toContain("  abcdefgh");
     expect(resized).toContain("  ijklmnop");
   });
@@ -44,7 +44,7 @@ describe("content viewer", () => {
     );
 
     const rendered = viewer.render(6).map(stripAnsi);
-    expect(rendered).toContain("Lines 1-1 of 1");
+    expect(rendered[1]).toBe("Lines…");
     expect(rendered).toContain("  abc…");
   });
 
@@ -57,16 +57,16 @@ describe("content viewer", () => {
       },
       { onClose: () => {}, visibleLimit: 3, followTail: true },
     );
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 3-5 of 5");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 3-5 of 5");
     length = 7;
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 5-7 of 7");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 5-7 of 7");
     viewer.handleInput("\x1b[A");
     length = 8;
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 4-6 of 8");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 4-6 of 8");
     viewer.handleInput("\x1b[F");
     length = 9;
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 7-9 of 9");
-    expect(viewer.render(80, 7).map(stripAnsi)).toContain("Lines 8-9 of 9");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 7-9 of 9");
+    expect(viewer.render(80, 7).map(stripAnsi)[0]).toContain("Lines 7-9 of 9");
   });
 
   test("tool result viewer scrolls and pages with arrow keys", () => {
@@ -96,30 +96,30 @@ describe("content viewer", () => {
         .map(stripAnsi)
         .some((line) => line.includes("line 5")),
     ).toBe(false);
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 1-3 of 5");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 1-3 of 5");
 
     viewer.handleInput("\x1b[B");
 
     const oneLineDown = viewer.render(80).map(stripAnsi);
 
-    expect(oneLineDown).toContain("Lines 2-4 of 5");
-    expect(oneLineDown).toContain("... 1 lines above");
+    expect(oneLineDown[0]).toContain("Lines 2-4 of 5");
+    expect(oneLineDown).toContain("… 1 lines above");
 
     viewer.handleInput(" ");
 
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 2-4 of 5");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 2-4 of 5");
 
     viewer.handleInput("\x1b[C");
 
     const pagedDown = viewer.render(80).map(stripAnsi);
 
-    expect(pagedDown).toContain("Lines 3-5 of 5");
-    expect(pagedDown).toContain("... 2 lines above");
+    expect(pagedDown[0]).toContain("Lines 3-5 of 5");
+    expect(pagedDown).toContain("… 2 lines above");
     expect(pagedDown.some((line) => line.includes("line 5"))).toBe(true);
 
     viewer.handleInput("\x1b[D");
 
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 1-3 of 5");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 1-3 of 5");
 
     viewer.handleInput("\x1b");
 
@@ -149,7 +149,7 @@ describe("content viewer", () => {
     viewer.render(80);
     viewer.handleInput("\x1b[C");
 
-    expect(viewer.render(80).map(stripAnsi)).toContain("Lines 3-5 of 5");
+    expect(viewer.render(80).map(stripAnsi)[0]).toContain("Lines 3-5 of 5");
   });
 
   test("tool result viewer shrinks its window for a short available height", () => {
@@ -164,12 +164,13 @@ describe("content viewer", () => {
     );
     const rendered = viewer.render(80, 8).map(stripAnsi);
 
-    expect(rendered).toContain("Lines 1-3 of 5");
+    expect(rendered[0]).toContain("Lines 1-4 of 5");
     expect(rendered).toContain("  line 1");
     expect(rendered).toContain("  line 2");
     expect(rendered).toContain("  line 3");
-    expect(rendered).not.toContain("  line 4");
-    expect(rendered).toContain("... 2 lines below");
+    expect(rendered).toContain("  line 4");
+    expect(rendered).not.toContain("  line 5");
+    expect(rendered).toContain("… 1 lines below");
   });
 
   test("tool result viewer renders a multiline title as one truncated line", () => {

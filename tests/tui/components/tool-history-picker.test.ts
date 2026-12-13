@@ -19,10 +19,11 @@ describe("tool history picker", () => {
     const lines = picker.render(80).map(stripAnsi);
 
     expect(lines[0]).toBe("Tool history");
-    expect(lines[1]).toBe("> Shell  bun test tests/tui/...");
+    expect(lines[1]).toBe("› Shell  bun test tests/tui/...");
     expect(lines[2]).toBe("  Edit  src/tui/tools/format.ts");
     expect(lines[3]).toBe("  custom_lookup");
-    expect(lines).toHaveLength(4);
+    expect(lines[4]).toBe("Enter inspect · ↑/↓ select · ←/→ page · Esc close");
+    expect(lines).toHaveLength(5);
   });
 
   test("selects the highlighted entry with enter using its stable id", () => {
@@ -49,7 +50,7 @@ describe("tool history picker", () => {
 
     const lines = picker.render(80).map(stripAnsi);
 
-    expect(lines).toEqual(["Tool history", "No tool calls in this session."]);
+    expect(lines).toEqual(["Tool history", "No tool calls in this session.", "Esc close"]);
 
     picker.handleInput("\x1b");
     expect(decisions).toEqual([{ type: "cancel" }]);
@@ -71,12 +72,12 @@ describe("tool history picker", () => {
 
     expect(lines).toEqual([
       "Tool history",
-      "... 1 earlier tools",
-      "  Tool 1",
+      "… 2 earlier tools",
       "  Tool 2",
       "  Tool 3",
-      "> Tool 4",
-      "... 1 more tools",
+      "› Tool 4",
+      "… 1 more tools",
+      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
     ]);
 
     picker.handleInput("\r");
@@ -92,19 +93,19 @@ describe("tool history picker", () => {
     const picker = new ToolHistoryPicker(many, (decision) => decisions.push(decision), 3);
 
     picker.handleInput("\x1b[6~");
-    expect(selectedEntry(picker)).toBe("> Tool 3");
+    expect(selectedEntry(picker)).toBe("› Tool 3");
 
     picker.handleInput("\x1b[C");
-    expect(selectedEntry(picker)).toBe("> Tool 4");
+    expect(selectedEntry(picker)).toBe("› Tool 4");
 
     picker.handleInput("\x1b[D");
-    expect(selectedEntry(picker)).toBe("> Tool 1");
+    expect(selectedEntry(picker)).toBe("› Tool 1");
 
     picker.handleInput("\x1b[1~");
-    expect(selectedEntry(picker)).toBe("> Tool 0");
+    expect(selectedEntry(picker)).toBe("› Tool 0");
 
     picker.handleInput("\x1b[5~");
-    expect(selectedEntry(picker)).toBe("> Tool 0");
+    expect(selectedEntry(picker)).toBe("› Tool 0");
 
     picker.handleInput("\x1b[4~");
     picker.handleInput("\r");
@@ -121,9 +122,9 @@ describe("tool history picker", () => {
 
     const lines = picker.render(48).map(stripAnsi);
 
-    expect(lines.length).toBe(5);
+    expect(lines.length).toBe(6);
     expect(lines[1]?.endsWith("…")).toBe(true);
-    expect(lines.at(-1)?.endsWith("…")).toBe(true);
+    expect(lines[4]?.endsWith("…")).toBe(true);
     for (const line of lines) {
       expect(visibleWidth(line)).toBeLessThanOrEqual(48);
       expect(line).not.toContain("\n");
@@ -135,5 +136,5 @@ function selectedEntry(picker: ToolHistoryPicker): string | undefined {
   return picker
     .render(80)
     .map(stripAnsi)
-    .find((line) => line.startsWith("> "));
+    .find((line) => line.startsWith("› "));
 }

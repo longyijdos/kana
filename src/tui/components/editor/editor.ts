@@ -4,7 +4,6 @@ import type { KanaPromptTemplate, KanaSkillActivation, MemoryConsolidationActivi
 import {
   base64ByteLength,
   color,
-  dim,
   formatByteSize,
   graphemeSegments,
   type HighlightedLineToken,
@@ -28,6 +27,14 @@ import {
 import { tuiTheme } from "../../theme";
 import { BracketedPasteBuffer } from "../../utils/bracketed-paste";
 import { ListViewport, visibleLimitForHeight } from "../../utils/list-viewport";
+import {
+  PROMPT_PREFIX,
+  renderOverflowIndicator,
+  renderRule,
+  renderStripHeader,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "../chrome";
 import {
   type CommandState,
   completeCommand,
@@ -78,7 +85,6 @@ import type { CollapsedPaste, EditorDisplayState, EditorTextState } from "./text
 const MAX_INPUT_LINES = 5;
 const COMMAND_PALETTE_VISIBLE_LIMIT = 10;
 const MAX_INPUT_IMAGES = 10;
-const PROMPT = "> ";
 
 export type EditorOptions = {
   model?: string;
@@ -242,19 +248,19 @@ export class Editor implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const promptWidth = visibleWidth(PROMPT);
+    const promptWidth = visibleWidth(PROMPT_PREFIX);
     // Leave a cell for the hardware cursor after a full row.
     const inputColumns = Math.max(1, width - promptWidth - 1);
     const paletteState = this.getPaletteState();
     const showPalette = !this.loading && paletteState.showPalette;
-    const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 5);
+    const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 4);
     const imageRows = this.images.length > 0 ? 1 : 0;
     const showMemory =
       showStatus &&
       this.memoryActivity.length > 0 &&
-      (availableHeight === undefined || availableHeight >= 5 + imageRows);
+      (availableHeight === undefined || availableHeight >= 4 + imageRows);
     const inputReservedRows =
-      2 + imageRows + (showStatus ? 1 : 0) + (showPalette ? 3 : 0) + (showMemory ? 1 : 0);
+      1 + imageRows + (showStatus ? 1 : 0) + (showPalette ? 3 : 0) + (showMemory ? 1 : 0);
     const maximumInputLines = visibleLimitForHeight(
       MAX_INPUT_LINES,
       availableHeight,
@@ -274,15 +280,14 @@ export class Editor implements Component {
       preferredStartLine: this.inputViewportStartLine,
     });
     this.inputViewportStartLine = layout.startLine;
-    const separator = "-".repeat(width);
-    const lines = [separator];
+    const lines: string[] = [];
 
     if (this.images.length > 0) {
-      lines.push(color(formatImageSummary(this.images), tuiTheme.command));
+      lines.push(formatImageSummary(this.images));
     }
 
     for (const [index, line] of layout.lines.entries()) {
-      const linePrompt = index === 0 ? PROMPT : " ".repeat(promptWidth);
+      const linePrompt = index === 0 ? PROMPT_PREFIX : " ".repeat(promptWidth);
       const promptEnd = Math.max(0, display.value.length - line.startOffset);
       const tokens: HighlightedLineToken[] = this.loading
         ? [
@@ -299,7 +304,7 @@ export class Editor implements Component {
       lines.push(renderHighlightedLine(tokens));
     }
 
-    lines.push(separator);
+    lines.push(renderRule(width));
     const commandPaletteHeight =
       availableHeight === undefined
         ? undefined
@@ -497,29 +502,26 @@ export class Editor implements Component {
           : "commands";
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier ${label}`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", label));
     }
 
     for (let index = viewport.start; index < viewport.end; index += 1) {
       const suggestion = paletteState.suggestions[index];
-      const prefix = index === this.paletteViewport.selectedIndex ? "> " : "  ";
+      const selected = index === this.paletteViewport.selectedIndex;
+      const prefix = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const helpLine =
         paletteState.kind === "skill"
           ? formatSkillReferenceHelpLine(suggestion as KanaSkillActivation, this.skills)
           : paletteState.kind === "template"
             ? formatPromptTemplateHelpLine(suggestion as KanaPromptTemplate, this.promptTemplates)
             : formatPromptCommandHelpLine(suggestion as PromptCommand);
-      const line = `${prefix}${helpLine}`;
+      const line = truncateToWidth(`${prefix}${helpLine}`, width);
 
-      lines.push(
-        index === this.paletteViewport.selectedIndex
-          ? color(truncateToWidth(line, width), tuiTheme.commandSelected)
-          : truncateToWidth(line, width),
-      );
+      lines.push(color(line, selected ? tuiTheme.commandSelected : tuiTheme.muted));
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more ${label}`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", label));
     }
 
     return lines;
@@ -736,7 +738,11 @@ function formatImageSummary(images: UserImage[]): string {
     .join(", ");
   const remaining = images.length > 3 ? `, +${images.length - 3}` : "";
   const totalBytes = images.reduce((total, image) => total + base64ByteLength(image.data), 0);
-  return `Images · ${images.length} · ${dimensions}${remaining} · ${formatByteSize(totalBytes)}`;
+  return renderStripHeader(
+    "Images",
+    `${images.length} · ${dimensions}${remaining} · ${formatByteSize(totalBytes)}`,
+    tuiTheme.contextUsage,
+  );
 }
 
 function specialInputTokenEnd(value: string): number | undefined {

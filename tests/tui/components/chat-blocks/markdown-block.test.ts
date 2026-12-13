@@ -221,9 +221,9 @@ describe("tui markdown block", () => {
     const plain = rendered.map(stripAnsi);
 
     expect(plain[0]).toBe("标题");
-    expect(plain[1]).toBe("> > 嵌套引用");
+    expect(plain[1]).toBe("│ │ 嵌套引用");
     expect(plain[2]).toBe("    [x] 已完成任务");
-    expect(plain[3]).toBe("----------------------------------------");
+    expect(plain[3]).toBe("────────────────────────────────────────");
   });
 
   test("keeps source line breaks and thematic rules", () => {
@@ -234,7 +234,7 @@ describe("tui markdown block", () => {
       "second",
       "",
       "third",
-      "----------------------------------------",
+      "────────────────────────────────────────",
     ]);
   });
 
@@ -269,7 +269,7 @@ describe("tui markdown block", () => {
       { source: "[Paragraph](https://example.com/paragraph)", visible: "Paragraph" },
       { source: "# [Heading](https://example.com/heading)", visible: "Heading" },
       { source: "- [List](https://example.com/list)", visible: "- List" },
-      { source: "> [Quote](https://example.com/quote)", visible: "> Quote" },
+      { source: "> [Quote](https://example.com/quote)", visible: "│ Quote" },
     ];
 
     for (const { source, visible } of cases) {

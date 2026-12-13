@@ -55,7 +55,7 @@ describe("TUI MCP management", () => {
     expect(saved).toEqual([["filesystem"]]);
     expect(internal.tui.getFocus()).toBeUndefined();
     expect(renderTranscript(internal.transcript)).toContain("Reloading MCP servers...");
-    expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("> (Loading...)");
+    expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("❯ (Loading...)");
 
     reportProgress("[1/1] MCP server filesystem ready · 2 tools.");
     expect(renderTranscript(internal.transcript)).toContain(

@@ -1,7 +1,7 @@
 import type { ToolCallContent } from "@/core";
 import {
   type Color,
-  dim,
+  color,
   renderHighlightedLine,
   splitLines,
   truncateToWidth,
@@ -27,7 +27,9 @@ export function formatEditOutput(
   const lines: string[] = [];
 
   if (replacements !== undefined) {
-    lines.push(dim(`${replacements} replacement${replacements === 1 ? "" : "s"}`));
+    lines.push(
+      color(`${replacements} replacement${replacements === 1 ? "" : "s"}`, tuiTheme.muted),
+    );
   }
 
   if (detail === "compact") {
@@ -45,7 +47,7 @@ export function formatEditOutput(
     const totalLines = diffGroups.reduce((total, group) => total + group.lines.length, 0);
     const omittedLines = totalLines - COMPACT_EDIT_LINE_LIMIT;
     if (omittedLines > 0) {
-      lines.push(dim(`... ${omittedLines} more lines`));
+      lines.push(color(`… ${omittedLines} more lines`, tuiTheme.muted));
     }
 
     return lines;

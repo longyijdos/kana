@@ -42,7 +42,7 @@ describe("information viewer controller", () => {
 
     expect(harness.usageScopes).toEqual(["project"]);
     expect(harness.contentViewer.active).toBe(true);
-    expect(harness.render()).toContain("Usage · project");
+    expect(harness.render().some((line) => line.startsWith("Usage · project"))).toBe(true);
   });
 
   test("rejects session usage in clean mode before loading data", () => {
@@ -88,7 +88,7 @@ describe("information viewer controller", () => {
     harness.controller.openTodos();
 
     expect(harness.contentViewer.active).toBe(true);
-    expect(harness.render()).toContain("Todos");
+    expect(harness.render().some((line) => line.startsWith("Todos"))).toBe(true);
     expect(harness.render().join("\n")).toContain("1 active · 1 completed");
   });
 });

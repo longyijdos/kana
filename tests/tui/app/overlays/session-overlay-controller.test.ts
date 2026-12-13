@@ -137,7 +137,7 @@ describe("session overlay controller", () => {
 
     expect(harness.focused()).toContain("Sessions");
     expect(harness.focused()).toContain("No saved sessions for this workspace.");
-    expect(harness.focused()).toContain(HELP_LINE);
+    expect(harness.focused()).toContain("Esc close");
     expect(harness.tui.getFocus()).not.toBe(harness.editor);
   });
 
@@ -233,7 +233,7 @@ function createHarness(options: {
 }
 
 function selectedLine(text: string): string {
-  return text.split("\n").find((line) => line.startsWith("> ")) ?? "";
+  return text.split("\n").find((line) => line.startsWith("› ")) ?? "";
 }
 
 async function flush(): Promise<void> {

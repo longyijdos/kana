@@ -36,8 +36,8 @@ export const KANA_DARK_TUI_THEME = {
     statusIdle: [230, 237, 243],
     diffDeleteBackground: [86, 49, 50],
     diffInsertBackground: [28, 68, 40],
-    // The panel border is ASCII dashes on otherwise empty rows, so it needs more contrast
-    // than markdownRule, which always sits next to text.
+    // Chrome borders and hairline rules sit on otherwise empty rows, so they need
+    // more contrast than markdownRule, which sits beside prose.
     welcomeBorder: [72, 79, 88],
     welcomeTitle: [121, 192, 255],
     welcomeMuted: [139, 148, 158],
@@ -81,8 +81,8 @@ export const KANA_LIGHT_TUI_THEME = {
     statusIdle: [31, 35, 40],
     diffDeleteBackground: [255, 235, 233],
     diffInsertBackground: [218, 251, 225],
-    // Mirrors the dark theme: one step past the palette's default border gray, which
-    // lands at the same contrast the dark panel border reaches on a dark background.
+    // Mirrors the dark theme: one step past the palette's default border gray for
+    // readable chrome borders and hairline rules on a light background.
     welcomeBorder: [175, 184, 193],
     welcomeTitle: [9, 105, 218],
     welcomeMuted: [110, 119, 129],

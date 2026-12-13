@@ -1,7 +1,8 @@
 import type { KanaUsageSummary } from "@/kana";
-import { color, formatInteger, truncateToWidth, visibleWidth } from "../render";
+import { bold, color, formatInteger, truncateToWidth, visibleWidth } from "../render";
 import type { Component } from "../runtime";
 import { tuiTheme } from "../theme";
+import { META_SEPARATOR } from "./chrome";
 
 export class UsageSummaryBlock implements Component {
   constructor(private readonly summary: KanaUsageSummary) {}
@@ -69,7 +70,7 @@ export class UsageSummaryBlock implements Component {
     );
 
     return [
-      color("Tokens", tuiTheme.markdownHeading),
+      bold(color("Tokens", tuiTheme.markdownHeading)),
       line("Input", input, tuiTheme.usageInput),
       line("Cached", cached, tuiTheme.usageCache),
       line("Output", output, tuiTheme.usageOutput),
@@ -77,7 +78,7 @@ export class UsageSummaryBlock implements Component {
         ? line("Reasoning", usage.reasoningTokens, tuiTheme.usageReasoning)
         : undefined,
       "",
-      color("Runs", tuiTheme.markdownHeading),
+      bold(color("Runs", tuiTheme.markdownHeading)),
       ...agentRows.map((row) =>
         runLine(
           row.label,
@@ -89,7 +90,13 @@ export class UsageSummaryBlock implements Component {
         ),
       ),
       "",
-      `${color("Completed", tuiTheme.usageOutput)} ${this.summary.outcomes.stop}  ${color("Output limit", tuiTheme.usageWarning)} ${this.summary.outcomes.length}  ${color("Turn limit", tuiTheme.usageWarning)} ${this.summary.outcomes.turn_limit}  ${color("Aborted", tuiTheme.usageWarning)} ${this.summary.outcomes.aborted}  ${color("Failed", tuiTheme.error)} ${this.summary.outcomes.error}`,
+      [
+        `${color("Completed", tuiTheme.usageOutput)} ${this.summary.outcomes.stop}`,
+        `${color("Output limit", tuiTheme.usageWarning)} ${this.summary.outcomes.length}`,
+        `${color("Turn limit", tuiTheme.usageWarning)} ${this.summary.outcomes.turn_limit}`,
+        `${color("Aborted", tuiTheme.usageWarning)} ${this.summary.outcomes.aborted}`,
+        `${color("Failed", tuiTheme.error)} ${this.summary.outcomes.error}`,
+      ].join(color(META_SEPARATOR, tuiTheme.muted)),
       ...modelRows.map((row) =>
         color(
           modelLine(

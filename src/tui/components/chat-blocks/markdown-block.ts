@@ -151,7 +151,7 @@ export class MarkdownBlock implements Component {
       }
 
       case "hr":
-        return [color("-".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.markdownRule)];
+        return [color("─".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.markdownRule)];
 
       case "code": {
         const code = token as Tokens.Code;
@@ -177,7 +177,8 @@ export class MarkdownBlock implements Component {
           lastLineComplete,
           tuiTheme.markdownQuote,
         );
-        return content.map((line) => truncateToWidth(`> ${line}`, width));
+        const bar = color("│ ", tuiTheme.markdownRule);
+        return content.map((line) => truncateToWidth(`${bar}${line}`, width));
       }
 
       case "table": {
@@ -324,20 +325,19 @@ export class MarkdownBlock implements Component {
 
     const thematicBreak = line.match(/^\s*([-*_])(?:\s*\1){2,}\s*$/);
     if (thematicBreak) {
-      return [color("-".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.markdownRule)];
+      return [color("─".repeat(Math.min(Math.max(1, width), 40)), tuiTheme.markdownRule)];
     }
 
     const quote = parseQuote(line);
     if (quote) {
-      const prefix = "> ".repeat(quote.level);
+      const prefixWidth = quote.level * 2;
+      const bar = color("│ ".repeat(quote.level), tuiTheme.markdownRule);
 
-      return renderWrappedInline(quote.content, width, {
+      return renderWrappedInline(quote.content, Math.max(1, width - prefixWidth), {
         defaultColor: tuiTheme.markdownQuote,
         hyperlinks: this.options.hyperlinks,
-        prefix,
         renderLatex: this.options.renderLatex,
-        continuationPrefix: " ".repeat(visibleWidth(prefix)),
-      });
+      }).map((renderedLine) => truncateToWidth(`${bar}${renderedLine}`, width));
     }
 
     const taskList = line.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.+)$/);

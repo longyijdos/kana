@@ -70,7 +70,7 @@ describe("BTW controller", () => {
     model.requests[0]!.update(answer);
     await waitFor(() => harness.render().includes("line 40"));
     viewer.handleInput("\x1b[A");
-    const position = viewer.render(80).map(stripAnsi)[1];
+    const position = viewer.render(80).map(stripAnsi)[0];
     const approval: Component = { render: () => ["approval"] };
     harness.bottomArea.setFallback(() => approval);
     viewer.handleInput("\x1b");
@@ -79,8 +79,8 @@ describe("BTW controller", () => {
     model.requests[0]!.update(`${answer}\n\nline 41`);
     harness.controller.handle("");
     expect(harness.getFocus()).toBe(viewer);
-    await waitFor(() => viewer.render(80).map(stripAnsi)[1] !== position);
-    expect(viewer.render(80).map(stripAnsi)[1]?.split(" of ")[0]).toBe(position?.split(" of ")[0]);
+    await waitFor(() => viewer.render(80).map(stripAnsi)[0] !== position);
+    expect(viewer.render(80).map(stripAnsi)[0]?.split(" of ")[0]).toBe(position?.split(" of ")[0]);
     viewer.handleInput("\x1b[F");
     expect(harness.render()).toContain("line 41");
     model.requests[0]!.complete(`${answer}\n\nline 41`);

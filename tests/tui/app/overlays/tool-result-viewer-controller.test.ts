@@ -68,7 +68,7 @@ describe("tool detail inspector controller", () => {
     expect(controller.openLatest()).toBe(true);
 
     const rendered = viewerLines(tui);
-    expect(rendered[0]).toBe("Read");
+    expect(rendered[0]).toStartWith("Read");
     expect(rendered.join("\n")).toContain("src/read.ts");
     expect(rendered.join("\n")).toContain("src/read.ts:1-2 of 9");
     // The read result renderer keeps its summary-only semantics: the actual
@@ -189,14 +189,14 @@ describe("tool detail inspector controller", () => {
     viewer.handleInput("\x1b[B");
     viewer.handleInput("\x1b[B");
 
-    expect(viewer.render(80).map(stripAnsi)).toContain("... 2 lines above");
+    expect(viewer.render(80).map(stripAnsi)).toContain("… 2 lines above");
 
     expect(controller.showPreviousTool()).toBe(true);
 
     viewer = tui.getFocusedComponent() as ContentViewer;
     const fresh = viewer.render(80).map(stripAnsi);
 
-    expect(fresh).toContain("Lines 1-18 of 40");
+    expect(fresh[0]).toContain("Lines 1-18 of 40");
     expect(fresh).not.toContain("lines above");
   });
 
@@ -274,7 +274,8 @@ function createController(transcript: Transcript): {
 }
 
 function viewerTitle(tui: Tui & { getFocusedComponent: () => Component | undefined }): string {
-  return stripAnsi((tui.getFocusedComponent() as ContentViewer).render(80)[0] ?? "");
+  const header = stripAnsi((tui.getFocusedComponent() as ContentViewer).render(80)[0] ?? "");
+  return header.replace(/\s+Lines \d+-\d+ of \d+$/, "");
 }
 
 function viewerLines(tui: Tui & { getFocusedComponent: () => Component | undefined }): string[] {

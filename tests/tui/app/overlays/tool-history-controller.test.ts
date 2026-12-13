@@ -50,10 +50,11 @@ describe("tool history controller", () => {
 
     expect(lines).toEqual([
       "Tool history",
-      "> custom_lookup",
+      "› custom_lookup",
       "  Shell  boom",
       "  Read  src/read.ts",
       "  Shell  echo short",
+      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
     ]);
   });
 
@@ -70,7 +71,11 @@ describe("tool history controller", () => {
 
     const lines = pickerLines(tui);
 
-    expect(lines).toEqual(["Tool history", "> Shell  echo only"]);
+    expect(lines).toEqual([
+      "Tool history",
+      "› Shell  echo only",
+      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+    ]);
     expect(lines.join("\n")).not.toContain("must stay hidden");
   });
 
@@ -85,7 +90,13 @@ describe("tool history controller", () => {
 
     const lines = pickerLines(tui);
 
-    expect(lines).toEqual(["Tool history", "> Shell  cmd-c", "  Shell  cmd-b", "  Shell  cmd-a"]);
+    expect(lines).toEqual([
+      "Tool history",
+      "› Shell  cmd-c",
+      "  Shell  cmd-b",
+      "  Shell  cmd-a",
+      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+    ]);
   });
 
   test("uses the schema-owned summary for built-ins and none for unknown tools", () => {
@@ -115,9 +126,10 @@ describe("tool history controller", () => {
 
     expect(lines).toEqual([
       "Tool history",
-      "> custom_lookup",
+      "› custom_lookup",
       "  Glob  src/**/*.ts",
       "  Edit  src/app.ts",
+      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
     ]);
     expect(lines.join("\n")).not.toContain("/etc/passwd");
     expect(lines.join("\n")).not.toContain("rm -rf");
@@ -137,7 +149,7 @@ describe("tool history controller", () => {
     expect(restoreCalls).toEqual([]);
 
     const rendered = viewerLines(tui);
-    expect(rendered[0]).toBe("Shell");
+    expect(rendered[0]).toStartWith("Shell");
     expect(rendered.join("\n")).toContain("cmd-b");
     expect(rendered.join("\n")).not.toContain("cmd-a");
   });
@@ -216,7 +228,7 @@ describe("tool history controller", () => {
 
     expect(controller.active).toBe(true);
     const lines = pickerLines(tui);
-    expect(lines).toEqual(["Tool history", "No tool calls in this session."]);
+    expect(lines).toEqual(["Tool history", "No tool calls in this session.", "Esc close"]);
 
     picker(tui).handleInput("\x1b");
 
@@ -243,22 +255,21 @@ describe("tool history controller", () => {
     const tiny = pickerLines(tui, 40, 5);
 
     for (const lines of [wide, narrow, tiny]) {
-      const selected = lines.find((line) => line.startsWith("> "));
-      expect(selected).toBe("> Shell  cmd-c");
+      const selected = lines.find((line) => line.startsWith("› "));
+      expect(selected).toBe("› Shell  cmd-c");
     }
 
     // Visible rows always follow the same newest-first order; a short
     // height only bounds the window, it never reorders or re-selects.
-    const narrowRows = narrow.filter((line) => line.startsWith("> ") || line.startsWith("  "));
+    const narrowRows = narrow.filter((line) => line.startsWith("› ") || line.startsWith("  "));
     expect(narrowRows).toEqual([
       "  Shell  cmd-e",
       "  Shell  cmd-d",
-      "> Shell  cmd-c",
+      "› Shell  cmd-c",
       "  Shell  cmd-b",
-      "  Shell  cmd-a",
     ]);
-    const tinyRows = tiny.filter((line) => line.startsWith("> ") || line.startsWith("  "));
-    expect(tinyRows).toEqual(["  Shell  cmd-d", "> Shell  cmd-c"]);
+    const tinyRows = tiny.filter((line) => line.startsWith("› ") || line.startsWith("  "));
+    expect(tinyRows).toEqual(["› Shell  cmd-c"]);
   });
 
   test("keeps a long command and a long custom name on one truncated picker row", () => {
@@ -276,7 +287,7 @@ describe("tool history controller", () => {
       expect(visibleWidth(row)).toBeLessThanOrEqual(48);
       expect(row).not.toContain("\n");
     }
-    expect(pickerRows).toHaveLength(3);
+    expect(pickerRows).toHaveLength(4);
 
     // Inspect the older shell entry; its full command must be recoverable.
     picker(tui).handleInput("\x1b[B");
@@ -320,9 +331,10 @@ describe("tool history controller", () => {
     const rows = pickerLines(tui);
     expect(rows).toEqual([
       "Tool history",
-      "> Glob  **/*",
+      "› Glob  **/*",
       "  Read  src/x line.ts",
       "  Shell  echo saferedtail",
+      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
     ]);
 
     // The inspector keeps its own full-detail sanitization for the same data.
@@ -441,7 +453,8 @@ function viewer(tui: Tui & { getFocusedComponent: () => Component | undefined })
 }
 
 function viewerTitle(tui: Tui & { getFocusedComponent: () => Component | undefined }): string {
-  return stripAnsi(viewer(tui).render(80)[0] ?? "");
+  const header = stripAnsi(viewer(tui).render(80)[0] ?? "");
+  return header.replace(/\s+Lines \d+-\d+ of \d+$/, "");
 }
 
 function viewerLines(

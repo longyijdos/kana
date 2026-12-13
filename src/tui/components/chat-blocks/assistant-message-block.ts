@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@/core";
-import { color, dim } from "../../render";
+import { color } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
@@ -151,7 +151,7 @@ export class AssistantMessageBlock implements Component {
         lines.push("");
       }
       lines.push(
-        `${dim(`Working (${workingElapsedSeconds}s)`)}` +
+        `${color(`Working (${workingElapsedSeconds}s)`, tuiTheme.muted)}` +
           color(" (Esc to abort)", tuiTheme.shortcutHint),
       );
     }

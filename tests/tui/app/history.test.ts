@@ -125,7 +125,7 @@ describe("tui history transcript", () => {
 
     const lines = transcript.render(100).map(stripAnsi);
 
-    expect(lines).toContain("> show package");
+    expect(lines).toContain("❯ show package");
     expect(lines).toContain("I'll inspect it.");
     expect(lines.some((line) => line.includes("Working ("))).toBe(false);
     expect(lines).toContain("◆ Read · 13 ms");
@@ -245,11 +245,11 @@ describe("tui history transcript", () => {
     );
 
     const rendered = transcript.render(100);
-    const userLine = rendered.find((line) => stripAnsi(line).includes("> Question")) ?? "";
+    const userLine = rendered.find((line) => stripAnsi(line).includes("❯ Question")) ?? "";
     const headingLine = rendered.find((line) => stripAnsi(line) === "Answer") ?? "";
 
     expect(tuiTheme.user).not.toEqual(tuiTheme.markdownHeading);
-    expect(userLine).toContain(`\x1b[38;2;${tuiTheme.user.join(";")}m> `);
+    expect(userLine).toContain(`\x1b[38;2;${tuiTheme.user.join(";")}m❯ `);
     expect(userLine).not.toContain("\x1b[48;");
     expect(headingLine).toContain(color("Answer", tuiTheme.markdownHeading));
   });

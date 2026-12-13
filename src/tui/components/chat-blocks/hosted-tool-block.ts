@@ -87,7 +87,12 @@ export class HostedToolBlock implements Component {
     if (title.target) {
       // The target stays a single transcript row: horizontally truncated
       // instead of wrapping into arbitrarily many rows.
-      lines.push(`${prefix}${formatToolTargetLine(title.target, width - visibleWidth(prefix))}`);
+      lines.push(
+        `${color(prefix, tuiTheme.welcomeBorder)}${color(
+          formatToolTargetLine(title.target, width - visibleWidth(prefix)),
+          tuiTheme.toolOutput,
+        )}`,
+      );
     }
 
     const rendered = lines.map((line) => truncateToWidth(line, width));
