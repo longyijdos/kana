@@ -29,6 +29,19 @@ export function renderStripHeader(
   return meta ? `${heading}${color(`${META_SEPARATOR}${meta}`, tuiTheme.textMuted)}` : heading;
 }
 
+export function renderActivityLine(
+  label: string,
+  options: { detail?: string; hint?: string } = {},
+): string {
+  const glyph = color("◉", tuiTheme.warning);
+  const title = color(label, tuiTheme.textSecondary);
+  const detail = options.detail
+    ? color(`${META_SEPARATOR}${options.detail}`, tuiTheme.textMuted)
+    : "";
+  const hint = options.hint ? color(` (${options.hint})`, tuiTheme.command) : "";
+  return `${glyph} ${title}${detail}${hint}`;
+}
+
 export function renderFooterHint(parts: readonly string[], width: number): string {
   return truncateToWidth(color(parts.join(META_SEPARATOR), tuiTheme.textMuted), width);
 }

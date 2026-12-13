@@ -19,7 +19,7 @@ import {
   summarizeEditLineChanges,
 } from "../../tools";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
-import { META_SEPARATOR } from "../chrome";
+import { META_SEPARATOR, renderActivityLine } from "../chrome";
 import { AssistantMessageBlock } from "./assistant-message-block";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
@@ -656,14 +656,13 @@ function renderWorkFooter(
   width: number,
 ): string {
   if (status === "working") {
-    const glyph = color("◉", tuiTheme.warning);
-    const label = color("Working", tuiTheme.textSecondary);
-    const elapsed =
-      elapsedSeconds >= 1
-        ? color(`${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted)
-        : "";
-    const hint = timerActive ? color(" (Esc to abort)", tuiTheme.command) : "";
-    return truncateToWidth(`${glyph} ${label}${elapsed}${hint}`, width);
+    return truncateToWidth(
+      renderActivityLine("Working", {
+        detail: elapsedSeconds >= 1 ? formatWorkDuration(elapsedSeconds) : undefined,
+        hint: timerActive ? "Esc to abort" : undefined,
+      }),
+      width,
+    );
   }
 
   if (status === "aborted") {

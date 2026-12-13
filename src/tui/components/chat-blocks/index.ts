@@ -1,3 +1,4 @@
+export { ActivityBlock } from "./activity-block";
 export { AssistantMessageBlock } from "./assistant-message-block";
 export { HostedToolBlock } from "./hosted-tool-block";
 export { MarkdownBlock } from "./markdown-block";

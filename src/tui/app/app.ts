@@ -15,6 +15,7 @@ import type { ConversationAgentIdentity, KanaToolApprovalMode } from "@/kana";
 import { ConversationRuntime, type ConversationRuntimeEvent } from "@/kana";
 import { createNoopLogger, type Logger } from "@/logging";
 import type { McpOAuthHttpDiagnosticEvent } from "@/mcp";
+import { formatError } from "@/utils";
 import {
   ChoicePrompt,
   createSubagentInspectionView,
@@ -36,6 +37,7 @@ import { BackgroundActivityController } from "./background-activity-controller";
 import { BottomAreaController } from "./bottom-area-controller";
 import { BtwController } from "./btw-controller";
 import { ContextCompactController } from "./context-compact-controller";
+import { formatContextCompaction } from "./history";
 import { ImageAttachmentController } from "./image-attachment-controller";
 import { InteractionErrorReporter } from "./interaction-error-reporter";
 import { LocalShellController } from "./local-shell-controller";
@@ -897,7 +899,24 @@ export class KanaTuiApp {
 
       case "agent_event":
         if (event.event.type === "context_compacted") {
-          this.contextCompact.handleCompacted();
+          const summary = formatContextCompaction(
+            event.event.beforeTokens,
+            event.event.estimatedAfterTokens,
+          );
+          if (this.contextCompact.handleCompacted(summary)) {
+            this.status.recordUsage(event.event.usage);
+            this.status.update({
+              contextUsedPercent: Math.min(
+                100,
+                Math.max(
+                  0,
+                  Math.round((event.event.estimatedAfterTokens / event.event.contextLimit) * 100),
+                ),
+              ),
+            });
+            this.tui.requestRender();
+            break;
+          }
         }
         if (event.event.type === "turn_input") {
           this.queuedInputs.deliverTurn(event.event.message);
@@ -925,7 +944,9 @@ export class KanaTuiApp {
         break;
 
       case "run_error":
-        this.showRunError(event.error);
+        if (!this.contextCompact.handleError(formatError(event.error))) {
+          this.showRunError(event.error);
+        }
         this.finishConversationRun();
         break;
 

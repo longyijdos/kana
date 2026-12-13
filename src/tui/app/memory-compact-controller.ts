@@ -1,8 +1,7 @@
 import type { Logger } from "@/logging";
 import { formatError } from "@/utils";
-import { type Editor, TextBlock, type Transcript } from "../components";
+import { ActivityBlock, type Editor, type Transcript } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import { AuxiliaryRun } from "./auxiliary-run";
 
 export type MemoryScope = "global" | "project" | "both";
@@ -48,28 +47,26 @@ export class MemoryCompactController {
     }
 
     const logger = this.options.getLogger();
+    const block = new ActivityBlock(`Compacting ${formatTarget(target)} memory…`, {
+      hint: "Esc to abort",
+    });
     this.options.editor.clear();
-    this.options.transcript.addChild(
-      new TextBlock(`Compacting ${formatTarget(target)} memory…`, { color: tuiTheme.textMuted }),
-    );
+    this.options.transcript.addChild(block);
     logger.info("memory_compact.started", { target });
 
     await this.run.run(async (signal) => {
       try {
         const summaries = await this.options.compactMemory(target, userRequest, signal);
         const failed = summaries.some((summary) => summary.outcome === "error");
-        this.options.transcript.addChild(
-          new TextBlock(formatSummaries(summaries), {
-            color: failed ? tuiTheme.error : tuiTheme.textMuted,
-          }),
-        );
+        block.setSettled(formatSummaries(summaries), failed ? "error" : "muted");
         logger.info("memory_compact.ended", {
           target,
           outcomes: summaries.map((summary) => summary.outcome),
         });
       } catch (error) {
-        this.options.transcript.addChild(
-          new TextBlock(formatError(error), { color: tuiTheme.error }),
+        block.setSettled(
+          signal.aborted ? "Memory compaction aborted." : formatError(error),
+          "error",
         );
         logger.error("memory_compact.failed", { target, error });
       }

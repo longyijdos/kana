@@ -6,7 +6,7 @@ import type { Tui } from "../../../src/tui/runtime";
 import { deferred } from "../../helpers/async-control";
 
 describe("context compact controller", () => {
-  test("owns the temporary compaction block until the operation settles", async () => {
+  test("settles the active compaction row in place when compaction completes", async () => {
     const pending = deferred();
     const transcript = new Transcript();
     let renderCount = 0;
@@ -23,33 +23,36 @@ describe("context compact controller", () => {
 
     const operation = controller.compact();
 
-    expect(renderTranscript(transcript)).toBe("Compacting context…");
+    expect(renderTranscript(transcript)).toBe("◉ Compacting context…");
     expect(renderCount).toBe(1);
 
-    controller.handleCompacted();
-    expect(renderTranscript(transcript)).toBe("");
+    expect(controller.handleCompacted("Context compacted · 60.8k → ~14.8k tokens")).toBe(true);
+    expect(renderTranscript(transcript)).toBe("Context compacted · 60.8k → ~14.8k tokens");
 
     pending.resolve();
     await operation;
 
-    expect(renderTranscript(transcript)).toBe("");
+    expect(renderTranscript(transcript)).toBe("Context compacted · 60.8k → ~14.8k tokens");
+    expect(transcript.children).toHaveLength(1);
     expect(renderCount).toBe(2);
   });
 
-  test("removes the temporary block when compaction fails", async () => {
+  test("settles the active row in place when compaction reports an error", async () => {
     const transcript = new Transcript();
     const controller = new ContextCompactController({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
       canCompact: () => true,
       compact: async () => {
+        controller.handleError("compaction failed");
         throw new Error("compaction failed");
       },
     });
 
     await expect(controller.compact()).resolves.toBeUndefined();
 
-    expect(renderTranscript(transcript)).toBe("");
+    expect(renderTranscript(transcript)).toBe("compaction failed");
+    expect(transcript.children).toHaveLength(1);
   });
 });
 

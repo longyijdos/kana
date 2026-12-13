@@ -9,7 +9,7 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 组件负责展示和本地键盘处理。终端 runtime 负责通用 `Component` 契约、高度分配、可见宽度规范化、cursor 放置和差量输出；这些机制见[终端渲染](terminal-rendering.zh-CN.md)。
 ## 应用生命周期
 
-终端 runtime 先于 `KanaTuiApp` 启动；底层 raw mode、capability、repaint 和恢复行为属于[终端渲染](terminal-rendering.zh-CN.md)。App 会先在 editor 中显示初始启动 prompt，再连接 MCP server。MCP startup 和 reload 期间会启用 editor 的 [loading 显示](terminal-rendering.zh-CN.md#组件与布局)，输入为空时也会显示，移除 editor 焦点，追加不可变的逐 server 结果与 warning，用 MCP 入口重建 Agent，最后恢复正常的 editor 显示与焦点。Startup 完成后会自动提交初始 prompt。`Esc` 或键盘 `Ctrl+C` 会取消 startup 或 reload，在清理完成后追加弱化的取消结果并恢复普通交互，但不会关闭可 reload 的 MCP runtime；以这种方式跳过 startup 后，初始 prompt 仍会运行。浏览器授权使用临时 URL block，并在结束后替换为最终状态。Startup 出错时会恢复 editor 焦点，保留已显示的 prompt，供用户手动编辑与提交；显式 reload 失败则会移除过期工具并恢复输入，让用户可以重试。Manager 与协议语义见 [MCP](mcp.zh-CN.md)。
+终端 runtime 先于 `KanaTuiApp` 启动；底层 raw mode、capability、repaint 和恢复行为属于[终端渲染](terminal-rendering.zh-CN.md)。App 会先在 editor 中显示初始启动 prompt，再连接 MCP server。MCP startup 和 reload 期间会启用 editor 的 [loading 显示](terminal-rendering.zh-CN.md#组件与布局)，输入为空时也会显示，移除 editor 焦点，在 transcript 中用单行 `◉ Starting/Reloading MCP servers...` 原地更新实时进度并在完成后定格为最终汇总（有 warning 时再附于下方），用 MCP 入口重建 Agent，最后恢复正常的 editor 显示与焦点。Startup 完成后会自动提交初始 prompt。`Esc` 或键盘 `Ctrl+C` 会取消 startup 或 reload，在清理完成后将该状态行原地定格为弱化的取消结果并恢复普通交互，但不会关闭可 reload 的 MCP runtime；以这种方式跳过 startup 后，初始 prompt 仍会运行。浏览器授权使用临时 URL block，并在结束后替换为最终状态。Startup 出错时会恢复 editor 焦点，保留已显示的 prompt，供用户手动编辑与提交；显式 reload 失败则会移除过期工具并恢复输入，让用户可以重试。Manager 与协议语义见 [MCP](mcp.zh-CN.md)。
 
 `KanaTuiApp.stop()` 是幂等边界。它追加关闭状态、移除 bottom 焦点、关闭并等待 `ConversationRuntime`，等待自动记忆合并等产品清理，再关闭 MCP manager；之后才恢复终端，并按需打印累计用量和恢复命令。空闲退出与进程 signal 共用这条路径；优雅关闭中的第二次中断会先恢复终端再强制退出。
 
@@ -42,7 +42,7 @@ Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSee
 
 自动记忆合并在状态栏正下方显示单独一行 `Memory`，位于 queued input、用户任务和 Background 预览之前。它显示 `queued project`、`organizing project`，两个 scope 用 ` + ` 连接；混合状态显示为 `Memory · organizing project · queued global`。同一 scope 只要还有批次正在执行，就保持 organizing，即使其他批次仍在排队。结束的 scope 立即消失，不保留成功或失败行。异常和未正常完成的 run 直接向 transcript 追加 `Memory consolidation failed · <scope> · <reason>`，不改变前台 phase；关闭导致的取消不报错。该行跟随进程持有的任务跨 session 切换，随编辑器或建议面板隐藏，空间不足时优先于其他预览保留。
 
-恢复 session 时，TUI 只渲染已提交的 timeline；Agent 的重建契约见[会话与记忆](sessions-and-memory.zh-CN.md)。历史 `turn_start` 不显示，`todo_state` 只补充匹配工具块而不新增行；实时 `turn_start` 只产生临时工作状态。`turn_end` 不增加 block，只更新状态栏的 context 估算；recovery 输入显示为弱化的安全恢复标记。Timeline 中的 `context_compaction` 会在原位置显示为 `Context compacted · 812k → ~430k tokens`；实时事件追加同样标记。执行 `/compact` 时，临时 `Compacting context…` 会在成功后被替换，失败时先移除再显示错误。TUI 不保留从 messages 直接重建历史的兼容路径。
+恢复 session 时，TUI 只渲染已提交的 timeline；Agent 的重建契约见[会话与记忆](sessions-and-memory.zh-CN.md)。历史 `turn_start` 不显示，`todo_state` 只补充匹配工具块而不新增行；实时 `turn_start` 只产生临时工作状态。`turn_end` 不增加 block，只更新状态栏的 context 估算；recovery 输入显示为弱化的安全恢复标记。Timeline 中的 `context_compaction` 会在原位置显示为 `Context compacted · 812k → ~430k tokens`；实时事件追加同样标记。执行 `/compact` 时，单行 `◉ Compacting context…` 会原地定格为压缩汇总或报错，不引起 transcript 高度跳动。TUI 不保留从 messages 直接重建历史的兼容路径。
 
 ## 输入与快捷方式
 

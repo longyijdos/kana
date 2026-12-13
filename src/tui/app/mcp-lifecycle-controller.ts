@@ -1,5 +1,5 @@
 import { formatError } from "@/utils";
-import { TextBlock, type Transcript } from "../components";
+import { ActivityBlock, TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
 import { tuiTheme } from "../theme";
 
@@ -20,11 +20,17 @@ export type McpLifecycleControllerOptions = {
   clearFocus: () => void;
 };
 
+type ActiveMcpOperation = {
+  readonly id: symbol;
+  readonly label: string;
+  readonly block: ActivityBlock;
+  readonly controller: AbortController;
+};
+
 export class McpLifecycleController {
   private loaded: boolean;
   private loadPromise?: Promise<boolean>;
-  private loadingOperation?: symbol;
-  private loadingController?: AbortController;
+  private activeOperation?: ActiveMcpOperation;
   private isLoading = false;
 
   constructor(private readonly options: McpLifecycleControllerOptions) {
@@ -36,11 +42,12 @@ export class McpLifecycleController {
   }
 
   cancel(): boolean {
-    if (!this.loadingController || this.loadingController.signal.aborted) {
+    const controller = this.activeOperation?.controller;
+    if (!controller || controller.signal.aborted) {
       return false;
     }
 
-    this.loadingController.abort(new Error("MCP loading was cancelled."));
+    controller.abort(new Error("MCP loading was cancelled."));
     return true;
   }
 
@@ -52,23 +59,23 @@ export class McpLifecycleController {
       return this.loadPromise;
     }
 
-    const loadingOperation = this.beginLoading("Starting MCP servers...");
-    const signal = this.loadingController!.signal;
+    const operation = this.beginLoading("Starting MCP servers...");
+    const signal = operation.controller.signal;
 
     this.loadPromise = this.options
-      .load((status) => this.updateProgress(loadingOperation, status), signal)
+      .load((status) => this.updateProgress(operation, status), signal)
       .then((result) => {
         if (this.options.isStopping()) {
-          this.endLoading(loadingOperation);
+          this.endLoading(operation);
           return false;
         }
         if (signal.aborted) {
-          return this.finishCancellation(loadingOperation, "MCP startup cancelled.", true);
+          return this.finishCancellation(operation, "MCP startup cancelled.", true);
         }
 
         this.loaded = true;
-        this.endLoading(loadingOperation);
-        this.renderResult(result);
+        this.endLoading(operation);
+        this.settleResult(operation.block, result);
         this.options.onMcpChanged();
         this.options.focusEditor();
         this.options.tui.requestRender();
@@ -77,15 +84,11 @@ export class McpLifecycleController {
       })
       .catch((error) => {
         if (signal.aborted) {
-          return this.finishCancellation(loadingOperation, "MCP startup cancelled.", true);
+          return this.finishCancellation(operation, "MCP startup cancelled.", true);
         }
-        this.endLoading(loadingOperation);
+        this.endLoading(operation);
         if (!this.options.isStopping()) {
-          this.options.transcript.addChild(
-            new TextBlock(`Failed to start MCP servers: ${formatError(error)}`, {
-              color: tuiTheme.error,
-            }),
-          );
+          operation.block.setSettled(`Failed to start MCP servers: ${formatError(error)}`, "error");
           this.options.focusEditor();
           this.options.tui.requestRender();
         }
@@ -101,23 +104,20 @@ export class McpLifecycleController {
       return;
     }
 
-    const loadingOperation = this.beginLoading("Reloading MCP servers...");
-    const signal = this.loadingController!.signal;
+    const operation = this.beginLoading("Reloading MCP servers...");
+    const signal = operation.controller.signal;
 
     try {
-      const result = await reload(
-        (status) => this.updateProgress(loadingOperation, status),
-        signal,
-      );
+      const result = await reload((status) => this.updateProgress(operation, status), signal);
       if (this.options.isStopping()) {
         return;
       }
       if (signal.aborted) {
-        this.finishCancellation(loadingOperation, "MCP reload cancelled.", false);
+        this.finishCancellation(operation, "MCP reload cancelled.", false);
         return;
       }
 
-      this.renderResult(result);
+      this.settleResult(operation.block, result);
       this.options.onMcpChanged();
       this.options.focusEditor();
       this.options.tui.requestRender();
@@ -126,70 +126,70 @@ export class McpLifecycleController {
         return;
       }
       if (signal.aborted) {
-        this.finishCancellation(loadingOperation, "MCP reload cancelled.", false);
+        this.finishCancellation(operation, "MCP reload cancelled.", false);
         return;
       }
 
-      this.options.transcript.addChild(
-        new TextBlock(`Failed to reload MCP servers: ${formatError(error)}`, {
-          color: tuiTheme.error,
-        }),
-      );
+      operation.block.setSettled(`Failed to reload MCP servers: ${formatError(error)}`, "error");
       // Runtime failure clears the registry. Recreate the idle Agent so its
       // gateways cannot retain the manager that was just closed.
       this.options.onMcpChanged();
       this.options.focusEditor();
       this.options.tui.requestRender();
     } finally {
-      const shouldNotifyReady = this.loadingOperation === loadingOperation;
-      this.endLoading(loadingOperation);
+      const shouldNotifyReady = this.activeOperation === operation;
+      this.endLoading(operation);
       if (shouldNotifyReady && !this.options.isStopping()) {
         this.options.onReady();
       }
     }
   }
 
-  private beginLoading(message: string): symbol {
+  private beginLoading(label: string): ActiveMcpOperation {
     this.isLoading = true;
-    this.loadingController = new AbortController();
-    const loadingOperation = Symbol("mcp-loading");
-    this.loadingOperation = loadingOperation;
-    this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.textMuted }));
+    const block = new ActivityBlock(label, { hint: "Esc to cancel" });
+    const operation: ActiveMcpOperation = {
+      id: Symbol("mcp-loading"),
+      label,
+      block,
+      controller: new AbortController(),
+    };
+    this.activeOperation = operation;
+    this.options.transcript.addChild(block);
     this.options.clearFocus();
     this.options.tui.requestRender();
-    return loadingOperation;
+    return operation;
   }
 
-  private updateProgress(loadingOperation: symbol, status: string): void {
+  private updateProgress(operation: ActiveMcpOperation, status: string): void {
     if (
       this.options.isStopping() ||
-      this.loadingOperation !== loadingOperation ||
-      this.loadingController?.signal.aborted
+      this.activeOperation !== operation ||
+      operation.controller.signal.aborted
     ) {
       return;
     }
 
-    this.options.transcript.addChild(new TextBlock(status, { color: tuiTheme.textMuted }));
+    operation.block.setActive(operation.label, { detail: status, hint: "Esc to cancel" });
     this.options.tui.requestRender();
   }
 
-  private endLoading(loadingOperation: symbol): void {
+  private endLoading(operation: ActiveMcpOperation): void {
     // A completed callback must not clear a newer reload operation's state.
-    if (this.loadingOperation !== loadingOperation) {
+    if (this.activeOperation !== operation) {
       return;
     }
 
-    this.loadingOperation = undefined;
-    this.loadingController = undefined;
+    this.activeOperation = undefined;
     this.isLoading = false;
   }
 
   private finishCancellation(
-    loadingOperation: symbol,
+    operation: ActiveMcpOperation,
     message: string,
     initialLoad: boolean,
   ): boolean {
-    this.endLoading(loadingOperation);
+    this.endLoading(operation);
     if (this.options.isStopping()) {
       return false;
     }
@@ -197,7 +197,7 @@ export class McpLifecycleController {
     if (initialLoad) {
       this.loaded = true;
     }
-    this.options.transcript.addChild(new TextBlock(message, { color: tuiTheme.textMuted }));
+    operation.block.setSettled(message, "muted");
     this.options.onMcpChanged();
     this.options.focusEditor();
     this.options.tui.requestRender();
@@ -205,12 +205,14 @@ export class McpLifecycleController {
     return true;
   }
 
-  private renderResult(result: McpLoadResult): void {
+  private settleResult(block: ActivityBlock, result: McpLoadResult): void {
+    if (result.status !== undefined) {
+      block.setSettled(result.status, "muted");
+    } else {
+      this.options.transcript.removeChild(block);
+    }
     for (const warning of result.warnings ?? []) {
       this.options.transcript.addChild(new TextBlock(warning, { color: tuiTheme.error }));
-    }
-    if (result.status !== undefined) {
-      this.options.transcript.addChild(new TextBlock(result.status, { color: tuiTheme.textMuted }));
     }
   }
 }
