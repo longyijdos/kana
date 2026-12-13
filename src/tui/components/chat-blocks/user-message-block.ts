@@ -2,8 +2,9 @@ import { createUserMessage, type UserImage, type UserMessage } from "@/core";
 
 import {
   base64ByteLength,
+  bold,
+  color,
   formatByteSize,
-  renderHighlightedLine,
   showControlCharacters,
   truncateToWidth,
   visibleWidth,
@@ -11,7 +12,7 @@ import {
 } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
-import { PROMPT_PREFIX, renderRule } from "../chrome";
+import { PROMPT_PREFIX } from "../chrome";
 
 export class UserMessageBlock implements Component {
   private cachedWidth?: number;
@@ -41,27 +42,20 @@ export class UserMessageBlock implements Component {
       : [];
     const imageRows = (this.message.images ?? []).map((image, index) => ({
       text: formatImage(image, index),
-      color: tuiTheme.textMuted,
+      muted: true,
     }));
-    const rows = [...imageRows, ...messageLines.map((text) => ({ text, color: tuiTheme.text }))];
+    const rows = [...imageRows, ...messageLines.map((text) => ({ text, muted: false }))];
     if (rows.length === 0) {
-      rows.push({ text: "", color: tuiTheme.text });
+      rows.push({ text: "", muted: false });
     }
-    const separator = renderRule(width);
-    const lines = [
-      separator,
-      ...rows.map((row, index) => {
-        const rendered = renderHighlightedLine([
-          {
-            text: index === 0 ? PROMPT_PREFIX : " ".repeat(prefixWidth),
-            color: index === 0 ? tuiTheme.accent : undefined,
-          },
-          row,
-        ]);
-        return truncateToWidth(rendered, width);
-      }),
-      separator,
-    ];
+    const indent = " ".repeat(prefixWidth);
+    const lines = rows.map((row, index) => {
+      const lead = index === 0 ? bold(color(PROMPT_PREFIX, tuiTheme.accent)) : indent;
+      const body = row.muted
+        ? color(row.text, tuiTheme.textMuted)
+        : bold(color(row.text, tuiTheme.text));
+      return truncateToWidth(`${lead}${body}`, width);
+    });
 
     this.cachedWidth = width;
     this.cachedLines = lines;

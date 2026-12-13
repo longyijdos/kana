@@ -60,12 +60,6 @@ export class AppLayout implements Component {
       upperLines.push(...dockLines);
     }
 
-    // Reserve a breathing row above the bottom divider so a submitted
-    // UserMessageBlock stays anchored on the exact same row with no jump.
-    if (upperLines.length > 0) {
-      upperLines.push("");
-    }
-
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
     return [
       ...upperLines,

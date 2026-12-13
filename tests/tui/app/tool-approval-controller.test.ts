@@ -144,12 +144,7 @@ describe("tool approval controller", () => {
 
     controller.activePrompt?.handleInput?.("\r");
     await expect(result).resolves.toEqual({ type: "continue" });
-    expect(layout.render(80).map(stripAnsi).slice(0, 4)).toEqual([
-      "transcript",
-      "",
-      DIVIDER,
-      "editor",
-    ]);
+    expect(layout.render(80).map(stripAnsi).slice(0, 3)).toEqual(["transcript", DIVIDER, "editor"]);
     expect(tui.getFocus()).toBe(editor);
   });
 
@@ -203,12 +198,7 @@ describe("tool approval controller", () => {
 
     controller.activePrompt?.handleInput?.("\r");
     await expect(result).resolves.toEqual({ type: "continue" });
-    expect(layout.render(80).map(stripAnsi).slice(0, 4)).toEqual([
-      "transcript",
-      "",
-      DIVIDER,
-      "editor",
-    ]);
+    expect(layout.render(80).map(stripAnsi).slice(0, 3)).toEqual(["transcript", DIVIDER, "editor"]);
   });
 
   test("resolves MCP provenance for the approval component", async () => {

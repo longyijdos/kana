@@ -19,7 +19,7 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 
 ## App 与 Agent 事件
 
-`KanaTuiApp` 订阅 `ConversationRuntime`，持有累计模型用量和可见运行状态，并把 Agent 事件映射交给 `AgentEventRenderer`。输入排序与投递由[对话运行时](conversation-runtime.zh-CN.md)定义；本文只负责其可见投影。Transcript 会在任意两个输出块之间插入一行普通空行，每个 block 只管理内部间距；同一助手消息含多个有序可见部分时，`AssistantMessageBlock` 也使用相同间距。聊天记录里的用户消息与草稿采用同样的样式：细横线分隔（`─`，其中编辑器复用 Layout 顶部分隔线）、浅灰正文和蓝色 `❯ ` 前缀，续行与正文对齐。正文行没有左右边框，也不补齐行尾空格，方便在终端选中并复制多行文本。到期 wake 显示为 `Scheduled wake: …` 而不是人工输入，成功结果则显示为把延迟和提醒压到一行 target 的紧凑工具块：
+`KanaTuiApp` 订阅 `ConversationRuntime`，持有累计模型用量和可见运行状态，并把 Agent 事件映射交给 `AgentEventRenderer`。输入排序与投递由[对话运行时](conversation-runtime.zh-CN.md)定义；本文只负责其可见投影。Transcript 会在任意两个输出块之间插入一行普通空行，每个 block 只管理内部间距；同一助手消息含多个有序可见部分时，`AssistantMessageBlock` 也使用相同间距。聊天记录里的用户消息不带上下横线，使用加粗正文与加粗主题色 `❯ ` 前缀、续行与正文对齐；草稿输入区则夹在 Layout 顶部分隔线 `─` 与自身底线 `─` 之间，发送瞬间正文行会精确原地定格、不发生跳行。正文行没有左右边框，也不补齐行尾空格，方便在终端选中并复制多行文本。到期 wake 显示为 `Scheduled wake: …` 而不是人工输入，成功结果则显示为把延迟和提醒压到一行 target 的紧凑工具块：
 
 | Agent 事件 | TUI 行为 |
 | --- | --- |
