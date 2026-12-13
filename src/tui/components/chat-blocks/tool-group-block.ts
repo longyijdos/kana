@@ -20,6 +20,7 @@ import {
 } from "../../tools";
 import { META_SEPARATOR } from "../chrome";
 import { AssistantMessageBlock } from "./assistant-message-block";
+import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
 import { ToolPreparationBlock } from "./tool-preparation-block";
 import type { Transcript } from "./transcript";
@@ -40,35 +41,46 @@ const TAIL_RECENT_COUNT = 2;
 const MAX_DETAIL_PREVIEW_LINES = 3;
 const MAX_CLUSTER_SAMPLES = 3;
 
-type ToolCategory = "read" | "search" | "edit" | "command" | "code" | "other";
+type ToolCategory =
+  | "read"
+  | "search"
+  | "edit"
+  | "command"
+  | "code"
+  | "webSearch"
+  | "webPage"
+  | "other";
+
+type ToolGroupItem = ToolCallBlock | HostedToolBlock;
 
 type GroupEntry =
-  | { readonly kind: "single"; readonly block: ToolCallBlock }
+  | { readonly kind: "local"; readonly block: ToolCallBlock }
+  | { readonly kind: "hosted"; readonly block: HostedToolBlock }
   | { readonly kind: "cluster"; readonly blocks: readonly ToolCallBlock[] };
 
 export class ToolGroupBlock implements Component {
-  private readonly blocks: ToolCallBlock[] = [];
+  private readonly items: ToolGroupItem[] = [];
 
-  constructor(initialBlocks: readonly ToolCallBlock[] = []) {
-    this.blocks.push(...initialBlocks);
+  constructor(initialItems: readonly ToolGroupItem[] = []) {
+    this.items.push(...initialItems);
   }
 
-  addBlock(block: ToolCallBlock): void {
-    this.blocks.push(block);
+  addBlock(item: ToolGroupItem): void {
+    this.items.push(item);
   }
 
-  getBlocks(): readonly ToolCallBlock[] {
-    return this.blocks;
+  getToolCallBlocks(): ToolCallBlock[] {
+    return this.items.filter((item): item is ToolCallBlock => item instanceof ToolCallBlock);
   }
 
   invalidate(): void {
-    for (const block of this.blocks) {
-      block.invalidate();
+    for (const item of this.items) {
+      item.invalidate();
     }
   }
 
-  render(width: number, _availableHeight?: number): string[] {
-    const entries = buildGroupEntries(this.blocks);
+  render(width: number, availableHeight?: number): string[] {
+    const entries = buildGroupEntries(this.items);
     if (entries.length === 0) {
       return [];
     }
@@ -93,8 +105,10 @@ export class ToolGroupBlock implements Component {
       flushHidden();
       if (entry.kind === "cluster") {
         lines.push(renderClusterLine(entry.blocks, width));
+      } else if (entry.kind === "hosted") {
+        lines.push(...entry.block.render(width, availableHeight));
       } else {
-        lines.push(...renderSingleEntry(entry.block, width));
+        lines.push(...renderSingleLocalEntry(entry.block, width));
       }
     }
     flushHidden();
@@ -109,14 +123,25 @@ export function collectTranscriptToolBlocks(transcript: Transcript): ToolCallBlo
     if (child instanceof ToolCallBlock) {
       collected.push(child);
     } else if (child instanceof ToolGroupBlock) {
-      collected.push(...child.getBlocks());
+      collected.push(...child.getToolCallBlocks());
     }
   }
   return collected;
 }
 
+export function appendToolGroupItem(transcript: Transcript, item: ToolGroupItem): ToolGroupBlock {
+  const existing = findAppendableToolGroup(transcript);
+  if (existing) {
+    existing.addBlock(item);
+    return existing;
+  }
+  const created = new ToolGroupBlock([item]);
+  transcript.addChild(created);
+  return created;
+}
+
 // Skips trailing empty assistant placeholders and active preparation markers
-// so back-to-back tool turns collapse into one contiguous group.
+// so back-to-back local and hosted tool turns collapse into one group.
 export function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undefined {
   for (let index = transcript.children.length - 1; index >= 0; index -= 1) {
     const child = transcript.children[index];
@@ -131,7 +156,7 @@ export function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock 
   return undefined;
 }
 
-function buildGroupEntries(blocks: readonly ToolCallBlock[]): GroupEntry[] {
+function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
   const entries: GroupEntry[] = [];
   let explorationRun: ToolCallBlock[] = [];
 
@@ -140,27 +165,33 @@ function buildGroupEntries(blocks: readonly ToolCallBlock[]): GroupEntry[] {
       return;
     }
     if (explorationRun.length === 1) {
-      entries.push({ kind: "single", block: explorationRun[0]! });
+      entries.push({ kind: "local", block: explorationRun[0]! });
     } else {
       entries.push({ kind: "cluster", blocks: explorationRun });
     }
     explorationRun = [];
   };
 
-  for (const block of blocks) {
-    // Completed todo updates are reflected in the pinned live checklist, so
-    // they stay inspectable via /tools without taking transcript lines.
-    if (block.toolName === "todo_write" && block.state === "done") {
+  for (const item of items) {
+    if (item instanceof HostedToolBlock) {
+      flushExploration();
+      entries.push({ kind: "hosted", block: item });
       continue;
     }
 
-    if (block.state === "done" && EXPLORATION_TOOLS.has(block.toolName)) {
-      explorationRun.push(block);
+    // Completed todo updates are reflected in the pinned live checklist, so
+    // they stay inspectable via /tools without taking transcript lines.
+    if (item.toolName === "todo_write" && item.state === "done") {
+      continue;
+    }
+
+    if (item.state === "done" && EXPLORATION_TOOLS.has(item.toolName)) {
+      explorationRun.push(item);
       continue;
     }
 
     flushExploration();
-    entries.push({ kind: "single", block });
+    entries.push({ kind: "local", block: item });
   }
   flushExploration();
 
@@ -172,7 +203,7 @@ function selectVisibleEntryIndices(entries: readonly GroupEntry[]): Set<number> 
   const settledIndices: number[] = [];
 
   for (const [index, entry] of entries.entries()) {
-    if (entry.kind === "single" && entry.block.state === "running") {
+    if (isEntryActive(entry)) {
       visible.add(index);
     } else {
       settledIndices.push(index);
@@ -197,7 +228,17 @@ function selectVisibleEntryIndices(entries: readonly GroupEntry[]): Set<number> 
   return visible;
 }
 
-function renderSingleEntry(block: ToolCallBlock, width: number): string[] {
+function isEntryActive(entry: GroupEntry): boolean {
+  if (entry.kind === "local") {
+    return entry.block.state === "running";
+  }
+  if (entry.kind === "hosted") {
+    return entry.block.hostedContent.status === "in_progress";
+  }
+  return false;
+}
+
+function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
   const state = block.state;
   const elapsedSeconds = block.liveElapsedSeconds;
   const title = formatToolTranscriptTitle(
@@ -415,7 +456,7 @@ function extractSampleLabel(block: ToolCallBlock): string | undefined {
 }
 
 function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: number): string {
-  const blocks = hiddenEntries.flatMap((entry) =>
+  const items: ToolGroupItem[] = hiddenEntries.flatMap<ToolGroupItem>((entry) =>
     entry.kind === "cluster" ? entry.blocks : [entry.block],
   );
   const counts: Record<ToolCategory, number> = {
@@ -424,27 +465,34 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     edit: 0,
     command: 0,
     code: 0,
+    webSearch: 0,
+    webPage: 0,
     other: 0,
   };
   let totalActions = 0;
   let failedCount = 0;
 
-  for (const block of blocks) {
-    if (block.state === "failed") {
+  for (const item of items) {
+    if (item instanceof HostedToolBlock) {
+      counts[classifyHostedTool(item)] += 1;
+      totalActions += 1;
+      continue;
+    }
+    if (item.state === "failed") {
       failedCount += 1;
     }
     if (
-      block.toolName === "run_code" &&
-      isRunCodeResult(block.resultSnapshot) &&
-      block.resultSnapshot.calls.length > 0
+      item.toolName === "run_code" &&
+      isRunCodeResult(item.resultSnapshot) &&
+      item.resultSnapshot.calls.length > 0
     ) {
-      for (const call of block.resultSnapshot.calls) {
+      for (const call of item.resultSnapshot.calls) {
         counts[classifyTool(call.name)] += 1;
         totalActions += 1;
       }
       continue;
     }
-    counts[classifyTool(block.toolName)] += 1;
+    counts[classifyTool(item.toolName)] += 1;
     totalActions += 1;
   }
 
@@ -453,6 +501,10 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     counts.search > 0
       ? `${counts.search} ${counts.search === 1 ? "search" : "searches"}`
       : undefined,
+    counts.webSearch > 0
+      ? `${counts.webSearch} ${counts.webSearch === 1 ? "web search" : "web searches"}`
+      : undefined,
+    counts.webPage > 0 ? `${counts.webPage} ${counts.webPage === 1 ? "page" : "pages"}` : undefined,
     counts.edit > 0 ? `${counts.edit} ${counts.edit === 1 ? "edit" : "edits"}` : undefined,
     counts.command > 0
       ? `${counts.command} ${counts.command === 1 ? "command" : "commands"}`
@@ -470,6 +522,14 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     `${color(`… ${countLabel}${detail}`, tuiTheme.textMuted)}${failedSuffix}`,
     width,
   );
+}
+
+function classifyHostedTool(block: HostedToolBlock): ToolCategory {
+  const content = block.hostedContent;
+  if (content.name !== "web_search") {
+    return "other";
+  }
+  return content.action?.type === "open_page" ? "webPage" : "webSearch";
 }
 
 function classifyTool(toolName: string): ToolCategory {

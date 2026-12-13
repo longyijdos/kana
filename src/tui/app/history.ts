@@ -2,10 +2,10 @@ import type { AssistantMessage, Message, ToolCallContent } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
 import {
   AssistantMessageBlock,
-  findAppendableToolGroup,
+  appendToolGroupItem,
+  HostedToolBlock,
   TextBlock,
   ToolCallBlock,
-  ToolGroupBlock,
   type Transcript,
   UserMessageBlock,
 } from "../components";
@@ -110,12 +110,14 @@ function addAssistantMessage(
   toolCalls: Map<string, ToolCallContent>,
   options: { hyperlinks?: boolean; renderLatex?: boolean; renderMermaid?: boolean },
 ): void {
-  const block = new AssistantMessageBlock(Date.now, options);
-  block.update(message);
-  transcript.addChild(block);
-
   for (const content of message.content) {
-    if (content.type === "tool_call") {
+    if (content.type === "text" && content.text.trim()) {
+      const block = new AssistantMessageBlock(Date.now, options);
+      block.update({ ...message, content: [content] });
+      transcript.addChild(block);
+    } else if (content.type === "hosted_tool") {
+      appendToolGroupItem(transcript, new HostedToolBlock(content));
+    } else if (content.type === "tool_call") {
       toolCalls.set(content.id, content);
     }
   }
@@ -147,12 +149,7 @@ function addToolResult(
     message.durationMs,
     message.cancelled,
   );
-  const group = findAppendableToolGroup(transcript);
-  if (group) {
-    group.addBlock(block);
-  } else {
-    transcript.addChild(new ToolGroupBlock([block]));
-  }
+  appendToolGroupItem(transcript, block);
 }
 
 export function formatContextCompaction(beforeTokens: number, afterTokens: number): string {

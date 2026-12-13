@@ -3,6 +3,7 @@ import {
   AssistantMessageBlock,
   collectTranscriptToolBlocks,
   findAppendableToolGroup,
+  HostedToolBlock,
   ToolCallBlock,
   ToolGroupBlock,
   Transcript,
@@ -178,6 +179,57 @@ describe("ToolGroupBlock", () => {
     transcript.addChild(visibleAssistant);
 
     expect(findAppendableToolGroup(transcript)).toBeUndefined();
+  });
+
+  test("unifies interleaved hosted web actions and local tools in one collapsible group", () => {
+    const transcript = new Transcript();
+    const localEdit = completed(
+      "edit",
+      { path: "src/app.ts", edits: [{ oldText: "a", newText: "b" }] },
+      {},
+      false,
+      14,
+    );
+    const localShell = completed("shell", { command: "bun test" }, { exitCode: 0 }, false, 120);
+    const group = new ToolGroupBlock([
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ws-1",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "bun test timeout" },
+      }),
+      completed("read", { path: "src/app.ts" }, { path: "src/app.ts" }, false, 4),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ws-2",
+        name: "web_search",
+        status: "completed",
+        action: { type: "open_page", url: "https://bun.sh/docs/test" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ws-3",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "bun mock timer" },
+      }),
+      localEdit,
+      localShell,
+    ]);
+    transcript.addChild(group);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Searched the web · bun test timeout",
+      "… 3 more actions (1 read, 1 web search, 1 page)",
+      "◆ Edited src/app.ts (+1 -1) · 14 ms",
+      "◆ Ran bun test · 120 ms",
+    ]);
+    expect(collectTranscriptToolBlocks(transcript)).toEqual([
+      expect.objectContaining({ toolName: "read" }),
+      localEdit,
+      localShell,
+    ]);
   });
 });
 

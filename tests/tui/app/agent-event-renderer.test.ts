@@ -522,6 +522,43 @@ describe("AgentEventRenderer", () => {
     expect(transcript.children).toHaveLength(1);
     expect(stripAnsi(transcript.render(100).join("\n"))).toContain("◆ Searching the web");
 
+    renderer.handle({
+      type: "message_end",
+      message: {
+        ...searchingMessage,
+        stopReason: "toolUse",
+        content: [
+          {
+            type: "hosted_tool",
+            id: "web-search-1",
+            name: "web_search",
+            status: "completed",
+            action: { type: "search", query: "kana tui" },
+          },
+          {
+            type: "tool_call",
+            id: "call-local-read",
+            name: "read",
+            args: { path: "src/app.ts" },
+          },
+        ],
+      },
+    });
+    renderer.handle({
+      type: "tool_execution_start",
+      toolCallId: "call-local-read",
+      toolName: "read",
+      args: { path: "src/app.ts" },
+    });
+    renderer.handle(toolEnd("call-local-read", "read", false));
+
+    expect(transcript.children).toHaveLength(1);
+    expect(transcript.render(100).map(stripAnsi)).toEqual([
+      "◆ Searched the web · kana tui",
+      "◆ Read src/app.ts",
+    ]);
+    expect(collectTranscriptToolBlocks(transcript)).toHaveLength(1);
+
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 

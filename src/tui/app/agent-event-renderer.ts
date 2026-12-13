@@ -3,6 +3,8 @@ import type { AssistantMessage } from "@/core";
 import type { KanaTodoStateChange } from "@/kana";
 import {
   AssistantMessageBlock,
+  appendToolGroupItem,
+  HostedToolBlock,
   type StatusLineState,
   TextBlock,
   type Transcript,
@@ -35,6 +37,9 @@ export class AgentEventRenderer {
   private readonly toolCallBlocks: ToolCallBlocks;
   private readonly textPresenter: StreamingTextPresenter;
   private streamingAssistant?: AssistantMessageBlock;
+  private readonly assistantTextBlocks = new Map<number, AssistantMessageBlock>();
+  private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
+  private hasEmittedHostedInMessage = false;
   private assistantStarted = false;
   private activityTimer?: ReturnType<typeof setInterval>;
   private readonly activeTools = new Map<string, string>();
@@ -44,13 +49,17 @@ export class AgentEventRenderer {
     this.toolCallBlocks = new ToolCallBlocks(options.transcript);
     this.textPresenter = new StreamingTextPresenter({
       onUpdate: (message, complete) => {
-        this.streamingAssistant?.update(message, { complete });
+        this.renderAssistantMessage(message, complete);
       },
       onSettled: () => {
         // Provider abort snapshots can leave hosted tools in progress. Stop
-        // child activity timers before releasing the last mutable block reference.
+        // activity timers before releasing the last mutable block references.
         this.streamingAssistant?.stopActivityTimers();
+        this.stopHostedToolTimers();
         this.streamingAssistant = undefined;
+        this.assistantTextBlocks.clear();
+        this.hostedToolBlocks.clear();
+        this.hasEmittedHostedInMessage = false;
         this.assistantStarted = false;
       },
       requestRender: () => this.options.tui.requestRender(),
@@ -77,7 +86,11 @@ export class AgentEventRenderer {
     this.discardPendingAssistant();
     this.stopActivityTimer();
     this.streamingAssistant?.stopActivityTimers();
+    this.stopHostedToolTimers();
     this.streamingAssistant = undefined;
+    this.assistantTextBlocks.clear();
+    this.hostedToolBlocks.clear();
+    this.hasEmittedHostedInMessage = false;
     this.assistantStarted = false;
     this.toolCallBlocks.clear();
     this.activeTools.clear();
@@ -228,7 +241,7 @@ export class AgentEventRenderer {
   private updateActivityTimer(): void {
     const hasActiveActivity =
       this.streamingAssistant?.isWorking() === true ||
-      this.streamingAssistant?.hasActiveHostedTools() === true ||
+      this.hasActiveHostedTools() ||
       this.toolCallBlocks.hasActiveTimers();
 
     if (hasActiveActivity && !this.activityTimer) {
@@ -240,20 +253,96 @@ export class AgentEventRenderer {
 
   private stopActiveTimers(): void {
     this.streamingAssistant?.stopActivityTimers();
+    this.stopHostedToolTimers();
     this.toolCallBlocks.stopTimers();
     this.stopActivityTimer();
   }
 
   private beginWorking(): void {
     if (!this.streamingAssistant) {
-      this.streamingAssistant = new AssistantMessageBlock(Date.now, {
-        hyperlinks: this.options.hyperlinks,
-        renderLatex: this.options.renderLatex,
-        renderMermaid: this.options.renderMermaid,
-      });
+      this.streamingAssistant = this.createAssistantBlock();
       this.options.transcript.addChild(this.streamingAssistant);
     }
     this.streamingAssistant.showWorking(true);
+  }
+
+  private createAssistantBlock(): AssistantMessageBlock {
+    return new AssistantMessageBlock(Date.now, {
+      hyperlinks: this.options.hyperlinks,
+      renderLatex: this.options.renderLatex,
+      renderMermaid: this.options.renderMermaid,
+    });
+  }
+
+  private renderAssistantMessage(message: AssistantMessage, complete: boolean): void {
+    for (const [index, content] of message.content.entries()) {
+      if (content.type === "hosted_tool") {
+        let block = this.hostedToolBlocks.get(content.id);
+        if (block) {
+          block.update(content);
+        } else {
+          this.removeUnusedWorkingPlaceholder();
+          block = new HostedToolBlock(content, Date.now);
+          this.hostedToolBlocks.set(content.id, block);
+          appendToolGroupItem(this.options.transcript, block);
+          this.hasEmittedHostedInMessage = true;
+        }
+        continue;
+      }
+
+      if (content.type === "text" && content.text.trim()) {
+        let block = this.assistantTextBlocks.get(index);
+        if (!block) {
+          if (
+            !this.hasEmittedHostedInMessage &&
+            this.streamingAssistant &&
+            !this.isAssignedTextBlock(this.streamingAssistant)
+          ) {
+            block = this.streamingAssistant;
+          } else {
+            this.removeUnusedWorkingPlaceholder();
+            block = this.createAssistantBlock();
+            this.options.transcript.addChild(block);
+          }
+          this.assistantTextBlocks.set(index, block);
+        }
+        const segmentComplete = complete || index < message.content.length - 1;
+        block.update({ ...message, content: [content] }, { complete: segmentComplete });
+      }
+    }
+  }
+
+  private removeUnusedWorkingPlaceholder(): void {
+    if (!this.streamingAssistant || this.isAssignedTextBlock(this.streamingAssistant)) {
+      return;
+    }
+    this.streamingAssistant.stopActivityTimers();
+    this.options.transcript.removeChild(this.streamingAssistant);
+    this.streamingAssistant = undefined;
+  }
+
+  private isAssignedTextBlock(candidate: AssistantMessageBlock): boolean {
+    for (const block of this.assistantTextBlocks.values()) {
+      if (block === candidate) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hasActiveHostedTools(): boolean {
+    for (const block of this.hostedToolBlocks.values()) {
+      if (block.hasActiveTimer()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private stopHostedToolTimers(): void {
+    for (const block of this.hostedToolBlocks.values()) {
+      block.stopTimer();
+    }
   }
 
   private discardPendingAssistant(): void {

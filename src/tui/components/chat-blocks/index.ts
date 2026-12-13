@@ -5,6 +5,7 @@ export { TextBlock } from "./text-block";
 export { TodoChecklistBlock } from "./todo-checklist-block";
 export { ToolCallBlock } from "./tool-call-block";
 export {
+  appendToolGroupItem,
   collectTranscriptToolBlocks,
   findAppendableToolGroup,
   ToolGroupBlock,

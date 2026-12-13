@@ -4,6 +4,7 @@ export {
 } from "./background-job-manager";
 export {
   AssistantMessageBlock,
+  appendToolGroupItem,
   collectTranscriptToolBlocks,
   findAppendableToolGroup,
   HostedToolBlock,
