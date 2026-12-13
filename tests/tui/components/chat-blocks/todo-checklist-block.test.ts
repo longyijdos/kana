@@ -44,13 +44,13 @@ describe("TodoChecklistBlock", () => {
     ]);
   });
 
-  test("collapses to one line when every item is completed", () => {
+  test("hides automatically when every item is completed", () => {
     const block = new TodoChecklistBlock([
       { content: "First step", status: "completed" },
       { content: "Second step", status: "completed" },
     ]);
 
-    expect(block.render(80).map(stripAnsi)).toEqual(["✓ Plan · 2/2 completed"]);
+    expect(block.render(80)).toEqual([]);
   });
 
   test("adapts to constrained height budgets by collapsing to one row or hiding", () => {

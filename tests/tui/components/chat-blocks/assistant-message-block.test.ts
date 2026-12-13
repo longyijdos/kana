@@ -25,7 +25,7 @@ describe("assistant message block", () => {
     expect(rendered).toContain(color("hello", tuiTheme.text));
   });
 
-  test("renders hosted web actions separately with blank rows before following text", () => {
+  test("renders consecutive hosted web actions as compact single rows before following text", () => {
     const block = new AssistantMessageBlock();
 
     block.update({
@@ -61,13 +61,70 @@ describe("assistant message block", () => {
     });
 
     expect(block.render(100).map(stripAnsi)).toEqual([
-      "◆ Searched the web",
-      "  └ current release",
-      "",
-      "◆ Opened a web page",
-      "  └ example.com/releases",
+      "◆ Searched the web · current release",
+      "◆ Opened a web page · example.com/releases",
       "",
       "Final answer with citation (https://example.com/releases).",
+    ]);
+  });
+
+  test("collapses long runs of consecutive hosted web actions into one summary row", () => {
+    const block = new AssistantMessageBlock();
+
+    block.update({
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [
+        {
+          type: "hosted_tool",
+          id: "ws-1",
+          name: "web_search",
+          status: "completed",
+          action: { type: "search", query: "first query" },
+        },
+        {
+          type: "hosted_tool",
+          id: "ws-2",
+          name: "web_search",
+          status: "completed",
+          action: { type: "search", query: "second query" },
+        },
+        {
+          type: "hosted_tool",
+          id: "ws-3",
+          name: "web_search",
+          status: "completed",
+          action: { type: "open_page", url: "https://example.com/a" },
+        },
+        {
+          type: "hosted_tool",
+          id: "ws-4",
+          name: "web_search",
+          status: "completed",
+          action: { type: "open_page", url: "https://example.com/b" },
+        },
+        {
+          type: "hosted_tool",
+          id: "ws-5",
+          name: "web_search",
+          status: "completed",
+          action: { type: "search", query: "last query" },
+        },
+        {
+          type: "hosted_tool",
+          id: "ws-6",
+          name: "web_search",
+          status: "in_progress",
+        },
+      ],
+    });
+
+    expect(block.render(100).map(stripAnsi)).toEqual([
+      "◆ Searched the web · first query",
+      "… 2 more web actions (1 search, 1 page)",
+      "◆ Opened a web page · example.com/b",
+      "◆ Searched the web · last query",
+      "◆ Searching the web (0s) (Esc to abort)",
     ]);
   });
 

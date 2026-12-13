@@ -11,6 +11,7 @@ import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import { formatToolTargetLine } from "../../tools";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
+import { META_SEPARATOR } from "../chrome";
 
 export class HostedToolBlock implements Component {
   private readonly timer: ElapsedTimer;
@@ -39,6 +40,10 @@ export class HostedToolBlock implements Component {
       this.timer.start();
     }
     this.invalidate();
+  }
+
+  get hostedContent(): HostedToolContent {
+    return this.content;
   }
 
   hasActiveTimer(): boolean {
@@ -78,23 +83,29 @@ export class HostedToolBlock implements Component {
         : inProgress
           ? tuiTheme.warning
           : tuiTheme.success;
-    const activity = `${title.activity}${elapsedSeconds === undefined ? "" : ` (${elapsedSeconds}s)`}`;
-    const hint = inProgress && this.timer.active ? color(" (Esc to abort)", tuiTheme.command) : "";
-    const lines = [truncateToWidth(`${bold(color(`◆ ${activity}`, titleColor))}${hint}`, width)];
-    const prefix = "  └ ";
+    const elapsedText = elapsedSeconds === undefined ? "" : ` (${elapsedSeconds}s)`;
+    const prefix = bold(color(`◆ ${title.activity}`, titleColor));
+    const suffix = `${bold(color(elapsedText, titleColor))}${
+      inProgress && this.timer.active ? color(" (Esc to abort)", tuiTheme.command) : ""
+    }`;
 
+    let line: string;
     if (title.target) {
-      // The target stays a single transcript row: horizontally truncated
-      // instead of wrapping into arbitrarily many rows.
-      lines.push(
-        `${color(prefix, tuiTheme.border)}${color(
-          formatToolTargetLine(title.target, width - visibleWidth(prefix)),
-          tuiTheme.textSecondary,
-        )}`,
+      const separator = color(META_SEPARATOR, tuiTheme.textMuted);
+      const targetBudget = Math.max(
+        1,
+        width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(suffix),
       );
+      const renderedTarget = color(
+        formatToolTargetLine(title.target, targetBudget),
+        tuiTheme.textSecondary,
+      );
+      line = truncateToWidth(`${prefix}${separator}${renderedTarget}${suffix}`, width);
+    } else {
+      line = truncateToWidth(`${prefix}${suffix}`, width);
     }
 
-    const rendered = lines.map((line) => truncateToWidth(line, width));
+    const rendered = [line];
     this.cachedWidth = width;
     this.cachedVersion = this.renderVersion;
     this.cachedElapsedSeconds = elapsedSeconds;

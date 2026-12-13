@@ -61,15 +61,7 @@ function renderChecklist(
 
   const counts = countKanaTodos(items);
   if (counts.completed === items.length) {
-    return [
-      truncateToWidth(
-        `${color("✓", tuiTheme.success)} ${bold(color("Plan", tuiTheme.textSecondary))}${color(
-          `${META_SEPARATOR}${counts.completed}/${items.length} completed`,
-          tuiTheme.textMuted,
-        )}`,
-        width,
-      ),
-    ];
+    return [];
   }
 
   if (availableHeight === 1) {
