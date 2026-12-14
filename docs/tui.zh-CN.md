@@ -24,13 +24,14 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 | Agent 事件 | TUI 行为 |
 | --- | --- |
 | `turn_start` | 在当前 `ToolGroupBlock` 底部开启或延续紧贴输入框上方的 `Working` 计时行，让思考、等待模型、流式工具准备与连续多轮工具执行共用一段回复前计时，不再反复插删临时块。 |
+| `model_retry_start` / `model_retry_end` | 原地将当前 `Working` 活动行切换为带简短原因的实时重试倒计时（`Retrying <attempt>/<max> in <delay> · <reason>`），不新增 transcript 条目；下一次请求发出时自动恢复为 `Working`。 |
 | `message_start` / `message_update` / `message_end` | 按供应商顺序创建、更新并完成可见助手块（Markdown 正文使用 `AssistantMessageBlock`，provider-hosted 动作归入 `ToolGroupBlock`）。Core thinking 与本地工具流式参数保持当前 `Working` 持续计时；一旦开始输出可见正文，该行原地定格为 `Worked for …`，正文之后若再发起工具调用则开启新的一段工作计时。 |
 | `tool_execution_start` | 将对应的单工具块追加到当前 `ToolGroupBlock` 的 `Working` 行上方（若中间有可见文本则开启新组），并从零开始记录 running 耗时；并行调用仍按 `toolCallId` 独立维护，并随各自的 start 事件依次出现。 |
 | `tool_execution_update` | 更新 `ToolCallBlock` 上保存的实时部分输出供 `Ctrl+O` 详情查看，同时保持 transcript 工具行恒定单行不抖动。 |
 | `tool_execution_end` | 写入结构化结果并标记成功、失败或取消。用户中止的调用显示为已取消，而不是工具失败。 |
 | `todo_state_changed` | 把完整接受快照关联到对应的实时 `todo_write` 工具块，并同步更新编辑器底部预览区的 `Plan` 清单以及 `/todo` 使用的 session 状态。 |
 | `turn_input` | 先定格前一段进行中的工作块，再在当前 run 的回合边界提交并渲染 Enter 排队的用户消息。 |
-| `agent_end` | 定格当前工作段（`Worked for …`，若在正文开始前中止则原地改为 `Aborted · …`；若在流式回复中途中止则于正文后追加 `Aborted.`）。Provider 报错会直接向 transcript 追加错误详情并保持已定格的 `Worked for …` 不变，`length` / `turn_limit` 也会在 transcript 末尾追加简短终止提示。 |
+| `agent_end` | 无例外地将当前进行中的 `Working` 行原地定格为 `Worked for …`，随后在非正常结束时统一追加一条红色终态提示（`Aborted.`、provider 报错信息或 `length` / `turn_limit` 提示）。 |
 
 实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又在主屏可见视口内保持高度稳定：相邻的只读探索调用原地聚合成单行摘要（从进行中的 warning 样式原地切换为完成的 success 样式，不增删行），进行中的工具调用始终保持单行（运行满 1 秒后露出耗时与 `Ctrl+O` 提示，避免快速命令因部分输出展开再收起而闪烁），已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，近期失败调用直接展示精简报错（`run_code` 优先展示 `error.message` 而非前置 stdout），超长序列会把中间已结束动作收拢为唯一一行按类计数的 `… N more actions (…)` 汇总，并由尾部槽位原地承接正在运行的调用（展开统计 `run_code` 内部子调用并标红折叠的失败数）。实时运行期间，每段助手正文前的工作活动在 `ToolGroupBlock` 底部展示一行连续计时的 `Working`，正文开始或该段结束时原地定格为 `Worked for …`。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。`todo_write` 调用会在 `ToolGroupBlock` 内显示为紧凑单行，同时当前 session 的未完成待办项会在编辑器状态栏下方的固定高度底部预览区实时渲染为 `Plan` 清单（空间紧张时自动收敛为单行，空列表或全部完成时自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
 

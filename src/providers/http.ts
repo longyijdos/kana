@@ -39,6 +39,7 @@ export type FetchWithRetriesOptions = {
   maxRetries: number;
   fetch?: typeof globalThis.fetch;
   onRetry?: (details: ProviderRetryDetails) => void;
+  onRetryEnd?: (attempt: number) => void;
   isRetryable?: (error: ProviderHttpError) => boolean;
   describeCode?: (code: string | undefined) => string;
   // Runs once on the first 401. Returning a request retries it immediately
@@ -105,8 +106,9 @@ export async function fetchWithRetries(
     const delayMs =
       (failure instanceof ProviderHttpError ? getRetryAfterDelayMs(response) : undefined) ??
       getExponentialBackoffDelayMs(attempt);
+    const nextAttempt = attempt + 1;
     options.onRetry?.({
-      attempt: attempt + 1,
+      attempt: nextAttempt,
       delayMs,
       error: failure,
       errorCode:
@@ -117,6 +119,7 @@ export async function fetchWithRetries(
         : {}),
     });
     await waitForProviderRetry(delayMs, request.signal);
+    options.onRetryEnd?.(nextAttempt);
   }
 }
 

@@ -2,7 +2,12 @@ import { BaseModel, type ModelContext } from "@/core";
 import { isContextWindowFailure, readOpenAIErrorSignals } from "../context-window";
 import { createProviderRequestSignal, fetchWithRetries, joinUrl } from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
-import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
+import {
+  assertOutputLimit,
+  createProviderRetryHooks,
+  streamProviderRequest,
+  toContextWindowError,
+} from "../run";
 import { readSseJson } from "../sse";
 import { buildOpenAICompatibleRequest } from "./request";
 import {
@@ -88,7 +93,7 @@ export class OpenAICompatibleModel extends BaseModel {
             {
               label: LABEL,
               maxRetries: config.maxRetries ?? 0,
-              onRetry: (details) => this.diagnostics.retrying(details),
+              ...createProviderRetryHooks(stream, this.diagnostics, config.maxRetries ?? 0),
             },
           );
           requestSignal.refresh();

@@ -290,6 +290,8 @@ export class HeadlessRunOutputProjector {
         return;
       case "agent_start":
       case "agent_end":
+      case "model_retry_start":
+      case "model_retry_end":
       case "message_start":
       case "turn_input":
         return;

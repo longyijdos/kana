@@ -559,7 +559,9 @@ describe("AgentEventRenderer", () => {
 
       expect(transcript.render(80).map(stripAnsi)).toEqual([
         "◆ Web search stopped",
-        "Aborted · 2s",
+        "Worked for 2s",
+        "",
+        "Aborted.",
       ]);
     } finally {
       dateNow.mockRestore();
@@ -617,6 +619,57 @@ describe("AgentEventRenderer", () => {
       renderer.handle({ type: "agent_end", reason, messages: [] });
 
       expect(transcript.render(80).map(stripAnsi)).toEqual(["Worked for <1s", "", expected]);
+    }
+  });
+
+  test("shows provider retry countdown in place, restores Working, and settles cleanly on abort", () => {
+    let now = 1_000;
+    const dateNow = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
+
+    try {
+      renderer.handle({ type: "turn_start", turn: 1 });
+      expect(transcript.children).toHaveLength(1);
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◉ Working (Esc to abort)"]);
+
+      renderer.handle({
+        type: "model_retry_start",
+        attempt: 1,
+        maxRetries: 5,
+        delayMs: 4_000,
+        reason: "Rate limited (429)",
+      });
+      expect(transcript.children).toHaveLength(1);
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "◉ Retrying 1/5 in 4s · Rate limited (429) (Esc to abort)",
+      ]);
+
+      now = 3_000;
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "◉ Retrying 1/5 in 2s · Rate limited (429) (Esc to abort)",
+      ]);
+
+      now = 5_000;
+      renderer.handle({ type: "model_retry_end", attempt: 1 });
+      expect(transcript.children).toHaveLength(1);
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◉ Working · 4s (Esc to abort)"]);
+
+      renderer.handle({
+        type: "model_retry_start",
+        attempt: 2,
+        maxRetries: 5,
+        delayMs: 8_000,
+        reason: "Service unavailable (503)",
+      });
+      now = 7_000;
+      renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["Worked for 6s", "", "Aborted."]);
+    } finally {
+      dateNow.mockRestore();
     }
   });
 

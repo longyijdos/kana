@@ -353,6 +353,20 @@ async function requestAssistantTurn(
 
   for await (const event of response) {
     switch (event.type) {
+      case "retry_start":
+        await emit({
+          type: "model_retry_start",
+          attempt: event.retry.attempt,
+          maxRetries: event.retry.maxRetries,
+          delayMs: event.retry.delayMs,
+          reason: event.retry.reason,
+        });
+        break;
+
+      case "retry_end":
+        await emit({ type: "model_retry_end", attempt: event.attempt });
+        break;
+
       case "start":
         currentMessage = event.snapshot;
         addedAssistantMessage = true;

@@ -19,7 +19,12 @@ import {
   summarizeEditLineChanges,
 } from "../../tools";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
-import { META_SEPARATOR, renderActivityLine } from "../chrome";
+import {
+  META_SEPARATOR,
+  type RetryActivityState,
+  renderActivityLine,
+  renderRetryActivityLine,
+} from "../chrome";
 import { AssistantMessageBlock } from "./assistant-message-block";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
@@ -52,7 +57,7 @@ type ToolCategory =
   | "other";
 
 type ToolGroupItem = ToolCallBlock | HostedToolBlock;
-type WorkStatus = "none" | "working" | "worked" | "aborted";
+type WorkStatus = "none" | "working" | "worked";
 
 type GroupEntry =
   | { readonly kind: "local"; readonly block: ToolCallBlock }
@@ -62,7 +67,9 @@ type GroupEntry =
 export class ToolGroupBlock implements Component {
   private readonly items: ToolGroupItem[] = [];
   private readonly workTimer: ElapsedTimer;
+  private readonly now: Clock;
   private workStatus: WorkStatus = "none";
+  private retryStatus?: RetryActivityState;
   private groupVersion = 0;
   private cachedWidth?: number;
   private cachedGroupVersion?: number;
@@ -71,6 +78,7 @@ export class ToolGroupBlock implements Component {
 
   constructor(initialItems: readonly ToolGroupItem[] = [], now: Clock = Date.now) {
     this.items.push(...initialItems);
+    this.now = now;
     this.workTimer = new ElapsedTimer(now);
   }
 
@@ -88,21 +96,36 @@ export class ToolGroupBlock implements Component {
     this.clearCache();
   }
 
+  setRetry(retry: {
+    readonly attempt: number;
+    readonly maxRetries: number;
+    readonly delayMs: number;
+    readonly reason: string;
+  }): void {
+    this.retryStatus = {
+      attempt: retry.attempt,
+      maxRetries: retry.maxRetries,
+      retryAtMs: this.now() + Math.max(0, retry.delayMs),
+      reason: retry.reason,
+    };
+    this.clearCache();
+  }
+
+  clearRetry(): void {
+    if (this.retryStatus === undefined) {
+      return;
+    }
+    this.retryStatus = undefined;
+    this.clearCache();
+  }
+
   settleWorked(): void {
     if (this.workStatus !== "working") {
       return;
     }
     this.workTimer.stop();
+    this.retryStatus = undefined;
     this.workStatus = "worked";
-    this.clearCache();
-  }
-
-  settleAborted(): void {
-    if (this.workStatus !== "working") {
-      return;
-    }
-    this.workTimer.stop();
-    this.workStatus = "aborted";
     this.clearCache();
   }
 
@@ -122,12 +145,8 @@ export class ToolGroupBlock implements Component {
     return this.workStatus === "working" && this.workTimer.active;
   }
 
-  get isWorking(): boolean {
-    return this.workStatus === "working";
-  }
-
   get isSettled(): boolean {
-    return this.workStatus === "worked" || this.workStatus === "aborted";
+    return this.workStatus === "worked";
   }
 
   getToolCallBlocks(): ToolCallBlock[] {
@@ -185,6 +204,8 @@ export class ToolGroupBlock implements Component {
           this.workStatus,
           this.workTimer.elapsedSeconds(),
           this.workTimer.active,
+          this.retryStatus,
+          this.now(),
           width,
         ),
       );
@@ -715,22 +736,25 @@ function renderWorkFooter(
   status: Exclude<WorkStatus, "none">,
   elapsedSeconds: number,
   timerActive: boolean,
+  retryStatus: RetryActivityState | undefined,
+  nowMs: number,
   width: number,
 ): string {
   if (status === "working") {
+    const retryLine =
+      timerActive && retryStatus
+        ? renderRetryActivityLine(retryStatus, nowMs, {
+            hint: "Esc to abort",
+            animated: true,
+          })
+        : undefined;
     return truncateToWidth(
-      renderActivityLine("Working", {
-        detail: elapsedSeconds >= 1 ? formatWorkDuration(elapsedSeconds) : undefined,
-        hint: timerActive ? "Esc to abort" : undefined,
-        animated: timerActive,
-      }),
-      width,
-    );
-  }
-
-  if (status === "aborted") {
-    return truncateToWidth(
-      color(`Aborted${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.error),
+      retryLine ??
+        renderActivityLine("Working", {
+          detail: elapsedSeconds >= 1 ? formatWorkDuration(elapsedSeconds) : undefined,
+          hint: timerActive ? "Esc to abort" : undefined,
+          animated: timerActive,
+        }),
       width,
     );
   }

@@ -345,7 +345,7 @@ describe("ToolGroupBlock", () => {
     ]);
   });
 
-  test("renders Working footer below tools and settles in place to Worked or Aborted", () => {
+  test("renders Working footer below tools and settles in place to Worked", () => {
     let now = 0;
     const group = new ToolGroupBlock([], () => now);
     group.startWorking();
@@ -372,12 +372,38 @@ describe("ToolGroupBlock", () => {
 
     group.settleWorked();
     expect(group.render(100).map(stripAnsi)).toEqual(["◆ Ran git status · 18 ms", "Worked for 3s"]);
+  });
 
-    const aborted = new ToolGroupBlock([], () => now);
-    aborted.startWorking();
-    now = 8_000;
-    aborted.settleAborted();
-    expect(aborted.render(100).map(stripAnsi)).toEqual(["Aborted · 5s"]);
+  test("renders live retry countdown in place and restores Working when cleared or elapsed", () => {
+    let now = 1_000;
+    const group = new ToolGroupBlock([], () => now);
+    group.startWorking();
+
+    group.setRetry({
+      attempt: 2,
+      maxRetries: 5,
+      delayMs: 8_000,
+      reason: "Rate limited (429)",
+    });
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◉ Retrying 2/5 in 8s · Rate limited (429) (Esc to abort)",
+    ]);
+
+    now = 4_200;
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◉ Retrying 2/5 in 5s · Rate limited (429) (Esc to abort)",
+    ]);
+
+    now = 8_600;
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◉ Retrying 2/5 in <1s · Rate limited (429) (Esc to abort)",
+    ]);
+
+    group.clearRetry();
+    expect(group.render(100).map(stripAnsi)).toEqual(["◉ Working · 7s (Esc to abort)"]);
+
+    group.settleWorked();
+    expect(group.render(100).map(stripAnsi)).toEqual(["Worked for 7s"]);
   });
 
   test("caches settled render output until width, theme, or child version changes", () => {

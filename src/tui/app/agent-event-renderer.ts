@@ -130,6 +130,12 @@ export class AgentEventRenderer {
         }
         break;
       }
+      case "model_retry_start":
+        this.ensureActiveWorkGroup().setRetry(event);
+        break;
+      case "model_retry_end":
+        this.activeWorkGroup?.clearRetry();
+        break;
       case "message_start":
         this.handleAssistantStart(event.message);
         break;
@@ -178,19 +184,13 @@ export class AgentEventRenderer {
     this.textPresenter.flush();
     if (event.reason === "aborted") {
       this.toolCallBlocks.markPendingCancelled();
-      if (this.activeWorkGroup?.isWorking) {
-        this.activeWorkGroup.settleAborted();
-        this.activeWorkGroup = undefined;
-      } else {
-        this.options.transcript.addChild(new TextBlock("Aborted.", { color: tuiTheme.error }));
-      }
-    } else {
-      this.settleActiveWorkGroup();
     }
-
+    this.settleActiveWorkGroup();
     this.stopActiveTimers();
 
-    if (event.errorMessage !== undefined) {
+    if (event.reason === "aborted") {
+      this.options.transcript.addChild(new TextBlock("Aborted.", { color: tuiTheme.error }));
+    } else if (event.errorMessage !== undefined) {
       this.options.transcript.addChild(
         new TextBlock(stripTerminalControlSequences(event.errorMessage), {
           color: tuiTheme.error,
@@ -215,7 +215,7 @@ export class AgentEventRenderer {
     this.textPresenter.flush();
     this.messageStarted = true;
     this.textPresenter.start(message);
-    this.ensureActiveWorkGroup();
+    this.ensureActiveWorkGroup().clearRetry();
   }
 
   private handleAssistantUpdate(event: Extract<AgentEvent, { type: "message_update" }>): void {

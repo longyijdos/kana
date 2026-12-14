@@ -8,6 +8,7 @@ import {
   ProviderHttpError,
 } from "../../src/providers/http";
 import type { ProviderRetryDetails } from "../../src/providers/lifecycle";
+import { formatProviderRetryReason } from "../../src/providers/run";
 
 describe("shared provider HTTP primitives", () => {
   afterEach(() => {
@@ -87,14 +88,21 @@ describe("shared provider HTTP primitives", () => {
 
     try {
       const retries: ProviderRetryDetails[] = [];
+      const retryEnds: number[] = [];
       const response = await fetchWithRetries(
         `http://127.0.0.1:${server.port}`,
         {},
-        { label: "Test", maxRetries: 1, onRetry: (details) => retries.push(details) },
+        {
+          label: "Test",
+          maxRetries: 1,
+          onRetry: (details) => retries.push(details),
+          onRetryEnd: (attempt) => retryEnds.push(attempt),
+        },
       );
 
       expect(await response.text()).toBe("ok");
       expect(requestCount).toBe(2);
+      expect(retryEnds).toEqual([1]);
       expect(retries).toMatchObject([
         {
           attempt: 1,
@@ -229,5 +237,53 @@ describe("shared provider HTTP primitives", () => {
     );
     expect(long.body).not.toContain("secret-tail");
     expect(long.message).toEndWith(`: ${"x".repeat(512)}…`);
+  });
+
+  test("formats short retry reasons without exposing raw error bodies", () => {
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_HTTP_ERROR", httpStatus: 429 })).toBe(
+      "Rate limited (429)",
+    );
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_HTTP_ERROR", httpStatus: 503 })).toBe(
+      "Service unavailable (503)",
+    );
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_HTTP_ERROR", httpStatus: 500 })).toBe(
+      "Server error (500)",
+    );
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_NETWORK_ERROR" })).toBe(
+      "Connection error",
+    );
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_NETWORK_ERROR", timedOut: true })).toBe(
+      "Connection timed out",
+    );
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR" })).toBe(
+      "Stream interrupted",
+    );
+  });
+
+  test("aborts scheduled retry waits promptly without emitting onRetryEnd", async () => {
+    const controller = new AbortController();
+    const retryEnds: number[] = [];
+    let attempts = 0;
+
+    const error = await fetchWithRetries(
+      "http://127.0.0.1:1",
+      { signal: controller.signal },
+      {
+        label: "Test",
+        maxRetries: 3,
+        fetch: (async () => {
+          attempts += 1;
+          return new Response("busy", { status: 429, headers: { "retry-after": "30" } });
+        }) as unknown as typeof globalThis.fetch,
+        onRetry: () => {
+          queueMicrotask(() => controller.abort(new Error("user cancelled")));
+        },
+        onRetryEnd: (attempt) => retryEnds.push(attempt),
+      },
+    ).catch((caught) => caught);
+
+    expect(attempts).toBe(1);
+    expect(retryEnds).toEqual([]);
+    expect(error).toEqual(new Error("user cancelled"));
   });
 });

@@ -3,7 +3,12 @@ import { isContextWindowFailure, readOpenAIErrorSignals } from "../context-windo
 import { createProviderRequestSignal, fetchWithRetries, joinUrl } from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
 import { ResponsesStreamProcessor, type ResponsesStreamState } from "../responses";
-import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
+import {
+  assertOutputLimit,
+  createProviderRetryHooks,
+  streamProviderRequest,
+  toContextWindowError,
+} from "../run";
 import { readSseJson } from "../sse";
 import { buildOpenAIResponsesRequest, getOpenAIResponsesReplayOwner } from "./request";
 import type { OpenAIResponsesModelConfig } from "./types";
@@ -78,7 +83,7 @@ export class OpenAIResponsesModel extends BaseModel {
             {
               label: LABEL,
               maxRetries: config.maxRetries ?? 0,
-              onRetry: (details) => this.diagnostics.retrying(details),
+              ...createProviderRetryHooks(stream, this.diagnostics, config.maxRetries ?? 0),
             },
           );
           requestSignal.refresh();

@@ -1337,6 +1337,63 @@ describe("runAgentLoop error recovery", () => {
     });
     expect(messages).toEqual(messageEnd ? [messageEnd.message] : []);
   });
+
+  test("forwards provider retry_start and retry_end events to agent listeners", async () => {
+    const model: Model = {
+      metadata: {
+        provider: "test",
+        model: "retry-probe",
+        contextWindow: 128_000,
+        maxOutputTokens: 16_000,
+        supportsParallelToolCalls: false,
+        protocol: null,
+        supportsHostedWebSearch: false,
+        supportsImageInput: false,
+      },
+      stream(): AssistantEventStream {
+        const stream = new AssistantEventStream();
+        queueMicrotask(() => {
+          stream.push({
+            type: "retry_start",
+            retry: {
+              attempt: 1,
+              maxRetries: 3,
+              delayMs: 2_000,
+              reason: "Rate limited (429)",
+            },
+          });
+          stream.push({ type: "retry_end", attempt: 1 });
+          streamTextMessage(stream, "Recovered.");
+        });
+        return stream;
+      },
+      generate(context: ModelContext): Promise<AssistantMessage> {
+        return this.stream(context).result();
+      },
+    };
+
+    const events: AgentEvent[] = [];
+    await runTestLoop(
+      {
+        messages: [{ ...messageIdentityForTest("user"), role: "user", content: "hello" }],
+      },
+      { model },
+      (event) => {
+        events.push(structuredClone(event));
+      },
+    );
+    expect(events).toContainEqual({
+      type: "model_retry_start",
+      attempt: 1,
+      maxRetries: 3,
+      delayMs: 2_000,
+      reason: "Rate limited (429)",
+    });
+    expect(events).toContainEqual({
+      type: "model_retry_end",
+      attempt: 1,
+    });
+  });
 });
 
 function formatEventSequence(events: AgentEvent[]): string[] {

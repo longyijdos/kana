@@ -67,6 +67,30 @@ export function renderActivityLine(
   return `${glyph} ${title}${detail}${hint}`;
 }
 
+export type RetryActivityState = {
+  readonly attempt: number;
+  readonly maxRetries: number;
+  readonly retryAtMs: number;
+  readonly reason: string;
+};
+
+export function renderRetryActivityLine(
+  retry: RetryActivityState,
+  nowMs: number,
+  options: { hint?: string; animated?: boolean } = {},
+): string | undefined {
+  const remainingMs = retry.retryAtMs - nowMs;
+  if (remainingMs <= 0) {
+    return undefined;
+  }
+  const countdown = remainingMs < 1_000 ? "<1s" : `${Math.ceil(remainingMs / 1_000)}s`;
+  return renderActivityLine(`Retrying ${retry.attempt}/${retry.maxRetries} in ${countdown}`, {
+    detail: retry.reason,
+    hint: options.hint,
+    animated: options.animated,
+  });
+}
+
 export function renderFooterHint(parts: readonly string[], width: number): string {
   return truncateToWidth(color(parts.join(META_SEPARATOR), tuiTheme.textMuted), width);
 }
