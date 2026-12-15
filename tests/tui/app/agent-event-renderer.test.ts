@@ -4,6 +4,7 @@ import { AgentEventRenderer } from "../../../src/tui/app/agent-event-renderer";
 import { AppLayout } from "../../../src/tui/app/app-layout";
 import {
   collectTranscriptToolBlocks,
+  TextBlock,
   Transcript as TranscriptComponent,
 } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
@@ -1019,6 +1020,67 @@ describe("AgentEventRenderer", () => {
     expect(new Set(steadyHeights).size).toBe(1);
 
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+  });
+
+  test("keeps Working pinned below out-of-band transcript notices and attaches later tools to it", () => {
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
+
+    try {
+      // Out-of-band error while Working has no tools yet moves Working below it.
+      renderer.handle({ type: "turn_start", turn: 1 });
+      now = 3_000;
+      transcript.addChild(
+        new TextBlock("Memory cannot be opened while running.", { color: tuiTheme.error }),
+      );
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Memory cannot be opened while running.",
+        "",
+        "◉ Working · 3s (Esc to abort)",
+      ]);
+
+      // A tool starts and completes inside that trailing Working group.
+      renderer.handle(toolStart("call-1", "read", { path: "src/a.ts" }));
+      renderer.handle(toolEnd("call-1", "read", false));
+      now = 6_000;
+
+      // Another out-of-band error leaves completed tools above it and moves Working below.
+      transcript.addChild(new TextBlock("Another command unavailable.", { color: tuiTheme.error }));
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Memory cannot be opened while running.",
+        "",
+        "◆ Read src/a.ts",
+        "",
+        "Another command unavailable.",
+        "",
+        "◉ Working · 6s (Esc to abort)",
+      ]);
+
+      // Later tools attach to the trailing group above Working and settle as one duration.
+      renderer.handle(
+        toolStart("call-2", "edit", { path: "src/b.ts", oldText: "a", newText: "b" }),
+      );
+      renderer.handle(toolEnd("call-2", "edit", false));
+      now = 9_000;
+      renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Memory cannot be opened while running.",
+        "",
+        "◆ Read src/a.ts",
+        "",
+        "Another command unavailable.",
+        "",
+        "◆ Edited src/b.ts",
+        "Worked for 9s",
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

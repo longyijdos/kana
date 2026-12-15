@@ -66,7 +66,7 @@ type GroupEntry =
 
 export class ToolGroupBlock implements Component {
   private readonly items: ToolGroupItem[] = [];
-  private readonly workTimer: ElapsedTimer;
+  private workTimer: ElapsedTimer;
   private readonly now: Clock;
   private workStatus: WorkStatus = "none";
   private retryStatus?: RetryActivityState;
@@ -76,10 +76,14 @@ export class ToolGroupBlock implements Component {
   private cachedItemVersions?: number[];
   private cachedLines?: string[];
 
-  constructor(initialItems: readonly ToolGroupItem[] = [], now: Clock = Date.now) {
+  constructor(
+    initialItems: readonly ToolGroupItem[] = [],
+    now: Clock = Date.now,
+    workTimer: ElapsedTimer = new ElapsedTimer(now),
+  ) {
     this.items.push(...initialItems);
     this.now = now;
-    this.workTimer = new ElapsedTimer(now);
+    this.workTimer = workTimer;
   }
 
   addBlock(item: ToolGroupItem): void {
@@ -145,8 +149,29 @@ export class ToolGroupBlock implements Component {
     return this.workStatus === "working" && this.workTimer.active;
   }
 
+  get isWorking(): boolean {
+    return this.workStatus === "working";
+  }
+
+  get isEmpty(): boolean {
+    return this.items.length === 0;
+  }
+
   get isSettled(): boolean {
     return this.workStatus === "worked";
+  }
+
+  // Moves the live Working footer, elapsed timer, and retry state to a fresh
+  // trailing group when an out-of-band notice is inserted after existing tools.
+  detachWorkingToContinuation(): ToolGroupBlock {
+    const continuation = new ToolGroupBlock([], this.now, this.workTimer);
+    continuation.workStatus = this.workStatus;
+    continuation.retryStatus = this.retryStatus;
+    this.workTimer = new ElapsedTimer(this.now);
+    this.workStatus = "none";
+    this.retryStatus = undefined;
+    this.clearCache();
+    return continuation;
   }
 
   getToolCallBlocks(): ToolCallBlock[] {

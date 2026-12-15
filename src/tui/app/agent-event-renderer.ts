@@ -13,7 +13,7 @@ import {
   UserMessageBlock,
 } from "../components";
 import { stripTerminalControlSequences } from "../render";
-import type { Tui } from "../runtime";
+import type { Component, Tui } from "../runtime";
 import { tuiTheme } from "../theme";
 import { type ContextUsageSnapshot, createContextUsageSnapshot } from "../utils/context-usage";
 import {
@@ -46,6 +46,9 @@ export class AgentEventRenderer {
 
   constructor(private readonly options: AgentEventRendererOptions) {
     this.toolCallBlocks = new ToolCallBlocks(options.transcript);
+    options.transcript.setOnChildAdded((child) => {
+      this.handleTranscriptChildAdded(child);
+    });
     this.textPresenter = new StreamingTextPresenter({
       onUpdate: (message, complete) => {
         this.renderAssistantMessage(message, complete);
@@ -382,5 +385,22 @@ export class AgentEventRenderer {
     }
     this.options.transcript.removeChild(this.compactionBlock);
     this.compactionBlock = undefined;
+  }
+
+  private handleTranscriptChildAdded(child: Component): void {
+    const active = this.activeWorkGroup;
+    if (!active || !active.isWorking || child === active) {
+      return;
+    }
+
+    if (active.isEmpty) {
+      this.options.transcript.removeChild(active);
+      this.options.transcript.addChild(active);
+      return;
+    }
+
+    const continuation = active.detachWorkingToContinuation();
+    this.activeWorkGroup = continuation;
+    this.options.transcript.addChild(continuation);
   }
 }
