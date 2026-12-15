@@ -39,6 +39,7 @@ describe("prompt command help", () => {
       "goal",
       "approval",
       "model",
+      "theme",
       "memory",
       "compact",
     ]);

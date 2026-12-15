@@ -2,8 +2,7 @@ import type { Agent } from "@/agent";
 import { addModelUsage, type ModelUsage } from "@/core";
 import type { Editor, StatusLineState } from "../components";
 import { formatInteger } from "../render";
-import { calculateContextUsedPercent } from "../utils/context-usage";
-import type { RunPhase } from "./status-phase";
+import { createContextUsageSnapshot } from "../utils/context-usage";
 
 export type StatusProjectionControllerOptions = {
   editor: Editor;
@@ -30,18 +29,10 @@ export class StatusProjectionController {
     if (refreshContext) {
       this.updateContextUsage();
     }
-    this.options.editor.updateStatus({
-      running: false,
-      activeTool: undefined,
-    });
   }
 
-  update(phase: RunPhase, extra: Partial<StatusLineState> = {}): void {
-    this.options.editor.updateStatus({
-      phase,
-      running: this.runActive,
-      ...extra,
-    });
+  update(extra: Partial<StatusLineState> = {}): void {
+    this.options.editor.updateStatus(extra);
   }
 
   recordUsage(usage: ModelUsage | undefined): void {
@@ -57,7 +48,7 @@ export class StatusProjectionController {
   updateContextUsage(estimatedTokens?: number): void {
     const state = this.options.getAgentState();
     this.options.editor.updateStatus({
-      contextUsedPercent: calculateContextUsedPercent(
+      contextUsage: createContextUsageSnapshot(
         estimatedTokens ?? this.options.estimateContextTokens(),
         state.contextLimit ?? state.model.metadata.contextWindow,
       ),

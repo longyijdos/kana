@@ -227,7 +227,7 @@ describe("Kana TUI shutdown", () => {
       };
 
       app.start();
-      expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("> (Loading...)");
+      expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("❯ (Loading...)");
       handleInput(input);
       await waitFor(() =>
         stripAnsi(internal.transcript.render(80).join("\n")).includes("MCP startup cancelled."),
@@ -525,7 +525,7 @@ describe("Kana TUI shutdown", () => {
       app.start();
       requestExit();
       expect(render()).toContain("Memory is still being organized.");
-      expect(render()).toContain("> Cancel");
+      expect(render()).toContain("› Cancel");
       expect(render()).not.toContain("Wait and quit");
       expect(terminalStopCount).toBe(0);
 

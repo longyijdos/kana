@@ -68,7 +68,7 @@ Untrusted tool and provider text is sanitized before display. Width-sensitive co
 
 ## Markdown
 
-The TUI resolves `[tui].theme` before constructing the application and keeps its semantic palette fixed until exit. `kana-dark` and `kana-light` use paired GitHub Default palettes and matching Shiki syntax themes; selection is explicit because Kana does not detect terminal background appearance. The welcome logo's green pixels remain fixed Kana branding and fall back to visible block characters in uncolored mode; its surrounding panel uses the active theme.
+The TUI resolves `[tui].theme` before constructing the application and can switch themes at runtime through `/theme`. Built-in themes (`kana-dark`, `kana-light`, `kana-moss`, `tokyo-night`, and `rose-pine`) pair semantic palettes with bundled Shiki syntax themes; selection is explicit because Kana does not detect terminal background appearance. The welcome logo keeps Kana's green sprout branding, adjusts brightness between dark and light appearances, and falls back to visible block characters in uncolored mode; its surrounding panel uses the active theme.
 
 Assistant messages and the memory viewer share the lightweight Markdown renderer. It supports headings, lists, quotes, fenced code, selected inline styles, tables, link and image text. HTML and XML-like tags are not interpreted as formatting: tags are kept as visible plain text, so paired tags such as `<think>...</think>` and lone programming text such as `vector<int>` render faithfully. Content inside inline code spans, including values like `</think>`, is always kept literal. Terminal control sequences from untrusted text remain sanitized independently of Markdown parsing.
 
@@ -76,7 +76,7 @@ When enabled and confirmed by terminal capabilities, safe `http:`, `https:`, and
 
 Tables accept optional outer pipes, empty cells, escaped pipes, and alignment. Column widths use visible cells; narrow terminals fall back to vertical key/value records. During streaming, complete rows determine widths while the growing tail is previewed separately, then folded into the final table when the message completes.
 
-The active TUI theme selects the bundled Shiki syntax theme before background preload starts. Fenced code remains plain text until the highlighter is ready.
+The active TUI theme selects the bundled Shiki syntax theme on startup and reloads Shiki when `/theme` switches themes. Fenced code remains plain text until the active syntax theme is ready.
 
 ## LaTeX and Mermaid
 

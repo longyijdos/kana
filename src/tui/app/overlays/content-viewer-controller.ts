@@ -1,4 +1,10 @@
-import { type ContentView, ContentViewer, ToolCallBlock, type Transcript } from "../../components";
+import {
+  type ContentView,
+  ContentViewer,
+  collectTranscriptToolBlocks,
+  type ToolCallBlock,
+  type Transcript,
+} from "../../components";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type ContentViewerControllerOptions = {
@@ -126,9 +132,7 @@ export class ContentViewerController {
 
   // Every ToolCallBlock participates in navigation: not only expandable ones.
   private collectToolBlocks(): ToolCallBlock[] {
-    return this.options.transcript.children.filter(
-      (child): child is ToolCallBlock => child instanceof ToolCallBlock,
-    );
+    return collectTranscriptToolBlocks(this.options.transcript);
   }
 
   private findLatestToolBlock(): ToolCallBlock | undefined {

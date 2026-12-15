@@ -19,6 +19,12 @@ export class Transcript implements Component {
     this.children.length = 0;
   }
 
+  invalidate(): void {
+    for (const child of this.children) {
+      child.invalidate?.();
+    }
+  }
+
   render(width: number, availableHeight?: number): string[] {
     const lines: string[] = [];
     let hasRenderedChild = false;

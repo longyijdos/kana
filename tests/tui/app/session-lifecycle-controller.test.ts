@@ -36,7 +36,6 @@ describe("session lifecycle controller", () => {
       resetAgentEvents: () => events.push("events:reset"),
       clearMcpOAuthBlocks: () => events.push("oauth:clear"),
       updateContextUsage: () => events.push("context:update"),
-      updateStatus: (phase) => events.push(`status:${phase}`),
       showError: () => events.push("error"),
       stop: () => events.push("stop"),
       submitPrompt: async (prompt) => {
@@ -52,7 +51,6 @@ describe("session lifecycle controller", () => {
     expect(events).toEqual([
       "fork:Continue on the fork.",
       "viewer:close",
-      "status:idle",
       "render",
       "submit:Continue on the fork.",
     ]);

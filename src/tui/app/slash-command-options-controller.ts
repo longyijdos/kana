@@ -9,6 +9,7 @@ import { ChoicePrompt, ContentViewer, type Editor, TextPrompt } from "../compone
 import { summarizeText } from "../render";
 import type { Component } from "../runtime";
 import { tuiTheme } from "../theme";
+import type { TuiThemeOption } from "../themes";
 import type { BottomAreaController } from "./bottom-area-controller";
 import type { MemoryScope } from "./memory-compact-controller";
 import type { TuiModelSelection, TuiModelSettings } from "./model-selection";
@@ -27,6 +28,8 @@ export type SlashCommandOptionsControllerOptions = {
   collapseLongPastes?: boolean;
   getModelSettings?: () => TuiModelSettings;
   onModelSelect?: (selection: TuiModelSelection) => void;
+  getThemeSettings?: () => { active: string; available: readonly TuiThemeOption[] };
+  onThemeSelect?: (themeName: string) => void;
   showError?: (error: unknown) => void;
 };
 
@@ -154,6 +157,29 @@ export class SlashCommandOptionsController {
     this.close();
     this.options.editor.clear();
     this.showModelProvider(this.options.getModelSettings().activeProvider);
+    return true;
+  }
+
+  openTheme(): boolean {
+    if (!this.options.getThemeSettings || !this.options.onThemeSelect) {
+      return false;
+    }
+
+    const settings = this.options.getThemeSettings();
+    this.close();
+    this.options.editor.clear();
+    const prompt = new ChoicePrompt<string>({
+      title: "Theme",
+      options: settings.available.map((theme) => ({
+        value: theme.name,
+        label: `${theme.name} · ${theme.source}`,
+      })),
+      defaultValue: settings.active,
+      onSelect: (themeName) => this.finish(prompt, () => this.options.onThemeSelect?.(themeName)),
+      onCancel: () => this.close(),
+    });
+
+    this.show(prompt);
     return true;
   }
 

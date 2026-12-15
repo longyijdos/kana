@@ -34,6 +34,7 @@ test("main transcript and BTW stream independently without persisting BTW", asyn
   const internal = app as unknown as {
     submitPrompt(prompt: string): Promise<void>;
     handleCommand(command: SlashCommand): void;
+    layout: { render(width: number): string[] };
     transcript: Transcript;
     tui: { getFocus(): Component | undefined };
   };
@@ -75,8 +76,6 @@ test("main transcript and BTW stream independently without persisting BTW", asyn
   internal.handleCommand({ type: "command", name: "new", arguments: "", raw: "/new" });
   await waitFor(() => internal.tui.getFocus() !== viewer);
   internal.handleCommand({ type: "command", name: "btw", arguments: "", raw: "/btw" });
-  expect(stripAnsi(internal.transcript.render(80).join("\n"))).toContain(
-    "no previous BTW question",
-  );
+  expect(stripAnsi(internal.layout.render(80).join("\n"))).toContain("no previous BTW question");
   await app.stop();
 });

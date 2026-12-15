@@ -1,8 +1,14 @@
-import { type Color, color, dim, mapLines, truncateToWidth, wrapPlainText } from "../render";
+import { bold, type Color, color, mapLines, truncateToWidth, wrapPlainText } from "../render";
 import type { Component } from "../runtime";
 import { isDown, isEnter, isEscape, isLeft, isPageDown, isPageUp, isRight, isUp } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 export type ChoicePromptOption<T extends string> = {
   value: T;
@@ -26,38 +32,73 @@ export type ChoicePromptOptions<T extends string> = {
 export class ChoicePrompt<T extends string> implements Component {
   private selectedIndex: number;
   private readonly detailViewport = new ListViewport(1);
+  private readonly optionsViewport = new ListViewport(1);
   private detailLength = 0;
+  private detailPaged = false;
+  private optionsPaged = false;
 
   constructor(private readonly options: ChoicePromptOptions<T>) {
     this.selectedIndex = Math.max(
       0,
       options.options.findIndex((option) => option.value === options.defaultValue),
     );
+    this.optionsViewport.moveTo(this.selectedIndex, options.options.length);
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const titleColor = this.options.titleColor ?? tuiTheme.bottomTitle;
-    const selectionColor = this.options.selectionColor ?? tuiTheme.user;
+    const titleColor = this.options.titleColor ?? tuiTheme.heading;
+    const selectionColor = this.options.selectionColor ?? tuiTheme.accent;
     const highlight = this.options.highlight ?? ((line: string) => line);
-    const titleLines = mapLines(this.options.title, (line) => highlight(color(line, titleColor)))
+    const titleLines = mapLines(this.options.title, (line) =>
+      highlight(bold(color(line, titleColor))),
+    )
       .map((line, index, lines) =>
         index === lines.length - 1 && this.options.titleHint
-          ? `${line}${color(` (${this.options.titleHint})`, tuiTheme.shortcutHint)}`
+          ? `${line}${color(` (${this.options.titleHint})`, tuiTheme.command)}`
           : line,
       )
       .map((line) => truncateToWidth(line, width));
     const detailLines = this.options.detail
       ? wrapPlainText(this.options.detail, width).map((line) =>
-          highlight(this.options.dimDetail === false ? line : dim(line)),
+          highlight(this.options.dimDetail === false ? line : color(line, tuiTheme.textMuted)),
         )
       : [];
-    const optionLines = this.options.options.map((option, index) =>
-      truncateToWidth(this.renderOption(option, index, selectionColor), width),
+    const totalOptions = this.options.options.length;
+    const minOptionRows = Math.min(totalOptions, 3);
+    const showFooter =
+      availableHeight === undefined ||
+      availableHeight >= titleLines.length + minOptionRows + (detailLines.length > 0 ? 2 : 1);
+    const detail = this.renderDetail(
+      detailLines,
+      availableHeight,
+      titleLines.length + minOptionRows + (showFooter ? 1 : 0),
     );
+    this.detailPaged = detail.paged;
+    const optionBudget =
+      availableHeight === undefined
+        ? undefined
+        : Math.max(
+            1,
+            availableHeight - titleLines.length - detail.lines.length - (showFooter ? 1 : 0),
+          );
+    const optionsView = this.renderOptions(width, selectionColor, optionBudget);
+    this.optionsPaged = optionsView.paged;
+    const footerParts =
+      detail.paged || optionsView.paged
+        ? [
+            ...(totalOptions > 0 ? ["Enter select"] : []),
+            "←/→ page",
+            ...(this.options.onCancel ? ["Esc cancel"] : []),
+          ]
+        : [
+            ...(totalOptions > 0 ? ["Enter select", "↑/↓ select"] : []),
+            ...(this.options.onCancel ? ["Esc cancel"] : []),
+          ];
     const lines = [
       ...titleLines,
-      ...this.renderDetail(detailLines, availableHeight, titleLines.length + optionLines.length),
-      ...optionLines,
+      ...detail.lines,
+      ...optionsView.lines,
+      ...(showFooter && footerParts.length > 0 ? [renderFooterHint(footerParts, width)] : []),
     ];
 
     return lines.map((line) => truncateToWidth(line, width));
@@ -70,12 +111,22 @@ export class ChoicePrompt<T extends string> implements Component {
     }
 
     if (isPageUp(data) || isLeft(data)) {
-      this.detailViewport.page(-1, this.detailLength);
+      if (this.detailPaged) {
+        this.detailViewport.page(-1, this.detailLength);
+      } else if (this.optionsPaged) {
+        this.optionsViewport.movePage(-1, this.options.options.length);
+        this.selectedIndex = this.optionsViewport.selectedIndex;
+      }
       return;
     }
 
     if (isPageDown(data) || isRight(data)) {
-      this.detailViewport.page(1, this.detailLength);
+      if (this.detailPaged) {
+        this.detailViewport.page(1, this.detailLength);
+      } else if (this.optionsPaged) {
+        this.optionsViewport.movePage(1, this.options.options.length);
+        this.selectedIndex = this.optionsViewport.selectedIndex;
+      }
       return;
     }
 
@@ -105,6 +156,53 @@ export class ChoicePrompt<T extends string> implements Component {
 
     this.selectedIndex =
       (this.selectedIndex + delta + this.options.options.length) % this.options.options.length;
+    this.optionsViewport.moveTo(this.selectedIndex, this.options.options.length);
+  }
+
+  private renderOptions(
+    width: number,
+    selectionColor: Color,
+    availableRows: number | undefined,
+  ): { lines: string[]; paged: boolean } {
+    const total = this.options.options.length;
+    if (total === 0) {
+      return { lines: [], paged: false };
+    }
+    if (availableRows === undefined || total <= availableRows) {
+      this.optionsViewport.setVisibleLimit(total, total);
+      return {
+        paged: false,
+        lines: this.options.options.map((option, index) =>
+          truncateToWidth(this.renderOption(option, index, selectionColor), width),
+        ),
+      };
+    }
+
+    const showIndicators = availableRows >= 3;
+    const visibleLimit = showIndicators
+      ? Math.max(1, availableRows - 2)
+      : Math.max(1, availableRows);
+    this.optionsViewport.setVisibleLimit(visibleLimit, total);
+    this.optionsViewport.moveTo(this.selectedIndex, total);
+    const viewport = this.optionsViewport.window(total);
+    const renderedRows = this.options.options
+      .slice(viewport.start, viewport.end)
+      .map((option, offset) =>
+        truncateToWidth(this.renderOption(option, viewport.start + offset, selectionColor), width),
+      );
+
+    return {
+      paged: true,
+      lines: [
+        ...(showIndicators && viewport.hiddenBefore > 0
+          ? [renderOverflowIndicator(viewport.hiddenBefore, "above", "options")]
+          : []),
+        ...renderedRows,
+        ...(showIndicators && viewport.hiddenAfter > 0
+          ? [renderOverflowIndicator(viewport.hiddenAfter, "below", "options")]
+          : []),
+      ],
+    };
   }
 
   private renderOption(
@@ -113,39 +211,43 @@ export class ChoicePrompt<T extends string> implements Component {
     selectionColor: Color,
   ): string {
     const selected = index === this.selectedIndex;
-    const line = `${selected ? "> " : "  "}${option.label}`;
+    const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${option.label}`;
 
-    return selected ? color(line, selectionColor) : line;
+    return color(line, selected ? selectionColor : tuiTheme.textMuted);
   }
 
   private renderDetail(
     detailLines: string[],
     availableHeight: number | undefined,
     fixedRows: number,
-  ): string[] {
+  ): { lines: string[]; paged: boolean } {
     this.detailLength = detailLines.length;
 
     if (detailLines.length === 0) {
-      return [];
+      return { lines: [], paged: false };
     }
 
     this.detailViewport.setVisibleLimit(
-      visibleLimitForHeight(detailLines.length, availableHeight, fixedRows + 3),
+      visibleLimitForHeight(detailLines.length, availableHeight, fixedRows + 2),
       detailLines.length,
     );
     const viewport = this.detailViewport.window(detailLines.length);
 
     if (viewport.hiddenBefore === 0 && viewport.hiddenAfter === 0) {
-      return detailLines;
+      return { lines: detailLines, paged: false };
     }
 
-    return [
-      ...(viewport.hiddenBefore > 0
-        ? [dim(`... ${viewport.hiddenBefore} detail lines above`)]
-        : []),
-      ...detailLines.slice(viewport.start, viewport.end),
-      ...(viewport.hiddenAfter > 0 ? [dim(`... ${viewport.hiddenAfter} detail lines below`)] : []),
-      dim("Left/Right page detail"),
-    ];
+    return {
+      paged: true,
+      lines: [
+        ...(viewport.hiddenBefore > 0
+          ? [renderOverflowIndicator(viewport.hiddenBefore, "above", "detail lines")]
+          : []),
+        ...detailLines.slice(viewport.start, viewport.end),
+        ...(viewport.hiddenAfter > 0
+          ? [renderOverflowIndicator(viewport.hiddenAfter, "below", "detail lines")]
+          : []),
+      ],
+    };
   }
 }

@@ -4,7 +4,6 @@ import { AppLayout } from "../../../../src/tui/app/app-layout";
 import { BottomAreaController } from "../../../../src/tui/app/bottom-area-controller";
 import { ContentViewerController } from "../../../../src/tui/app/overlays/content-viewer-controller";
 import { InformationViewerController } from "../../../../src/tui/app/overlays/information-viewer-controller";
-import { StatusProjectionController } from "../../../../src/tui/app/status-projection-controller";
 import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
 import type { Component, Tui } from "../../../../src/tui/runtime";
@@ -42,7 +41,7 @@ describe("information viewer controller", () => {
 
     expect(harness.usageScopes).toEqual(["project"]);
     expect(harness.contentViewer.active).toBe(true);
-    expect(harness.render()).toContain("Usage · project");
+    expect(harness.render().some((line) => line.startsWith("Usage · project"))).toBe(true);
   });
 
   test("rejects session usage in clean mode before loading data", () => {
@@ -88,7 +87,7 @@ describe("information viewer controller", () => {
     harness.controller.openTodos();
 
     expect(harness.contentViewer.active).toBe(true);
-    expect(harness.render()).toContain("Todos");
+    expect(harness.render().some((line) => line.startsWith("Todos"))).toBe(true);
     expect(harness.render().join("\n")).toContain("1 active · 1 completed");
   });
 });
@@ -103,18 +102,9 @@ function createHarness(cleanMode = false, memoryContent?: string) {
   const usageScopes: KanaUsageScope[] = [];
   const memoryTargets: string[] = [];
   const errors: string[] = [];
-  const status = new StatusProjectionController({
-    editor,
-    getAgentState: () =>
-      ({
-        model: { metadata: { contextWindow: 100_000 } },
-      }) as never,
-    estimateContextTokens: () => undefined,
-  });
   const controller = new InformationViewerController({
     editor,
     contentViewer,
-    status,
     cleanMode,
     hyperlinks: false,
     renderLatex: false,

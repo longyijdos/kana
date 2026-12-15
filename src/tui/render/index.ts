@@ -26,6 +26,7 @@ export {
   splitLines,
   tailLines,
 } from "./lines";
+export { blendRgb, renderPulseGlyph, renderShimmerText } from "./shimmer";
 export {
   base64ByteLength,
   capitalize,

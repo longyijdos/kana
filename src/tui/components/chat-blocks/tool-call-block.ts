@@ -101,6 +101,10 @@ export class ToolCallBlock implements Component {
     return this.phaseTimer.active;
   }
 
+  get version(): number {
+    return this.renderVersion;
+  }
+
   invalidate(): void {
     this.renderVersion += 1;
     this.cachedWidth = undefined;
@@ -127,12 +131,12 @@ export class ToolCallBlock implements Component {
 
     const titleColor =
       state === "cancelled"
-        ? tuiTheme.muted
+        ? tuiTheme.textMuted
         : this.isError
           ? tuiTheme.error
           : state === "done"
-            ? tuiTheme.toolSuccess
-            : tuiTheme.toolActive;
+            ? tuiTheme.success
+            : tuiTheme.warning;
     const lines = this.renderTitle(width, titleColor, elapsedSeconds);
     if (state !== "cancelled" && !this.options.summaryOnly) {
       lines.push(...this.renderOutput(width, "compact"));
@@ -150,6 +154,48 @@ export class ToolCallBlock implements Component {
 
   get toolCallId(): string {
     return this.toolCall.id;
+  }
+
+  get toolName(): string {
+    return this.toolCall.name;
+  }
+
+  get toolCallSnapshot(): ToolCallContent {
+    return this.toolCall;
+  }
+
+  get state(): ToolState {
+    return this.currentState();
+  }
+
+  get elapsedDurationMs(): number | undefined {
+    return this.hasResult ? this.durationMs : undefined;
+  }
+
+  get liveElapsedSeconds(): number | undefined {
+    return this.currentState() === "running" && !this.options.summaryOnly
+      ? this.phaseTimer.elapsedSeconds()
+      : undefined;
+  }
+
+  get resultSnapshot(): unknown {
+    return this.presentationResult();
+  }
+
+  hasPartialResult(): boolean {
+    return this.partialResult !== undefined;
+  }
+
+  renderGroupDetailLines(width: number, maxLines: number): string[] {
+    if (this.options.summaryOnly || maxLines <= 0) {
+      return [];
+    }
+    const output = this.renderOutput(width, "compact");
+    if (output.length <= maxLines) {
+      return output;
+    }
+    const preferTail = this.currentState() === "running" || this.toolCall.name === "shell";
+    return preferTail ? output.slice(-maxLines) : output.slice(0, maxLines);
   }
 
   // Every ToolCallBlock is inspectable: short output, missing results,
@@ -253,7 +299,12 @@ export class ToolCallBlock implements Component {
     if (title.target) {
       // The target stays a single transcript row: flattened and horizontally
       // truncated instead of wrapping into arbitrarily many rows.
-      lines.push(`${prefix}${formatToolTargetLine(title.target, width - visibleWidth(prefix))}`);
+      lines.push(
+        `${color(prefix, tuiTheme.border)}${color(
+          formatToolTargetLine(title.target, width - visibleWidth(prefix)),
+          tuiTheme.textSecondary,
+        )}`,
+      );
     }
 
     return lines;
@@ -266,6 +317,6 @@ function colorTitleWithShortcutHint(
   titleColor: Parameters<typeof color>[1],
 ): string {
   return highlightOverwriteMarker(
-    `${bold(color(activity, titleColor))}${hint ? color(` (${hint})`, tuiTheme.shortcutHint) : ""}`,
+    `${bold(color(activity, titleColor))}${hint ? color(` (${hint})`, tuiTheme.command) : ""}`,
   );
 }

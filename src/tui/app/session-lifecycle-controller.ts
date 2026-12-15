@@ -5,12 +5,10 @@ import type {
 } from "@/kana";
 import { type Editor, TextBlock, type Transcript, WelcomeBlock } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import type { BottomAreaController } from "./bottom-area-controller";
 import { addHistoryTimelineToTranscript } from "./history";
 import type { TuiModelSelection } from "./model-selection";
 import { SessionOverlayController } from "./overlays/session-overlay-controller";
-import type { RunPhase } from "./status-phase";
 import { renderWelcomeLogoLines } from "./welcome-logo";
 
 export type SessionLifecycleControllerOptions = {
@@ -28,7 +26,6 @@ export type SessionLifecycleControllerOptions = {
   resetAgentEvents: () => void;
   clearMcpOAuthBlocks: () => void;
   updateContextUsage: () => void;
-  updateStatus: (phase: RunPhase) => void;
   showError: (error: unknown) => void;
   stop: () => void;
   submitPrompt: (prompt: string) => Promise<void>;
@@ -52,7 +49,6 @@ export class SessionLifecycleController {
       },
       onStop: options.stop,
       onError: options.showError,
-      updateStatus: (phase) => options.updateStatus(phase),
     });
   }
 
@@ -60,7 +56,7 @@ export class SessionLifecycleController {
     if (timeline.length > 0) {
       this.options.transcript.addChild(
         new TextBlock(`Resumed session ${this.options.conversation.sessionId ?? ""}.`, {
-          color: tuiTheme.muted,
+          color: "textMuted",
         }),
       );
       addHistoryTimelineToTranscript(this.options.transcript, timeline, {
@@ -73,7 +69,7 @@ export class SessionLifecycleController {
 
     this.options.transcript.addChild(
       new WelcomeBlock({
-        logoLines: renderWelcomeLogoLines(),
+        logoLines: () => renderWelcomeLogoLines(),
         recentSessions: this.options.conversation.listSessions(),
         savedSessionsAvailable: this.options.savedSessionsAvailable,
       }),
@@ -112,10 +108,9 @@ export class SessionLifecycleController {
     this.options.editor.clear();
     this.options.transcript.addChild(
       new TextBlock(`Forked session ${session.id}.`, {
-        color: tuiTheme.muted,
+        color: "textMuted",
       }),
     );
-    this.options.updateStatus("idle");
     this.options.tui.requestRender();
     await this.options.submitPrompt(prompt);
   }
@@ -144,15 +139,16 @@ export class SessionLifecycleController {
     try {
       session = await this.options.conversation.resumeSession(sessionId);
     } catch (error) {
-      this.options.showError(error);
       // Without a current session the editor would chat in an unsaved runtime;
       // keep the user choosing until a resume succeeds or the picker exits.
       if (this.options.conversation.sessionId === undefined) {
         this.overlay.openResume();
+        this.options.showError(error);
         return;
       }
       this.overlay.close();
       this.options.bottomArea.showFallback();
+      this.options.showError(error);
       return;
     }
 
@@ -171,6 +167,5 @@ export class SessionLifecycleController {
     this.options.editor.clear();
     this.initializeTranscript(timeline);
     this.options.updateContextUsage();
-    this.options.updateStatus("idle");
   }
 }

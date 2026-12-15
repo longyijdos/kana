@@ -17,6 +17,7 @@ import type {
 } from "@/kana";
 import type { Logger } from "@/logging";
 import type { OAuthTokenStatus } from "@/oauth";
+import type { ResolvedTuiTheme, TuiThemeOption } from "../themes/types";
 import type { ToolApprovalSource } from "../tools";
 import type { McpLoadResult } from "./mcp-lifecycle-controller";
 import type { MemoryCompactSummary, MemoryScope } from "./memory-compact-controller";
@@ -93,6 +94,11 @@ export type KanaTuiAppOptions = {
     config: KanaTuiConfig;
     promptTemplates?: readonly KanaPromptTemplate[];
     syntaxTheme?: BundledTheme;
+    theme?: {
+      list: () => readonly TuiThemeOption[];
+      load: (name: string) => ResolvedTuiTheme;
+      save?: (name: string) => void;
+    };
   };
   memory: KanaTuiMemoryCapabilities;
   usage: KanaTuiUsageCapabilities;

@@ -1,10 +1,14 @@
 import type { AssistantMessage } from "@/core";
-import { color, dim } from "../../render";
+import { color, truncateToWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
-import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
+import type { Clock } from "../../utils/elapsed-timer";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { MarkdownBlock } from "./markdown-block";
+
+const MAX_VISIBLE_SETTLED_HOSTED_TOOLS = 4;
+const HOSTED_HEAD_ANCHOR_COUNT = 1;
+const HOSTED_TAIL_RECENT_COUNT = 2;
 
 type AssistantMessageBlockUpdateOptions = {
   complete?: boolean;
@@ -17,20 +21,15 @@ type AssistantMessageBlockOptions = {
 };
 
 export class AssistantMessageBlock implements Component {
-  private workingVisible = false;
   private contentBlocks: (HostedToolBlock | MarkdownBlock)[] = [];
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
-  private readonly workingTimer: ElapsedTimer;
   private cachedWidth?: number;
   private cachedLines?: string[];
-  private cachedWorkingElapsedSeconds?: number;
 
   constructor(
     private readonly now: Clock = Date.now,
     private readonly options: AssistantMessageBlockOptions = {},
-  ) {
-    this.workingTimer = new ElapsedTimer(now);
-  }
+  ) {}
 
   update(message: AssistantMessage, options: AssistantMessageBlockUpdateOptions = {}): void {
     const contentBlocks: (HostedToolBlock | MarkdownBlock)[] = [];
@@ -75,22 +74,8 @@ export class AssistantMessageBlock implements Component {
     this.invalidate();
   }
 
-  showWorking(value: boolean): void {
-    if (this.workingVisible === value) {
-      return;
-    }
-
-    this.workingVisible = value;
-    if (value) {
-      this.workingTimer.start();
-    } else {
-      this.workingTimer.stop();
-    }
-    this.invalidate();
-  }
-
-  isWorking(): boolean {
-    return this.workingVisible;
+  hasVisibleContent(): boolean {
+    return this.contentBlocks.length > 0;
   }
 
   hasActiveHostedTools(): boolean {
@@ -98,7 +83,6 @@ export class AssistantMessageBlock implements Component {
   }
 
   stopActivityTimers(): void {
-    this.showWorking(false);
     for (const block of this.hostedToolBlocks.values()) {
       block.stopTimer();
     }
@@ -107,7 +91,6 @@ export class AssistantMessageBlock implements Component {
   invalidate(): void {
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
-    this.cachedWorkingElapsedSeconds = undefined;
 
     for (const block of this.contentBlocks) {
       block.invalidate();
@@ -115,24 +98,38 @@ export class AssistantMessageBlock implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const workingElapsedSeconds = this.workingVisible
-      ? this.workingTimer.elapsedSeconds()
-      : undefined;
     const hasActiveHostedTools = this.hasActiveHostedTools();
 
-    if (
-      this.cachedLines &&
-      !hasActiveHostedTools &&
-      this.cachedWidth === width &&
-      this.cachedWorkingElapsedSeconds === workingElapsedSeconds
-    ) {
+    if (this.cachedLines && !hasActiveHostedTools && this.cachedWidth === width) {
       return this.cachedLines;
     }
 
     const lines: string[] = [];
     let hasRenderedContentBlock = false;
+    let hostedRun: HostedToolBlock[] = [];
+
+    const flushHostedRun = () => {
+      if (hostedRun.length === 0) {
+        return;
+      }
+      const runLines = renderHostedToolRun(hostedRun, width, availableHeight);
+      hostedRun = [];
+      if (runLines.length === 0) {
+        return;
+      }
+      if (hasRenderedContentBlock) {
+        lines.push("");
+      }
+      lines.push(...runLines);
+      hasRenderedContentBlock = true;
+    };
 
     for (const block of this.contentBlocks) {
+      if (block instanceof HostedToolBlock) {
+        hostedRun.push(block);
+        continue;
+      }
+      flushHostedRun();
       const blockLines = block.render(width, availableHeight);
       if (blockLines.length === 0) {
         continue;
@@ -145,21 +142,93 @@ export class AssistantMessageBlock implements Component {
       lines.push(...blockLines);
       hasRenderedContentBlock = true;
     }
-
-    if (this.workingVisible) {
-      if (hasRenderedContentBlock) {
-        lines.push("");
-      }
-      lines.push(
-        `${dim(`Working (${workingElapsedSeconds}s)`)}` +
-          color(" (Esc to abort)", tuiTheme.shortcutHint),
-      );
-    }
+    flushHostedRun();
 
     this.cachedWidth = width;
     this.cachedLines = lines;
-    this.cachedWorkingElapsedSeconds = workingElapsedSeconds;
 
     return lines;
   }
+}
+
+function renderHostedToolRun(
+  blocks: readonly HostedToolBlock[],
+  width: number,
+  availableHeight?: number,
+): string[] {
+  const visible = new Set<number>();
+  const settledIndices: number[] = [];
+
+  for (const [index, block] of blocks.entries()) {
+    if (block.hostedContent.status === "in_progress") {
+      visible.add(index);
+    } else {
+      settledIndices.push(index);
+    }
+  }
+
+  if (settledIndices.length <= MAX_VISIBLE_SETTLED_HOSTED_TOOLS) {
+    for (const index of settledIndices) {
+      visible.add(index);
+    }
+  } else {
+    for (const index of settledIndices.slice(0, HOSTED_HEAD_ANCHOR_COUNT)) {
+      visible.add(index);
+    }
+    for (const index of settledIndices.slice(-HOSTED_TAIL_RECENT_COUNT)) {
+      visible.add(index);
+    }
+  }
+
+  const lines: string[] = [];
+  let hiddenBuffer: HostedToolBlock[] = [];
+
+  const flushHidden = () => {
+    if (hiddenBuffer.length === 0) {
+      return;
+    }
+    lines.push(renderCollapsedHostedTools(hiddenBuffer, width));
+    hiddenBuffer = [];
+  };
+
+  for (const [index, block] of blocks.entries()) {
+    if (!visible.has(index)) {
+      hiddenBuffer.push(block);
+      continue;
+    }
+    flushHidden();
+    lines.push(...block.render(width, availableHeight));
+  }
+  flushHidden();
+
+  return lines;
+}
+
+function renderCollapsedHostedTools(blocks: readonly HostedToolBlock[], width: number): string {
+  let searches = 0;
+  let pages = 0;
+  let other = 0;
+
+  for (const block of blocks) {
+    const content = block.hostedContent;
+    if (content.name !== "web_search") {
+      other += 1;
+      continue;
+    }
+    if (content.action?.type === "open_page") {
+      pages += 1;
+    } else {
+      searches += 1;
+    }
+  }
+
+  const breakdown = [
+    searches > 0 ? `${searches} ${searches === 1 ? "search" : "searches"}` : undefined,
+    pages > 0 ? `${pages} ${pages === 1 ? "page" : "pages"}` : undefined,
+    other > 0 ? `${other} ${other === 1 ? "tool" : "tools"}` : undefined,
+  ].filter((part): part is string => part !== undefined);
+
+  const label = `${blocks.length} more web ${blocks.length === 1 ? "action" : "actions"}`;
+  const detail = breakdown.length > 0 ? ` (${breakdown.join(", ")})` : "";
+  return truncateToWidth(color(`… ${label}${detail}`, tuiTheme.textMuted), width);
 }

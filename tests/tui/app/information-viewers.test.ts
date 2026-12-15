@@ -7,34 +7,34 @@ import { withAgentInboxForTest } from "../../helpers/agent-inbox";
 import { createTerminalStub as createTerminal, createTuiAppOptions } from "./app-fixture";
 
 describe("information viewers", () => {
-  test("keeps Agent status while opening help during a run", () => {
+  test("keeps Agent run active while opening help during a run", () => {
     const app = createApp();
     const internal = app as unknown as AppInternals;
 
-    startRun(internal, "tool");
+    internal.status.startRun();
     internal.handleCommand({ name: "help", arguments: "", raw: "/help" });
 
     expect(internal.contentViewer.active).toBe(true);
-    expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("Tool read");
+    expect(internal.status.running).toBe(true);
   });
 
   test("routes escape through a running content viewer before aborting the Agent", () => {
     const { internal, sendInput, state } = createStartedApp();
 
-    startRun(internal, "tool");
+    internal.status.startRun();
     internal.handleCommand({ name: "help", arguments: "", raw: "/help" });
 
     sendInput("\x1b");
 
     expect(internal.contentViewer.active).toBe(false);
     expect(state.abortCalls).toBe(0);
-    expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("Tool read");
+    expect(internal.status.running).toBe(true);
   });
 
   test("keeps a running schedule flow focused on its own escape semantics", () => {
     const { internal, sendInput, state } = createStartedApp();
 
-    startRun(internal, "responding");
+    internal.status.startRun();
     internal.handleCommand({ name: "schedule", arguments: "", raw: "/schedule" });
 
     sendInput("a");
@@ -77,11 +77,11 @@ describe("information viewers", () => {
     expect(state.abortCalls).toBe(0);
   });
 
-  test("keeps Agent status when image attachment fails during a run", async () => {
+  test("keeps Agent run active when image attachment fails during a run", async () => {
     const app = createApp();
     const internal = app as unknown as AppInternals;
 
-    startRun(internal, "tool");
+    internal.status.startRun();
     internal.handleCommand({
       name: "image",
       arguments: "/missing/image.png",
@@ -92,14 +92,14 @@ describe("information viewers", () => {
     const rendered = internal.layout.render(80, 24).map(stripAnsi).join("\n");
 
     expect(rendered).toContain("Model test-model does not support image input.");
-    expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("Tool read");
+    expect(internal.status.running).toBe(true);
   });
 
-  test("keeps runtime run_error as a terminal Error status", () => {
+  test("appends runtime run_error to the transcript and ends the run", () => {
     const app = createApp();
     const internal = app as unknown as AppInternals;
 
-    startRun(internal, "responding");
+    internal.status.startRun();
     internal.handleConversationEvent({
       type: "run_error",
       source: "user",
@@ -110,7 +110,6 @@ describe("information viewers", () => {
 
     expect(internal.status.running).toBe(false);
     expect(rendered).toContain("runtime failure");
-    expect(stripAnsi(internal.editor.render(80).join("\n"))).toContain("Error");
   });
 
   test("opens the current session todo state without adding transcript content", () => {
@@ -140,7 +139,6 @@ type AppInternals = {
   status: {
     running: boolean;
     startRun: () => void;
-    update: (phase: "responding" | "tool", extra?: { activeTool?: string }) => void;
   };
   handleCommand: (command: {
     name: "help" | "memory" | "todo" | "usage" | "tools" | "schedule" | "jobs" | "model" | "image";
@@ -154,11 +152,6 @@ type AppInternals = {
   tui: { getFocus: () => Component | undefined };
   layout: { render: (width: number, availableHeight?: number) => string[] };
 };
-
-function startRun(internal: AppInternals, phase: "responding" | "tool"): void {
-  internal.status.startRun();
-  internal.status.update(phase, phase === "tool" ? { activeTool: "read" } : undefined);
-}
 
 function createApp(
   loadUsage: (scope: KanaUsageScope) => KanaUsageSummary = createUsageSummary,

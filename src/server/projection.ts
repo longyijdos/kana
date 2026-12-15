@@ -234,6 +234,8 @@ export class ServerProjection {
       case "agent_start":
         this.emit("context.updated", this.context());
         return;
+      case "model_retry_start":
+      case "model_retry_end":
       case "agent_end":
         return;
     }

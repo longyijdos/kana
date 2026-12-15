@@ -18,7 +18,7 @@ import { registerTuiProcessSignals } from "./process-lifecycle";
 import { setTerminalColorMode } from "./render";
 import { ProcessTerminal } from "./runtime";
 import { applyTuiTheme } from "./theme";
-import { loadTuiTheme } from "./themes";
+import { listAvailableTuiThemes, loadTuiTheme } from "./themes";
 
 export type StartTuiOptions = {
   initialPrompt?: string;
@@ -150,6 +150,11 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
         config: host.tuiConfig,
         promptTemplates: promptTemplateResult.templates,
         syntaxTheme: theme.syntaxTheme,
+        theme: {
+          list: () => listAvailableTuiThemes(),
+          load: (name) => loadTuiTheme(name),
+          save: (name) => host.saveTuiTheme(name),
+        },
       },
       memory: {
         activity: {

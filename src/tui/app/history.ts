@@ -2,12 +2,14 @@ import type { AssistantMessage, Message, ToolCallContent } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
 import {
   AssistantMessageBlock,
+  appendToolGroupItem,
+  HostedToolBlock,
   TextBlock,
   ToolCallBlock,
+  ToolGroupBlock,
   type Transcript,
   UserMessageBlock,
 } from "../components";
-import { tuiTheme } from "../theme";
 
 export function addHistoryTimelineToTranscript(
   transcript: Transcript,
@@ -19,21 +21,34 @@ export function addHistoryTimelineToTranscript(
     string,
     Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]
   >();
+  let inAgentRun = false;
+  let hasRunOutput = false;
 
   for (const entry of timeline) {
     switch (entry.type) {
       case "message":
-        addHistoryMessage(transcript, entry.message, toolCalls, todoStates, options);
+        addHistoryMessage(transcript, entry.message, toolCalls, todoStates, options, {
+          inAgentRun,
+          hasRunOutput,
+        });
+        if (inAgentRun && (entry.message.role === "assistant" || entry.message.role === "tool")) {
+          hasRunOutput = true;
+        }
         break;
       case "context_compaction":
         transcript.addChild(
           new TextBlock(formatContextCompaction(entry.beforeTokens, entry.estimatedAfterTokens), {
-            color: tuiTheme.muted,
+            color: "textMuted",
           }),
         );
         break;
       case "turn_start":
+        inAgentRun = entry.kind === "agent";
+        hasRunOutput = false;
+        break;
       case "turn_end":
+        inAgentRun = false;
+        hasRunOutput = false;
         break;
       case "todo_state":
         if (entry.toolCallId !== undefined) {
@@ -50,6 +65,7 @@ function addHistoryMessage(
   toolCalls: Map<string, ToolCallContent>,
   todoStates: Map<string, Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]>,
   options: { hyperlinks?: boolean; renderLatex?: boolean; renderMermaid?: boolean },
+  runContext: { readonly inAgentRun: boolean; readonly hasRunOutput: boolean },
 ): void {
   switch (message.role) {
     case "user":
@@ -59,9 +75,17 @@ function addHistoryMessage(
       ) {
         break;
       }
+      if (
+        isInternalBackgroundNotification(message) &&
+        (runContext.inAgentRun
+          ? runContext.hasRunOutput
+          : transcript.children.at(-1) instanceof ToolGroupBlock)
+      ) {
+        break;
+      }
       transcript.addChild(
         message.provenance.kind !== "user_input"
-          ? new TextBlock(formatUserMessage(message), { color: tuiTheme.muted })
+          ? new TextBlock(formatUserMessage(message), { color: "textMuted" })
           : new UserMessageBlock(message),
       );
       break;
@@ -76,6 +100,20 @@ function addHistoryMessage(
   }
 }
 
+export function isInternalBackgroundNotification(
+  message: Extract<Message, { role: "user" }>,
+): boolean {
+  switch (message.provenance.kind) {
+    case "job_completion":
+    case "subagent_completion":
+      return true;
+    case "scheduled_input":
+      return message.provenance.origin === "agent";
+    default:
+      return false;
+  }
+}
+
 export function formatUserMessage(message: Extract<Message, { role: "user" }>): string {
   switch (message.provenance.kind) {
     case "scheduled_input":
@@ -83,9 +121,17 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
     case "goal_continuation":
       return `Goal continuation · round ${message.provenance.round}`;
     case "job_completion":
-      return message.content.replace(/^\[Background Job completion\]\n?/, "");
+      return formatBackgroundCompletion(
+        message.content,
+        "[Background Job completion]",
+        "Use job_output ",
+      );
     case "subagent_completion":
-      return message.content.replace(/^\[Subagent completion\]\n?/, "");
+      return formatBackgroundCompletion(
+        message.content,
+        "[Subagent completion]",
+        "Use wait_subagent ",
+      );
     case "user_task_completion":
       return message.content.replace(/^\[User task update\]\n?/, "");
     case "recovery":
@@ -102,18 +148,33 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
   }
 }
 
+function formatBackgroundCompletion(
+  content: string,
+  header: string,
+  instructionPrefix: string,
+): string {
+  const body = content.startsWith(header) ? content.slice(header.length) : content;
+  const lines = body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith(instructionPrefix));
+  return lines.join(" · ") || body.trim();
+}
+
 function addAssistantMessage(
   transcript: Transcript,
   message: AssistantMessage,
   toolCalls: Map<string, ToolCallContent>,
   options: { hyperlinks?: boolean; renderLatex?: boolean; renderMermaid?: boolean },
 ): void {
-  const block = new AssistantMessageBlock(Date.now, options);
-  block.update(message);
-  transcript.addChild(block);
-
   for (const content of message.content) {
-    if (content.type === "tool_call") {
+    if (content.type === "text" && content.text.trim()) {
+      const block = new AssistantMessageBlock(Date.now, options);
+      block.update({ ...message, content: [content] });
+      transcript.addChild(block);
+    } else if (content.type === "hosted_tool") {
+      appendToolGroupItem(transcript, new HostedToolBlock(content));
+    } else if (content.type === "tool_call") {
       toolCalls.set(content.id, content);
     }
   }
@@ -145,7 +206,7 @@ function addToolResult(
     message.durationMs,
     message.cancelled,
   );
-  transcript.addChild(block);
+  appendToolGroupItem(transcript, block);
 }
 
 export function formatContextCompaction(beforeTokens: number, afterTokens: number): string {

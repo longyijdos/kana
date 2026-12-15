@@ -1,10 +1,14 @@
 import type { UserImage } from "@/core";
-import type { KanaPromptTemplate, KanaSkillActivation, MemoryConsolidationActivity } from "@/kana";
+import type {
+  KanaPromptTemplate,
+  KanaSkillActivation,
+  KanaTodoItem,
+  MemoryConsolidationActivity,
+} from "@/kana";
 
 import {
   base64ByteLength,
   color,
-  dim,
   formatByteSize,
   graphemeSegments,
   type HighlightedLineToken,
@@ -28,6 +32,15 @@ import {
 import { tuiTheme } from "../../theme";
 import { BracketedPasteBuffer } from "../../utils/bracketed-paste";
 import { ListViewport, visibleLimitForHeight } from "../../utils/list-viewport";
+import { TodoChecklistBlock } from "../chat-blocks/todo-checklist-block";
+import {
+  PROMPT_PREFIX,
+  renderOverflowIndicator,
+  renderRule,
+  renderStripHeader,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "../chrome";
 import {
   type CommandState,
   completeCommand,
@@ -50,10 +63,12 @@ import { createInputLayout, findInputCursorLine } from "./input-layout";
 import {
   type EditorBackgroundActivityItem,
   type EditorInputPreviews,
+  type EditorNotice,
   type EditorQueuedInput,
   type EditorScheduledInputSummary,
   type EditorUserTaskItem,
   hasInputPreviews,
+  renderEditorNotice,
   renderInputPreviews,
   renderMemoryActivity,
 } from "./previews";
@@ -78,7 +93,6 @@ import type { CollapsedPaste, EditorDisplayState, EditorTextState } from "./text
 const MAX_INPUT_LINES = 5;
 const COMMAND_PALETTE_VISIBLE_LIMIT = 10;
 const MAX_INPUT_IMAGES = 10;
-const PROMPT = "> ";
 
 export type EditorOptions = {
   model?: string;
@@ -126,16 +140,17 @@ export class Editor implements Component {
   private inputVisibleLines = MAX_INPUT_LINES;
   private inputViewportStartLine: number | undefined;
   private loading = false;
-  private statusState: StatusLineState = {
-    phase: "idle",
-    running: false,
-  };
+  private statusState: StatusLineState = {};
+  private readonly todoChecklist = new TodoChecklistBlock();
+  private hasTodoItems = false;
   private previews: EditorInputPreviews = {
     queuedInputs: [],
     backgroundActivity: [],
     pendingUserTasks: [],
   };
   private memoryActivity: MemoryConsolidationActivity[] = [];
+  private notice?: EditorNotice;
+  private paletteDismissed = false;
   private images: UserImage[] = [];
   // Keep the selected tip stable between submissions so terminal redraws do not make it flicker.
   private placeholder = createRandomPromptPlaceholder();
@@ -173,6 +188,7 @@ export class Editor implements Component {
     };
     this.inputViewportStartLine = undefined;
     this.historyIndex = -1;
+    this.paletteDismissed = false;
     this.syncPaletteSelection();
   }
 
@@ -241,20 +257,49 @@ export class Editor implements Component {
     this.memoryActivity = items;
   }
 
+  setTodoItems(items: readonly KanaTodoItem[]): void {
+    this.todoChecklist.setItems(items);
+    this.hasTodoItems = items.some((item) => item.status !== "completed");
+  }
+
+  setNotice(notice: EditorNotice | undefined): void {
+    this.notice = notice;
+  }
+
+  clearNotice(restorePalette = false): void {
+    this.notice = undefined;
+    if (restorePalette) {
+      this.paletteDismissed = false;
+    }
+  }
+
+  invalidate(): void {
+    this.todoChecklist.invalidate();
+  }
+
   render(width: number, availableHeight?: number): string[] {
-    const promptWidth = visibleWidth(PROMPT);
+    const promptWidth = visibleWidth(PROMPT_PREFIX);
     // Leave a cell for the hardware cursor after a full row.
     const inputColumns = Math.max(1, width - promptWidth - 1);
     const paletteState = this.getPaletteState();
-    const showPalette = !this.loading && paletteState.showPalette;
-    const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 5);
+    const showPalette = !this.loading && !this.paletteDismissed && paletteState.showPalette;
+    const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 4);
     const imageRows = this.images.length > 0 ? 1 : 0;
+    const showNotice =
+      !this.loading &&
+      this.notice !== undefined &&
+      (availableHeight === undefined || availableHeight >= 4 + imageRows);
     const showMemory =
       showStatus &&
       this.memoryActivity.length > 0 &&
-      (availableHeight === undefined || availableHeight >= 5 + imageRows);
+      (availableHeight === undefined || availableHeight >= 4 + imageRows + (showNotice ? 1 : 0));
     const inputReservedRows =
-      2 + imageRows + (showStatus ? 1 : 0) + (showPalette ? 3 : 0) + (showMemory ? 1 : 0);
+      1 +
+      imageRows +
+      (showStatus ? 1 : 0) +
+      (showPalette ? 3 : 0) +
+      (showNotice ? 1 : 0) +
+      (showMemory ? 1 : 0);
     const maximumInputLines = visibleLimitForHeight(
       MAX_INPUT_LINES,
       availableHeight,
@@ -274,23 +319,22 @@ export class Editor implements Component {
       preferredStartLine: this.inputViewportStartLine,
     });
     this.inputViewportStartLine = layout.startLine;
-    const separator = "-".repeat(width);
-    const lines = [separator];
+    const lines: string[] = [];
 
     if (this.images.length > 0) {
-      lines.push(color(formatImageSummary(this.images), tuiTheme.command));
+      lines.push(formatImageSummary(this.images));
     }
 
     for (const [index, line] of layout.lines.entries()) {
-      const linePrompt = index === 0 ? PROMPT : " ".repeat(promptWidth);
+      const linePrompt = index === 0 ? PROMPT_PREFIX : " ".repeat(promptWidth);
       const promptEnd = Math.max(0, display.value.length - line.startOffset);
       const tokens: HighlightedLineToken[] = this.loading
         ? [
-            { text: linePrompt + line.text.slice(0, promptEnd), color: tuiTheme.muted },
-            { text: line.text.slice(promptEnd), color: tuiTheme.shortcutHint },
+            { text: linePrompt + line.text.slice(0, promptEnd), color: tuiTheme.textMuted },
+            { text: line.text.slice(promptEnd), color: tuiTheme.command },
           ]
         : [
-            ...(linePrompt ? [{ text: linePrompt, color: tuiTheme.user }] : []),
+            ...(linePrompt ? [{ text: linePrompt, color: tuiTheme.accent }] : []),
             ...renderInputLine(line, index === layout.cursor.line, display, {
               placeholder: truncateToWidth(this.placeholder, this.inputColumns),
               renderText: (text, start) => this.renderInputTokens(text, start, display),
@@ -299,12 +343,15 @@ export class Editor implements Component {
       lines.push(renderHighlightedLine(tokens));
     }
 
-    lines.push(separator);
-    const commandPaletteHeight =
-      availableHeight === undefined
-        ? undefined
-        : Math.max(1, Math.floor(availableHeight) - lines.length);
+    lines.push(renderRule(width));
     if (showPalette) {
+      if (showNotice && this.notice) {
+        lines.push(renderEditorNotice(this.notice, width));
+      }
+      const commandPaletteHeight =
+        availableHeight === undefined
+          ? undefined
+          : Math.max(1, Math.floor(availableHeight) - lines.length);
       lines.push(...this.renderSuggestionPalette(width, commandPaletteHeight));
     }
 
@@ -312,22 +359,29 @@ export class Editor implements Component {
       lines.push(renderStatusLine(width, this.model, this.statusState));
     }
 
+    if (!showPalette && showNotice && this.notice) {
+      lines.push(renderEditorNotice(this.notice, width));
+    }
+
     if (showMemory) {
       lines.push(renderMemoryActivity(this.memoryActivity));
     }
 
-    if (!showPalette && hasInputPreviews(this.previews)) {
+    if (!showPalette && (this.hasTodoItems || hasInputPreviews(this.previews))) {
       const previewHeight =
         availableHeight === undefined
           ? undefined
           : Math.max(0, Math.floor(availableHeight) - lines.length);
-      lines.push(...renderInputPreviews(this.previews, width, previewHeight));
+      lines.push(...renderInputPreviews(this.previews, width, previewHeight, this.todoChecklist));
     }
 
     return lines.map((line) => truncateToWidth(line, width));
   }
 
   handleInput(data: string): void {
+    const wasPaletteDismissed = this.paletteDismissed;
+    this.notice = undefined;
+    this.paletteDismissed = false;
     const paste = this.bracketedPaste.consume(data);
 
     if (paste !== undefined) {
@@ -357,9 +411,20 @@ export class Editor implements Component {
 
     if (isEnter(data)) {
       this.placeholder = createRandomPromptPlaceholder(Math.random, this.placeholder);
-      const submit = this.createSubmit(this.getPaletteState());
+      const paletteState = this.getPaletteState();
+      if (
+        wasPaletteDismissed &&
+        paletteState.showPalette &&
+        !paletteState.suggestions.some((candidate) => candidate.name === paletteState.query)
+      ) {
+        return;
+      }
+      const submit = this.createSubmit(paletteState);
       if (submit) {
         this.onSubmit?.(submit);
+      }
+      if (this.notice !== undefined && this.getPaletteState().showPalette) {
+        this.paletteDismissed = true;
       }
       return;
     }
@@ -398,6 +463,9 @@ export class Editor implements Component {
 
     if (isTab(data)) {
       const paletteState = this.getPaletteState();
+      if (wasPaletteDismissed && paletteState.showPalette) {
+        return;
+      }
       const suggestion = paletteState.suggestions[this.paletteViewport.selectedIndex];
 
       if (paletteState.showPalette && suggestion) {
@@ -431,7 +499,7 @@ export class Editor implements Component {
     return splitEditorDisplayRange(display, absoluteStart, absoluteStart + text.length).flatMap(
       (segment) =>
         segment.collapsedPaste
-          ? [{ text: segment.text, color: tuiTheme.muted }]
+          ? [{ text: segment.text, color: tuiTheme.textMuted }]
           : this.renderSpecialInputTokens(segment.text, segment.startOffset, display.value),
     );
   }
@@ -444,13 +512,13 @@ export class Editor implements Component {
     const commandEnd = specialInputTokenEnd(displayValue);
 
     if (commandEnd === undefined || !text) {
-      return text ? [{ text, color: tuiTheme.userMessageText }] : [];
+      return text ? [{ text, color: tuiTheme.text }] : [];
     }
 
     const absoluteEnd = absoluteStart + text.length;
 
     if (absoluteStart >= commandEnd || absoluteEnd <= 0) {
-      return [{ text, color: tuiTheme.userMessageText }];
+      return [{ text, color: tuiTheme.text }];
     }
 
     const highlightEnd = Math.min(text.length, commandEnd - absoluteStart);
@@ -459,7 +527,7 @@ export class Editor implements Component {
 
     return [
       ...(command ? [{ text: command, color: tuiTheme.command }] : []),
-      ...(after ? [{ text: after, color: tuiTheme.userMessageText }] : []),
+      ...(after ? [{ text: after, color: tuiTheme.text }] : []),
     ];
   }
 
@@ -497,29 +565,26 @@ export class Editor implements Component {
           : "commands";
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier ${label}`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", label));
     }
 
     for (let index = viewport.start; index < viewport.end; index += 1) {
       const suggestion = paletteState.suggestions[index];
-      const prefix = index === this.paletteViewport.selectedIndex ? "> " : "  ";
+      const selected = index === this.paletteViewport.selectedIndex;
+      const prefix = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const helpLine =
         paletteState.kind === "skill"
           ? formatSkillReferenceHelpLine(suggestion as KanaSkillActivation, this.skills)
           : paletteState.kind === "template"
             ? formatPromptTemplateHelpLine(suggestion as KanaPromptTemplate, this.promptTemplates)
             : formatPromptCommandHelpLine(suggestion as PromptCommand);
-      const line = `${prefix}${helpLine}`;
+      const line = truncateToWidth(`${prefix}${helpLine}`, width);
 
-      lines.push(
-        index === this.paletteViewport.selectedIndex
-          ? color(truncateToWidth(line, width), tuiTheme.commandSelected)
-          : truncateToWidth(line, width),
-      );
+      lines.push(color(line, selected ? tuiTheme.command : tuiTheme.textMuted));
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more ${label}`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", label));
     }
 
     return lines;
@@ -736,7 +801,11 @@ function formatImageSummary(images: UserImage[]): string {
     .join(", ");
   const remaining = images.length > 3 ? `, +${images.length - 3}` : "";
   const totalBytes = images.reduce((total, image) => total + base64ByteLength(image.data), 0);
-  return `Images · ${images.length} · ${dimensions}${remaining} · ${formatByteSize(totalBytes)}`;
+  return renderStripHeader(
+    "Images",
+    `${images.length} · ${dimensions}${remaining} · ${formatByteSize(totalBytes)}`,
+    tuiTheme.info,
+  );
 }
 
 function specialInputTokenEnd(value: string): number | undefined {

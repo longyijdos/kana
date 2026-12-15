@@ -2,12 +2,12 @@ import os from "node:os";
 import type { KanaSessionMetadata } from "@/kana";
 import { shortId } from "@/utils";
 import { KANA_VERSION } from "@/version";
-import { color, padRightAnsi, truncateToWidth, visibleWidth } from "../../render";
+import { bold, color, padRightAnsi, truncateToWidth, visibleWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 
 type WelcomeBlockOptions = {
-  logoLines: readonly string[];
+  logoLines: readonly string[] | (() => readonly string[]);
   recentSessions?: readonly KanaSessionMetadata[];
   savedSessionsAvailable?: boolean;
   username?: string;
@@ -15,8 +15,8 @@ type WelcomeBlockOptions = {
 
 const PANEL_MIN_WIDTH = 73;
 const PANEL_MAX_WIDTH = 73;
-const LEFT_WIDTH = 34;
-const COLUMN_GAP = 1;
+const LEFT_SPAN = 35;
+const COLUMN_PADDING = 1;
 
 export class WelcomeBlock implements Component {
   constructor(private readonly options: WelcomeBlockOptions) {}
@@ -31,54 +31,80 @@ export class WelcomeBlock implements Component {
 
   private renderPanel(width: number): string[] {
     const panelWidth = Math.min(width, PANEL_MAX_WIDTH);
-    const innerWidth = panelWidth - 2;
-    const rightWidth = innerWidth - LEFT_WIDTH - COLUMN_GAP - 2;
-    const leftLines = this.leftColumn(LEFT_WIDTH);
+    const rightSpan = panelWidth - LEFT_SPAN - 3;
+    const leftWidth = LEFT_SPAN - COLUMN_PADDING * 2;
+    const rightWidth = rightSpan - COLUMN_PADDING * 2;
+    const leftLines = this.leftColumn(leftWidth);
     const rightLines = this.rightColumn(rightWidth);
     const contentHeight = Math.max(leftLines.length, rightLines.length);
-    const lines = [this.topBorder(panelWidth)];
+    const padding = " ".repeat(COLUMN_PADDING);
+    const lines = [this.topBorder(panelWidth, rightSpan)];
 
     for (let index = 0; index < contentHeight; index += 1) {
-      const left = padRightAnsi(leftLines[index] ?? "", LEFT_WIDTH);
+      const left = padRightAnsi(leftLines[index] ?? "", leftWidth);
       const right = padRightAnsi(rightLines[index] ?? "", rightWidth);
 
       lines.push(
-        [border("|"), left, " ".repeat(COLUMN_GAP), border("|"), " ", right, border("|")].join(""),
+        [
+          border("│"),
+          padding,
+          left,
+          padding,
+          border("│"),
+          padding,
+          right,
+          padding,
+          border("│"),
+        ].join(""),
       );
     }
 
-    lines.push(this.bottomBorder(panelWidth));
+    lines.push(this.bottomBorder(rightSpan));
 
     return lines;
   }
 
   private renderCompact(width: number): string[] {
+    const logoLines = this.resolveLogoLines();
     return [
-      title("Kana"),
-      ...this.options.logoLines.filter((line) => visibleWidth(line) <= width),
-      truncateToWidth(text("Plan, act, and follow through from here."), width),
+      truncateToWidth(`${bold(title("Kana"))} ${muted(`v${KANA_VERSION}`)}`, width),
+      ...logoLines.filter((line) => visibleWidth(line) <= width),
+      truncateToWidth(muted("Plan, act, and follow through from here."), width),
     ];
   }
 
   private leftColumn(width: number): string[] {
-    const logoWidth = Math.max(...this.options.logoLines.map(visibleWidth), 0);
+    const logoLines = this.resolveLogoLines();
+    const logoWidth = Math.max(...logoLines.map(visibleWidth), 0);
     const logoIndent = " ".repeat(Math.max(0, Math.floor((width - logoWidth) / 2)));
-    const greeting = `Welcome back, ${this.options.username ?? os.userInfo().username}`;
+    const greeting = truncateToWidth(
+      `Welcome back, ${this.options.username ?? os.userInfo().username}`,
+      width,
+    );
+    const greetingIndent = " ".repeat(
+      Math.max(0, Math.floor((width - visibleWidth(greeting)) / 2)),
+    );
 
     return [
       "",
-      truncateToWidth(text(greeting), width),
+      `${greetingIndent}${text(greeting)}`,
       "",
-      ...this.options.logoLines.map((line) => `${logoIndent}${line}`),
+      ...logoLines.map((line) => `${logoIndent}${line}`),
       "",
     ];
+  }
+
+  private resolveLogoLines(): readonly string[] {
+    return typeof this.options.logoLines === "function"
+      ? this.options.logoLines()
+      : this.options.logoLines;
   }
 
   private rightColumn(width: number): string[] {
     const recentSessions = (this.options.recentSessions ?? []).slice(0, 3);
     const savedSessionsAvailable = this.options.savedSessionsAvailable !== false;
     const rows = [
-      title("Recent activity"),
+      bold(title("Recent activity")),
       ...(recentSessions.length > 0
         ? recentSessions.map((session) => text(`  ${formatSessionTitle(session)}`))
         : savedSessionsAvailable
@@ -92,46 +118,51 @@ export class WelcomeBlock implements Component {
               text("  Nothing will be saved"),
               text("  Discarded on exit"),
             ]),
-      ...(savedSessionsAvailable ? [muted("  ... /resume for more")] : []),
+      ...(savedSessionsAvailable ? [muted("  … /resume for more")] : []),
       "",
-      title("Highlights"),
+      bold(title("Highlights")),
       text("  Subagent follow-up runs"),
       text("  Named Custom providers"),
       text("  Interrupted memory recovery"),
-      muted("  ... /help for more"),
+      muted("  … /help for more"),
     ];
 
     return rows.map((row) => truncateToWidth(row, width));
   }
 
-  private topBorder(width: number): string {
-    const label = ` ${title("Kana")} ${muted(`v${KANA_VERSION}`)} `;
+  private topBorder(width: number, rightSpan: number): string {
+    const label = ` ${bold(title("Kana"))} ${muted(`v${KANA_VERSION}`)} `;
     const labelWidth = visibleWidth(label);
-    const left = "-".repeat(2);
-    const right = "-".repeat(Math.max(0, width - left.length - labelWidth - 2));
+    const left = "─".repeat(2);
+    const afterLabel = LEFT_SPAN - left.length - labelWidth;
 
-    return `${border(`+${left}`)}${label}${border(`${right}+`)}`;
+    if (afterLabel >= 0) {
+      return `${border(`╭${left}`)}${label}${border(`${"─".repeat(afterLabel)}┬${"─".repeat(rightSpan)}╮`)}`;
+    }
+
+    const right = "─".repeat(Math.max(0, width - left.length - labelWidth - 2));
+    return `${border(`╭${left}`)}${label}${border(`${right}╮`)}`;
   }
 
-  private bottomBorder(width: number): string {
-    return border(`+${"-".repeat(width - 2)}+`);
+  private bottomBorder(rightSpan: number): string {
+    return border(`╰${"─".repeat(LEFT_SPAN)}┴${"─".repeat(rightSpan)}╯`);
   }
 }
 
 function border(value: string): string {
-  return color(value, tuiTheme.welcomeBorder);
+  return color(value, tuiTheme.border);
 }
 
 function title(value: string): string {
-  return color(value, tuiTheme.welcomeTitle);
+  return color(value, tuiTheme.heading);
 }
 
 function muted(value: string): string {
-  return color(value, tuiTheme.welcomeMuted);
+  return color(value, tuiTheme.textMuted);
 }
 
 function text(value: string): string {
-  return color(value, tuiTheme.welcomeText);
+  return color(value, tuiTheme.text);
 }
 
 function formatSessionTitle(session: KanaSessionMetadata): string {

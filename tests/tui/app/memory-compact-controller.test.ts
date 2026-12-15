@@ -18,17 +18,17 @@ class FakeTerminal implements Terminal {
 }
 
 describe("memory compact controller", () => {
-  test("does not add memory commands to editor history", async () => {
+  test("settles the in-place memory compaction row without adding commands to editor history", async () => {
     const editor = new Editor();
+    const transcript = new Transcript();
     const compactCalls: Array<{ scope: string; request: string | undefined }> = [];
     const controller = new MemoryCompactController({
       getLogger: createNoopLogger,
       editor,
-      transcript: new Transcript(),
+      transcript,
       tui: new Tui(new FakeTerminal()),
       onRunStart() {},
       onRunEnd() {},
-      updateStatus() {},
       compactMemory: async (scope, request) => {
         compactCalls.push({ scope, request });
         return [{ target: "project", outcome: "unchanged" }];
@@ -38,6 +38,10 @@ describe("memory compact controller", () => {
     await controller.compact("project", "记录已完成的工作");
 
     expect(compactCalls).toEqual([{ scope: "project", request: "记录已完成的工作" }]);
+    expect(transcript.children).toHaveLength(1);
+    expect(transcript.render(80).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""))).toEqual([
+      "Memory compacted: project unchanged.",
+    ]);
     editor.render(80);
     editor.handleInput("\x1b[A");
     expect(editor.getText()).toBe("");

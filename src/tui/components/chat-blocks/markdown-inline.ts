@@ -165,7 +165,7 @@ export function styleSpans(
       let text = span.text;
 
       if (span.style?.code) {
-        text = color(text, tuiTheme.markdownInlineCode);
+        text = color(text, tuiTheme.command);
       } else if (span.style?.color) {
         text = colorHex(text, span.style.color);
       } else if (options.defaultColor) {

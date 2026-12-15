@@ -129,7 +129,6 @@ function createHarness(options: { save?: () => void; refresh?: () => void } = {}
     showError: (error) => {
       transcript.addChild(new TextBlock(error instanceof Error ? error.message : String(error)));
     },
-    updateStatus: () => {},
   });
 
   return {

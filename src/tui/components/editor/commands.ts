@@ -20,6 +20,7 @@ export type PromptCommandName =
   | "image"
   | "approval"
   | "model"
+  | "theme"
   | "memory"
   | "compact"
   | "usage";
@@ -164,6 +165,11 @@ export const PROMPT_COMMANDS: PromptCommand[] = [
     name: "model",
     availability: "idle",
     description: "Switch provider, model, and reasoning effort.",
+  },
+  {
+    name: "theme",
+    availability: "idle",
+    description: "Choose a TUI theme.",
   },
   {
     name: "memory",

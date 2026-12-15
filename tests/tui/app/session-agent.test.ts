@@ -127,6 +127,7 @@ describe("session-scoped agents", () => {
     });
     const internal = app as unknown as {
       tui: { getFocus(): { handleInput?(data: string): void } | undefined };
+      layout: { render(width: number, availableHeight?: number): string[] };
       transcript: { render(width: number): string[] };
     };
 
@@ -134,7 +135,9 @@ describe("session-scoped agents", () => {
     internal.tui.getFocus()?.handleInput?.("\r");
     await waitFor(() => attempts === 1 && internal.tui.getFocus() instanceof SessionPicker);
 
-    expect(renderTranscript(internal.transcript)).toContain("is in use by another Kana");
+    const layoutLines = internal.layout.render(100, 24).map(stripAnsi);
+    expect(layoutLines.join("\n")).toContain("is in use by another Kana");
+    expect(renderTranscript(internal.transcript)).toBe("");
   });
 
   test("keeps customization controls and MCP disabled in clean mode", async () => {
@@ -169,12 +172,20 @@ describe("session-scoped agents", () => {
     };
 
     app.start();
+    const renderLayout = () => stripAnsi(internal.layout.render(120).join("\n"));
+
     internal.handleCommand({ name: "skills", arguments: "", raw: "/skills" });
+    expect(renderLayout()).toContain("Skills are unavailable in clean mode.");
     internal.handleCommand({ name: "mcp", arguments: "", raw: "/mcp" });
+    expect(renderLayout()).toContain("MCP management is unavailable in clean mode.");
     internal.handleCommand({ name: "memory", arguments: "", raw: "/memory" });
+    expect(renderLayout()).toContain("Memory is unavailable in clean mode.");
     internal.handleCommand({ name: "agents", arguments: "", raw: "/agents" });
+    expect(renderLayout()).toContain("Subagents are unavailable in clean mode.");
     internal.handleCommand({ name: "fork", arguments: "Try another path.", raw: "/fork" });
+    expect(renderLayout()).toContain("Forking sessions is unavailable in clean mode.");
     internal.handleCommand({ name: "resume", arguments: "saved-session", raw: "/resume" });
+    expect(renderLayout().match(/Saved sessions are unavailable in clean mode\./g)).toHaveLength(1);
 
     const transcript = renderTranscript(internal.transcript);
     expect(mcpStartCount).toBe(0);
@@ -182,13 +193,7 @@ describe("session-scoped agents", () => {
     expect(transcript).toContain(
       "Clean mode · temporary session; customizations and saving are disabled.",
     );
-    expect(transcript).toContain("Skills are unavailable in clean mode.");
-    expect(transcript).toContain("MCP management is unavailable in clean mode.");
-    expect(transcript).toContain("Memory is unavailable in clean mode.");
-    expect(transcript).toContain("Subagents are unavailable in clean mode.");
-    expect(transcript).toContain("Forking sessions is unavailable in clean mode.");
-    expect(transcript.match(/Saved sessions are unavailable in clean mode\./g)).toHaveLength(1);
-    expect(stripAnsi(internal.layout.render(120).join("\n"))).toContain("clean");
+    expect(renderLayout()).toContain("clean");
   });
 
   test("holds due wakes while the schedule manager is open and drains them on close", async () => {
@@ -385,10 +390,8 @@ describe("session-scoped agents", () => {
       estimatedContextTokens: 25_000,
     });
 
-    await waitFor(() =>
-      stripAnsi(internal.layout.render(100).join("\n")).includes("Context ~25% used"),
-    );
-    expect(stripAnsi(internal.layout.render(100).join("\n"))).not.toContain("Context ~90% used");
+    await waitFor(() => stripAnsi(internal.layout.render(100).join("\n")).includes("25%"));
+    expect(stripAnsi(internal.layout.render(100).join("\n"))).not.toContain("90%");
 
     calls[0]?.end({ type: "agent_end", reason: "stop", messages: [message] });
     await prompt;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ToolApproval } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 import { formatToolApproval } from "../../../src/tui/tools";
 
@@ -24,13 +24,15 @@ describe("tool approval", () => {
     expect(rendered).toContain("Allow Kana to run shell?");
     expect(rendered).toContain("Command");
     expect(rendered).toContain("  bun test");
-    expect(rendered).toContain("> Allow once");
+    expect(rendered).toContain("› Allow once");
     expect(rendered).toContain("  Deny");
-    expect(rawRendered[0]).toBe(color("Allow Kana to run shell?", tuiTheme.toolActive));
+    expect(rawRendered[0]).toBe(bold(color("Allow Kana to run shell?", tuiTheme.warning)));
     expect(rawRendered.find((line) => line.includes("Allow once"))).toBe(
-      color("> Allow once", tuiTheme.user),
+      color("› Allow once", tuiTheme.accent),
     );
-    expect(rawRendered.find((line) => line.includes("bun test"))).toContain("\x1b[2m");
+    expect(rawRendered.find((line) => line.includes("bun test"))).toBe(
+      color("  bun test", tuiTheme.textMuted),
+    );
   });
 
   test("shows a task invitation with readable full-brightness content", () => {
@@ -45,10 +47,10 @@ describe("tool approval", () => {
     );
 
     const rendered = approval.render(80);
-    expect(rendered[0]).toBe(color("Kana has a task for you", tuiTheme.user));
+    expect(rendered[0]).toBe(bold(color("Kana has a task for you", tuiTheme.accent)));
     expect(rendered).toContain("Check whether the labels are readable.");
     expect(rendered.join("\n")).not.toContain("owned");
-    expect(rendered.map(stripAnsi)).toContain("> Let Kana handle it");
+    expect(rendered.map(stripAnsi)).toContain("› Let Kana handle it");
     expect(rendered.map(stripAnsi)).toContain("  Accept task");
   });
 
@@ -73,10 +75,10 @@ describe("tool approval", () => {
       "Allow Kana to run shell? (Shift+Tab to skip approvals)",
     );
     expect(rendered[0]).toBe(
-      color("Allow Kana to run shell?", tuiTheme.toolActive) +
-        color(" (Shift+Tab to skip approvals)", tuiTheme.shortcutHint),
+      bold(color("Allow Kana to run shell?", tuiTheme.warning)) +
+        color(" (Shift+Tab to skip approvals)", tuiTheme.command),
     );
-    expect(rendered.map(stripAnsi)).toContain("> Allow once");
+    expect(rendered.map(stripAnsi)).toContain("› Allow once");
     expect(task.render(80).map(stripAnsi).join("\n")).not.toContain("Shift+Tab");
 
     approval.handleInput("\x1b[Z");
@@ -102,7 +104,7 @@ describe("tool approval", () => {
 
     const rendered = approval.render(80).map(stripAnsi);
 
-    expect(rendered).toContain("> Allow once");
+    expect(rendered).toContain("› Allow once");
     expect(rendered).toContain("  Always allow this command");
     expect(rendered).toContain("  Deny");
   });
@@ -133,7 +135,7 @@ describe("tool approval", () => {
     expect(rendered).toContain("  create_issue");
     expect(rendered).toContain("Arguments");
     expect(rendered.join("\n")).toContain('"owner": "kana"');
-    expect(rendered).toContain("> Allow once");
+    expect(rendered).toContain("› Allow once");
     expect(rendered).not.toContain("  Always allow this command");
     expect(rendered).toContain("  Deny");
   });
@@ -328,10 +330,10 @@ describe("tool approval", () => {
 
     expect(firstPage.length).toBeLessThanOrEqual(12);
     expect(firstPage.some((line) => line.endsWith("detail lines below"))).toBe(true);
-    expect(firstPage).toContain("Left/Right page detail");
+    expect(firstPage.at(-1)).toContain("←/→ page");
     expect(firstPage).toContain("  // block line 1");
     expect(firstPage).not.toContain("  // block line 40");
-    expect(firstPage).toContain("> Allow once");
+    expect(firstPage).toContain("› Allow once");
     expect(firstPage).toContain("  Deny");
 
     // Right/PageDown paging recovers the complete tail without ever
@@ -345,7 +347,7 @@ describe("tool approval", () => {
     expect(lastPage.length).toBeLessThanOrEqual(12);
     expect(lastPage).toContain("  // block line 40");
     expect(lastPage).not.toContain("  // block line 1");
-    expect(lastPage).toContain("> Allow once");
+    expect(lastPage).toContain("› Allow once");
     expect(lastPage).toContain("  Deny");
   });
 });

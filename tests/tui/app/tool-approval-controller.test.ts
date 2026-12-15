@@ -244,7 +244,7 @@ describe("tool approval controller", () => {
     expect(rendered).toContain("Tool");
     expect(rendered).toContain("  create_issue");
     expect(rendered).toContain("Arguments");
-    expect(rendered).toContain("Left/Right page detail");
+    expect(rendered).toContain("←/→ page");
 
     // The complete arguments stay recoverable through detail paging.
     for (let page = 0; page < 3; page += 1) {

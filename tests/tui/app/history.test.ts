@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createMessageIdentity, type Message } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
 import { addHistoryTimelineToTranscript } from "../../../src/tui/app/history";
-import { ToolCallBlock, Transcript } from "../../../src/tui/components";
+import { collectTranscriptToolBlocks, Transcript } from "../../../src/tui/components";
 import { color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 import { messageIdentityForTest } from "../../helpers/messages";
@@ -125,12 +125,10 @@ describe("tui history transcript", () => {
 
     const lines = transcript.render(100).map(stripAnsi);
 
-    expect(lines).toContain("> show package");
+    expect(lines).toContain("❯ show package");
     expect(lines).toContain("I'll inspect it.");
     expect(lines.some((line) => line.includes("Working ("))).toBe(false);
-    expect(lines).toContain("◆ Read · 13 ms");
-    expect(lines).toContain("  └ package.json");
-    expect(lines).toContain("package.json:1-3 of 3");
+    expect(lines).toContain("◆ Read package.json · 13 ms");
     expect(lines).not.toContain('  "private": true');
   });
 
@@ -170,10 +168,13 @@ describe("tui history transcript", () => {
     addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
 
     const lines = transcript.render(100).map(stripAnsi);
-    expect(lines).toContain("◆ Viewed");
-    expect(lines).toContain("  └ artifacts/screenshot.png");
-    expect(lines).toContain("PNG · 1440×832 · 19 KB");
+    expect(lines).toContain("◆ Viewed artifacts/screenshot.png");
     expect(lines.join("\n")).not.toContain('"byteSize"');
+    const detail = collectTranscriptToolBlocks(transcript)[0]
+      ?.getToolDetailView()
+      .render(100)
+      .map(stripAnsi);
+    expect(detail).toContain("PNG · 1440×832 · 19 KB");
   });
 
   test.each(["result", "artifact", "content"] as const)(
@@ -217,11 +218,14 @@ describe("tui history transcript", () => {
 
       addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
 
-      const rendered = transcript.render(100).map(stripAnsi).join("\n");
-      expect(rendered.includes("SAVED_RESULT_OUTPUT")).toBe(source === "result");
-      expect(rendered.includes("Output stored · 83 KB")).toBe(source === "artifact");
-      expect(rendered.includes("MODEL_FACING_CONTENT_FALLBACK")).toBe(source === "content");
-      expect(rendered).not.toContain("/tmp/kana-artifacts/session/large-output.txt");
+      const detail = collectTranscriptToolBlocks(transcript)[0]
+        ?.getToolDetailView()
+        .render(100)
+        .map(stripAnsi)
+        .join("\n");
+      expect(detail?.includes("SAVED_RESULT_OUTPUT")).toBe(source === "result");
+      expect(detail?.includes("Output stored · 83 KB")).toBe(source === "artifact");
+      expect(detail?.includes("MODEL_FACING_CONTENT_FALLBACK")).toBe(source === "content");
     },
   );
 
@@ -245,13 +249,13 @@ describe("tui history transcript", () => {
     );
 
     const rendered = transcript.render(100);
-    const userLine = rendered.find((line) => stripAnsi(line).includes("> Question")) ?? "";
+    const userLine = rendered.find((line) => stripAnsi(line).includes("❯ Question")) ?? "";
     const headingLine = rendered.find((line) => stripAnsi(line) === "Answer") ?? "";
 
-    expect(tuiTheme.user).not.toEqual(tuiTheme.markdownHeading);
-    expect(userLine).toContain(`\x1b[38;2;${tuiTheme.user.join(";")}m> `);
+    expect(tuiTheme.accent).not.toEqual(tuiTheme.heading);
+    expect(userLine).toContain(`\x1b[38;2;${tuiTheme.accent.join(";")}m❯ `);
     expect(userLine).not.toContain("\x1b[48;");
-    expect(headingLine).toContain(color("Answer", tuiTheme.markdownHeading));
+    expect(headingLine).toContain(color("Answer", tuiTheme.heading));
   });
 
   test("renders tool results even when the original tool call is missing", () => {
@@ -276,9 +280,8 @@ describe("tui history transcript", () => {
 
     const lines = transcript.render(100).map(stripAnsi);
 
-    expect(lines).toContain("◆ Failed to run");
-    expect(lines).toContain("  └ shell");
-    expect(lines).toContain("no call");
+    expect(lines).toContain("◆ Failed to run shell");
+    expect(lines).toContain("  └ no call");
   });
 
   test("renders restored scheduled input consistently with a live wake", () => {
@@ -357,12 +360,9 @@ describe("tui history transcript", () => {
     addHistoryTimelineToTranscript(transcript, timeline);
 
     expect(transcript.render(100).map(stripAnsi)).toEqual([
-      "◆ Updated todos",
-      "  └ 1 active · 0 pending · 1 completed · Persist the accepted snapshot",
+      "◆ Updated todos 1 active · 0 pending · 1 completed · Persist the accepted snapshot",
     ]);
-    const block = transcript.children.find(
-      (child): child is ToolCallBlock => child instanceof ToolCallBlock,
-    );
+    const block = collectTranscriptToolBlocks(transcript)[0];
     expect(block?.getToolDetailView().render(100).map(stripAnsi)).toContain(
       "◉ Persist the accepted snapshot",
     );
@@ -443,7 +443,7 @@ describe("tui history transcript", () => {
     expect(stripAnsi(marker)).toBe(
       "Previous agent run was interrupted; recorded history was recovered safely.",
     );
-    expect(marker).toContain(`\x1b[38;2;${tuiTheme.muted.join(";")}m`);
+    expect(marker).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
   });
 
   test("renders context compaction markers in timeline order", () => {
@@ -476,7 +476,191 @@ describe("tui history transcript", () => {
     const marker = rendered.find((line) => stripAnsi(line).includes("Context compacted")) ?? "";
 
     expect(stripAnsi(marker)).toContain("Context compacted · 812k → ~430k tokens");
-    expect(marker).toContain(`\x1b[38;2;${tuiTheme.muted.join(";")}m`);
+    expect(marker).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
+  });
+
+  test("strips internal LLM instructions from idle wake notifications and hides mid-work background completions", () => {
+    const transcript = new Transcript();
+    const messages: Message[] = [
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "text", text: "Started background work." }],
+      },
+      {
+        ...createMessageIdentity({ kind: "subagent_completion", agentId: "sub-1" }),
+        role: "user",
+        content: [
+          "[Subagent completion]",
+          "Subagent sub-1 (research) run 1 reached completed.",
+          "Use wait_subagent to read its latest result before deciding the next action.",
+        ].join("\n"),
+      },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "tool_call", id: "call-1", name: "read", args: { path: "src/a.ts" } }],
+      },
+      {
+        ...messageIdentityForTest("tool"),
+        role: "tool",
+        toolCallId: "call-1",
+        toolName: "read",
+        content: "a",
+        result: { path: "src/a.ts", content: "a" },
+        isError: false,
+      },
+      {
+        ...createMessageIdentity({ kind: "job_completion", jobId: "job-1" }),
+        role: "user",
+        content: [
+          "[Background Job completion]",
+          "Job job-1 reached exited.",
+          "exitCode: 0",
+          "Use job_output to consume any remaining output before deciding the next action.",
+        ].join("\n"),
+      },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [
+          { type: "tool_call", id: "call-2", name: "job_output", args: { jobId: "job-1" } },
+        ],
+      },
+      {
+        ...messageIdentityForTest("tool"),
+        role: "tool",
+        toolCallId: "call-2",
+        toolName: "job_output",
+        content: "ok",
+        result: { stdout: "ok" },
+        isError: false,
+      },
+    ];
+
+    addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
+    const lines = transcript.render(100).map(stripAnsi);
+
+    expect(lines).toEqual([
+      "Started background work.",
+      "",
+      "Subagent sub-1 (research) run 1 reached completed.",
+      "",
+      "◆ Read src/a.ts",
+      "◆ Read job job-1",
+    ]);
+  });
+
+  test("uses turn_start and turn_end boundaries to distinguish idle wakeups from mid-run background completions", () => {
+    const transcript = new Transcript();
+    const toolCallMsg: Message = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "tool_call", id: "call-1", name: "read", args: { path: "src/a.ts" } }],
+    };
+    const toolResultMsg: Message = {
+      ...messageIdentityForTest("tool"),
+      role: "tool",
+      toolCallId: "call-1",
+      toolName: "read",
+      content: "a",
+      result: { path: "src/a.ts", content: "a" },
+      isError: false,
+    };
+    const wakeMsg: Message = {
+      ...createMessageIdentity({ kind: "job_completion", jobId: "job-wake" }),
+      role: "user",
+      content: "[Background Job completion]\nJob job-wake reached exited.\nUse job_output to read.",
+    };
+    const replyBeforeMidNotice: Message = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "text", text: "Checking result." }],
+    };
+    const midRunSubagent: Message = {
+      ...createMessageIdentity({ kind: "subagent_completion", agentId: "sub-mid" }),
+      role: "user",
+      content: "[Subagent completion]\nSubagent sub-mid reached completed.",
+    };
+
+    const timeline: KanaSessionTimelineEntry[] = [
+      {
+        type: "turn_start",
+        id: "t1-start",
+        parentId: null,
+        timestamp: "2026-07-24T00:00:00.000Z",
+        turnId: "t1",
+        kind: "agent",
+      },
+      {
+        type: "message",
+        id: "m1",
+        parentId: "t1-start",
+        timestamp: "2026-07-24T00:00:00.000Z",
+        message: toolCallMsg,
+      },
+      {
+        type: "message",
+        id: "m2",
+        parentId: "m1",
+        timestamp: "2026-07-24T00:00:00.000Z",
+        message: toolResultMsg,
+      },
+      {
+        type: "turn_end",
+        id: "t1-end",
+        parentId: "m2",
+        timestamp: "2026-07-24T00:00:01.000Z",
+        turnId: "t1",
+        outcome: "stop",
+      },
+      {
+        type: "turn_start",
+        id: "t2-start",
+        parentId: "t1-end",
+        timestamp: "2026-07-24T00:00:02.000Z",
+        turnId: "t2",
+        kind: "agent",
+      },
+      {
+        type: "message",
+        id: "m3",
+        parentId: "t2-start",
+        timestamp: "2026-07-24T00:00:02.000Z",
+        message: wakeMsg,
+      },
+      {
+        type: "message",
+        id: "m4",
+        parentId: "m3",
+        timestamp: "2026-07-24T00:00:03.000Z",
+        message: replyBeforeMidNotice,
+      },
+      {
+        type: "message",
+        id: "m5",
+        parentId: "m4",
+        timestamp: "2026-07-24T00:00:04.000Z",
+        message: midRunSubagent,
+      },
+      {
+        type: "turn_end",
+        id: "t2-end",
+        parentId: "m5",
+        timestamp: "2026-07-24T00:00:05.000Z",
+        turnId: "t2",
+        outcome: "stop",
+      },
+    ];
+
+    addHistoryTimelineToTranscript(transcript, timeline);
+    expect(transcript.render(100).map(stripAnsi)).toEqual([
+      "◆ Read src/a.ts",
+      "",
+      "Job job-wake reached exited.",
+      "",
+      "Checking result.",
+    ]);
   });
 });
 

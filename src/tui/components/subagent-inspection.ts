@@ -1,6 +1,5 @@
 import type { Message } from "@/core";
 import type { KanaSubagentInspection } from "@/kana";
-import { tuiTheme } from "../theme";
 import {
   HostedToolBlock,
   MarkdownBlock,
@@ -53,9 +52,7 @@ export function createSubagentInspectionView(
   }
 
   if (inspection.error) {
-    transcript.addChild(
-      new TextBlock(inspection.error, { color: tuiTheme.error, prefix: "Error: " }),
-    );
+    transcript.addChild(new TextBlock(inspection.error, { color: "error", prefix: "Error: " }));
   }
 
   return {

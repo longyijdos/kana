@@ -240,6 +240,19 @@ export class KanaConversationHost<TConfiguration = never> {
     return this.configData.tui;
   }
 
+  saveTuiTheme(theme: string): void {
+    if (!this.persistent) {
+      this.configData = reviseKanaConfig(this.configData, (draft) => {
+        draft.tui.theme = theme;
+      });
+      return;
+    }
+
+    this.configData = this.configStore.update((draft) => {
+      draft.tui.theme = theme;
+    });
+  }
+
   get toolApprovals(): KanaToolApprovals {
     return this.toolApprovalStore.load();
   }

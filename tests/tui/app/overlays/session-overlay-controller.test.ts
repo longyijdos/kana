@@ -113,7 +113,7 @@ describe("session overlay controller", () => {
     expect(stripAnsi(harness.transcript.render(80).join("\n"))).toContain(
       "Deleted session Test session.",
     );
-    expect(harness.events).toEqual(["status:idle"]);
+    expect(harness.events).toEqual([]);
   });
 
   test("keeps the empty picker open after deleting the last session", async () => {
@@ -137,7 +137,7 @@ describe("session overlay controller", () => {
 
     expect(harness.focused()).toContain("Sessions");
     expect(harness.focused()).toContain("No saved sessions for this workspace.");
-    expect(harness.focused()).toContain(HELP_LINE);
+    expect(harness.focused()).toContain("Esc close");
     expect(harness.tui.getFocus()).not.toBe(harness.editor);
   });
 
@@ -217,7 +217,6 @@ function createHarness(options: {
     onResume: (sessionId) => events.push(`resume:${sessionId}`),
     onStop: () => events.push("stop"),
     onError: (error) => events.push(`error:${String(error)}`),
-    updateStatus: (phase) => events.push(`status:${phase}`),
   });
 
   return {
@@ -233,7 +232,7 @@ function createHarness(options: {
 }
 
 function selectedLine(text: string): string {
-  return text.split("\n").find((line) => line.startsWith("> ")) ?? "";
+  return text.split("\n").find((line) => line.startsWith("› ")) ?? "";
 }
 
 async function flush(): Promise<void> {

@@ -47,10 +47,10 @@ export function renderMarkdownMermaid(
 }
 
 const MERMAID_SPAN_COLOR_KEYS = {
-  border: "markdownRule",
-  edge: "markdownHeading",
-  edgeLabel: "markdownQuote",
-  title: "markdownHeading",
+  border: "rule",
+  edge: "heading",
+  edgeLabel: "textMuted",
+  title: "heading",
 } as const satisfies Record<Exclude<Cls, "none" | "text">, keyof typeof tuiTheme>;
 
 function styleMermaidSpan(span: Span, textColor: Color | undefined): string {
@@ -61,7 +61,7 @@ function styleMermaidSpan(span: Span, textColor: Color | undefined): string {
   const styled = color(
     span.text,
     span.cls === "text"
-      ? (textColor ?? tuiTheme.markdownText)
+      ? (textColor ?? tuiTheme.text)
       : tuiTheme[MERMAID_SPAN_COLOR_KEYS[span.cls]],
   );
 

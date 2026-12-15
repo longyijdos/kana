@@ -1,7 +1,7 @@
 import type { ToolCallContent } from "@/core";
 import {
   type Color,
-  dim,
+  color,
   renderHighlightedLine,
   splitLines,
   truncateToWidth,
@@ -27,7 +27,9 @@ export function formatEditOutput(
   const lines: string[] = [];
 
   if (replacements !== undefined) {
-    lines.push(dim(`${replacements} replacement${replacements === 1 ? "" : "s"}`));
+    lines.push(
+      color(`${replacements} replacement${replacements === 1 ? "" : "s"}`, tuiTheme.textMuted),
+    );
   }
 
   if (detail === "compact") {
@@ -45,7 +47,7 @@ export function formatEditOutput(
     const totalLines = diffGroups.reduce((total, group) => total + group.lines.length, 0);
     const omittedLines = totalLines - COMPACT_EDIT_LINE_LIMIT;
     if (omittedLines > 0) {
-      lines.push(dim(`... ${omittedLines} more lines`));
+      lines.push(color(`… ${omittedLines} more lines`, tuiTheme.textMuted));
     }
 
     return lines;
@@ -74,6 +76,23 @@ export function hasExpandableEditOutput(
   return contentWidth !== undefined && diffLines.some((line) => visibleWidth(line) > contentWidth);
 }
 
+export function summarizeEditLineChanges(
+  args: unknown,
+): { readonly added: number; readonly removed: number } | undefined {
+  const edits = parseEdits(args);
+  if (edits.length === 0) {
+    return undefined;
+  }
+
+  let added = 0;
+  let removed = 0;
+  for (const edit of edits) {
+    removed += edit.oldText.length === 0 ? 0 : diffSourceLines(edit.oldText).length;
+    added += edit.newText.length === 0 ? 0 : diffSourceLines(edit.newText).length;
+  }
+  return { added, removed };
+}
+
 function parseEdits(args: unknown): Array<{ oldText: string; newText: string }> {
   const edits = getArrayProperty(args, "edits") ?? [];
 
@@ -96,12 +115,12 @@ function buildDiffGroups(edits: Array<{ oldText: string; newText: string }>): Di
     {
       lines: diffSourceLines(edit.oldText),
       marker: "-" as const,
-      lineBackground: tuiTheme.diffDeleteBackground,
+      lineBackground: tuiTheme.diffDeleteBg,
     },
     {
       lines: diffSourceLines(edit.newText),
       marker: "+" as const,
-      lineBackground: tuiTheme.diffInsertBackground,
+      lineBackground: tuiTheme.diffInsertBg,
     },
   ]);
 }

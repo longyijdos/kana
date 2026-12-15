@@ -4,13 +4,10 @@ import {
   type Editor,
   SessionPicker,
   type SessionPickerDecision,
-  type StatusLineState,
   TextBlock,
   type Transcript,
 } from "../../components";
-import { tuiTheme } from "../../theme";
 import type { BottomAreaController } from "../bottom-area-controller";
-import type { RunPhase } from "../status-phase";
 
 export type SessionOverlayControllerOptions = {
   editor: Editor;
@@ -22,7 +19,6 @@ export type SessionOverlayControllerOptions = {
   onResume: (sessionId: string) => void;
   onStop: () => void;
   onError: (error: unknown) => void;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
 };
 
 export class SessionOverlayController {
@@ -120,13 +116,10 @@ export class SessionOverlayController {
           ? `Deleted session ${session.title || session.id}.`
           : `Session not found: ${session.id}`,
         {
-          color: deleted ? tuiTheme.muted : tuiTheme.error,
+          color: deleted ? "textMuted" : "error",
         },
       ),
     );
-    if (deleted) {
-      this.options.updateStatus("idle", { activeTool: undefined });
-    }
     picker?.replaceSessions(this.options.listSessions());
     this.restorePicker(picker);
   }

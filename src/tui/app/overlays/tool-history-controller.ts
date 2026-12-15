@@ -1,6 +1,6 @@
 import {
+  collectTranscriptToolBlocks,
   type Editor,
-  ToolCallBlock,
   type ToolHistoryEntry,
   ToolHistoryPicker,
   type ToolHistoryPickerDecision,
@@ -84,10 +84,8 @@ export class ToolHistoryController {
   // Newest first mirrors Ctrl+O. Include every ToolCallBlock regardless of state,
   // output length, or schema; never include non-tool transcript children.
   private collectEntries(): ToolHistoryEntry[] {
-    const blocks = this.options.transcript.children.filter(
-      (child): child is ToolCallBlock => child instanceof ToolCallBlock,
-    );
-
-    return blocks.map((block) => block.getToolHistoryEntry()).reverse();
+    return collectTranscriptToolBlocks(this.options.transcript)
+      .map((block) => block.getToolHistoryEntry())
+      .reverse();
   }
 }

@@ -31,7 +31,7 @@ import { backgroundMarker, formatStatusActivity, overwriteMarker, toolText } fro
 export function highlightOverwriteMarker(text: string): string {
   return text
     .replaceAll(overwriteMarker, color(overwriteMarker, tuiTheme.error))
-    .replaceAll(backgroundMarker, color(backgroundMarker, tuiTheme.usageWarning));
+    .replaceAll(backgroundMarker, color(backgroundMarker, tuiTheme.warning));
 }
 
 export function formatToolTranscriptTitle(
@@ -71,6 +71,15 @@ export function formatToolTranscriptTitle(
   if (toolCall.name === "run_code" && isRunCodeResult(result)) {
     const count = result.calls.length;
     return { activity: `Ran code · ${count} ${count === 1 ? "call" : "calls"}` };
+  }
+  if (
+    toolCall.name === "delegate_user_task" &&
+    getStringProperty(result, "status") === "declined"
+  ) {
+    return { activity: target ? "Task declined ·" : "Task declined", target };
+  }
+  if (toolCall.name === "cancel_wake" && getBooleanProperty(result, "cancelled") === false) {
+    return { activity: target ? "Wake not found ·" : "Wake not found", target };
   }
   return { activity: target ? text.doneTitle.replace(` ${target}`, "") : text.doneTitle, target };
 }
@@ -121,7 +130,7 @@ export function formatToolOutput(
     return renderText(
       formatArtifactOutput(sanitizedResult, detail),
       width,
-      tuiTheme.toolOutput,
+      tuiTheme.textSecondary,
       detail,
     );
   }
@@ -130,7 +139,7 @@ export function formatToolOutput(
     return renderText(
       sanitizedResult === undefined ? "" : String(sanitizedResult),
       width,
-      tuiTheme.toolOutput,
+      tuiTheme.textSecondary,
       detail,
     );
   }
@@ -149,21 +158,26 @@ export function formatToolOutput(
         return renderText(
           formatRunCodeOutput(sanitizedResult),
           width,
-          isError ? tuiTheme.error : tuiTheme.toolOutput,
+          isError ? tuiTheme.error : tuiTheme.textSecondary,
           detail,
         );
       }
       break;
     case "list":
-      return renderText(formatListOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatListOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "glob":
-      return renderText(formatGlobOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatGlobOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "grep":
-      return renderText(formatGrepOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatGrepOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "read":
-      return renderText(formatReadOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(formatReadOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
     case "view_image":
-      return renderText(formatViewImageOutput(sanitizedResult), width, tuiTheme.toolOutput, detail);
+      return renderText(
+        formatViewImageOutput(sanitizedResult),
+        width,
+        tuiTheme.textSecondary,
+        detail,
+      );
     case "write":
       return formatWriteOutput(sanitizedToolCall, sanitizedResult, detail, width);
     case "edit":
@@ -172,8 +186,8 @@ export function formatToolOutput(
       // Preserve the old tail-style compact preview ("... N more lines").
       const output = formatShellOutput(sanitizedResult);
       return detail === "full"
-        ? renderText(output, width, tuiTheme.toolOutput, detail)
-        : renderCompactText(output, width, tuiTheme.toolOutput, "tail");
+        ? renderText(output, width, tuiTheme.textSecondary, detail)
+        : renderCompactText(output, width, tuiTheme.textSecondary, "tail");
     }
     case "todo_write": {
       const items = getTodoItems(sanitizedResult);
@@ -185,7 +199,7 @@ export function formatToolOutput(
       return [];
   }
 
-  return renderText(stringifyToolResult(sanitizedResult), width, tuiTheme.toolOutput, detail);
+  return renderText(stringifyToolResult(sanitizedResult), width, tuiTheme.textSecondary, detail);
 }
 
 function renderText(
@@ -337,6 +351,36 @@ export function resolveToolTarget(toolCall: ToolCallContent, result?: unknown): 
     case "shell":
     case "job_start":
       return getStringProperty(toolCall.args, "command") ?? toolCall.name;
+
+    case "job_output":
+    case "job_kill":
+      return getStringProperty(toolCall.args, "jobId");
+
+    case "spawn_subagent": {
+      const profile = getStringProperty(toolCall.args, "profile");
+      const task = getStringProperty(toolCall.args, "task");
+      return (
+        [profile, task].filter((part): part is string => Boolean(part)).join(" · ") || undefined
+      );
+    }
+
+    case "wait_subagent":
+    case "cancel_subagent":
+      return getStringProperty(toolCall.args, "agentId");
+
+    case "continue_subagent": {
+      const agentId = getStringProperty(toolCall.args, "agentId");
+      const message = getStringProperty(toolCall.args, "message");
+      return (
+        [agentId, message].filter((part): part is string => Boolean(part)).join(" · ") || undefined
+      );
+    }
+
+    case "delegate_user_task":
+      return getStringProperty(toolCall.args, "task");
+
+    case "cancel_wake":
+      return getStringProperty(toolCall.args, "id");
 
     case "todo_write":
       return formatTodoTarget(getTodoItems(result) ?? []);

@@ -1,5 +1,5 @@
 import type { KanaUsageScope, KanaUsageSummary } from "@/kana";
-import { type Editor, MarkdownBlock, TextBlock, UsageSummaryBlock } from "../../components";
+import { type Editor, MarkdownBlock, UsageSummaryBlock } from "../../components";
 import {
   formatPromptCommandHelpLine,
   formatPromptShortcutHelpLine,
@@ -13,15 +13,14 @@ import {
   PROMPT_TEMPLATE_SHORTCUT,
   PROMPT_TEMPLATES_TITLE,
 } from "../../components/editor/commands";
+import { bold, color, wrapPlainText } from "../../render";
 import { tuiTheme } from "../../theme";
 import type { MemoryScope } from "../memory-compact-controller";
-import type { StatusProjectionController } from "../status-projection-controller";
 import type { ContentViewerController } from "./content-viewer-controller";
 
 export type InformationViewerControllerOptions = {
   editor: Editor;
   contentViewer: ContentViewerController;
-  status: StatusProjectionController;
   cleanMode: boolean;
   hyperlinks: boolean;
   renderLatex: boolean;
@@ -73,32 +72,40 @@ export class InformationViewerController {
       title: `Usage · ${summary.scope}`,
       render: (contentWidth) => usage.render(contentWidth),
     });
-    this.markIdle();
   }
 
   openHelp(): void {
-    const help = new TextBlock(
-      [
-        PROMPT_TEMPLATES_TITLE,
-        formatPromptShortcutHelpLine(PROMPT_TEMPLATE_SHORTCUT),
-        PROMPT_SKILLS_TITLE,
-        formatPromptShortcutHelpLine(PROMPT_SKILL_SHORTCUT),
-        PROMPT_COMMANDS_TITLE,
-        ...PROMPT_COMMANDS.map(formatPromptCommandHelpLine),
-        "",
-        PROMPT_SHORTCUTS_TITLE,
-        "",
-        ...PROMPT_SHORTCUTS.map(formatPromptShortcutHelpLine),
-      ].join("\n"),
-      { color: tuiTheme.muted },
-    );
+    const sections = [
+      {
+        title: PROMPT_TEMPLATES_TITLE,
+        entries: [formatPromptShortcutHelpLine(PROMPT_TEMPLATE_SHORTCUT)],
+      },
+      {
+        title: PROMPT_SKILLS_TITLE,
+        entries: [formatPromptShortcutHelpLine(PROMPT_SKILL_SHORTCUT)],
+      },
+      {
+        title: PROMPT_COMMANDS_TITLE,
+        entries: PROMPT_COMMANDS.map(formatPromptCommandHelpLine),
+      },
+      {
+        title: PROMPT_SHORTCUTS_TITLE,
+        entries: PROMPT_SHORTCUTS.map(formatPromptShortcutHelpLine),
+      },
+    ];
 
     this.options.editor.clear();
     this.options.contentViewer.open({
       title: PROMPT_HELP_TITLE,
-      render: (contentWidth) => help.render(contentWidth),
+      render: (contentWidth) =>
+        sections.flatMap((section, index) => [
+          ...(index > 0 ? [""] : []),
+          bold(color(section.title, tuiTheme.heading)),
+          ...section.entries.flatMap((entry) =>
+            wrapPlainText(entry, contentWidth).map((line) => color(line, tuiTheme.textMuted)),
+          ),
+        ]),
     });
-    this.markIdle();
   }
 
   openTodos(): void {
@@ -106,11 +113,5 @@ export class InformationViewerController {
       title: "Todos",
       render: this.options.renderTodos,
     });
-  }
-
-  private markIdle(): void {
-    if (!this.options.status.running) {
-      this.options.status.update("idle", { activeTool: undefined });
-    }
   }
 }

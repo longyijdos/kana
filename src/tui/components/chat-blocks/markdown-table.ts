@@ -155,7 +155,7 @@ export function renderMarkdownTable(
 
   const lines = [
     ...renderGridRow(header, columnWidths, table.alignments, {
-      color: options.color ?? tuiTheme.markdownTable,
+      color: options.color ?? tuiTheme.textSecondary,
       forceBold: true,
     }),
     renderSeparator(columnWidths, HEADER_SEPARATOR),
@@ -164,7 +164,7 @@ export function renderMarkdownTable(
   for (const [index, row] of committedRows.entries()) {
     lines.push(
       ...renderGridRow(row.cells, columnWidths, table.alignments, {
-        color: options.color ?? tuiTheme.markdownTable,
+        color: options.color ?? tuiTheme.textSecondary,
       }),
     );
     if (index + 1 < committedRows.length) {
@@ -382,7 +382,7 @@ function renderSeparator(columnWidths: number[], character: string): string {
     .map((width) => character.repeat(width + CELL_PADDING * 2))
     .join(" ".repeat(COLUMN_GAP));
 
-  return color(separator, tuiTheme.markdownRule);
+  return color(separator, tuiTheme.rule);
 }
 
 function renderTableRecords(
@@ -403,7 +403,7 @@ function renderTableRecords(
       rendered.push(...renderRecordCell(row.cells[column]!, width, "  ", options, false));
     }
     if (rowIndex + 1 < rows.length) {
-      rendered.push(color(BODY_SEPARATOR.repeat(width), tuiTheme.markdownRule));
+      rendered.push(color(BODY_SEPARATOR.repeat(width), tuiTheme.rule));
     }
   }
 
@@ -420,7 +420,7 @@ function renderPendingRow(
   return wrapped.map((line) =>
     truncateToWidth(
       styleSpans(line, {
-        defaultColor: options.color ?? tuiTheme.markdownTable,
+        defaultColor: options.color ?? tuiTheme.textSecondary,
       }),
       width,
     ),
@@ -441,7 +441,7 @@ function renderRecordCell(
   return wrapped.map((line) =>
     truncateToWidth(
       `${prefix}${styleSpans(line, {
-        defaultColor: options.color ?? tuiTheme.markdownTable,
+        defaultColor: options.color ?? tuiTheme.textSecondary,
         forceBold,
       })}`,
       width,

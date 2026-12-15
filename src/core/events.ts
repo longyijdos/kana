@@ -8,9 +8,24 @@ import type { ModelUsage } from "./usage";
 
 type StopReason = AssistantStopReason;
 
+type ProviderRetryInfo = {
+  readonly attempt: number;
+  readonly maxRetries: number;
+  readonly delayMs: number;
+  readonly reason: string;
+};
+
 // delta is the increment parsed from the current provider stream chunk.
 // snapshot is the assistant message after applying that increment.
 export type AssistantMessageEvent =
+  | {
+      readonly type: "retry_start";
+      readonly retry: ProviderRetryInfo;
+    }
+  | {
+      readonly type: "retry_end";
+      readonly attempt: number;
+    }
   | {
       readonly type: "start";
       readonly snapshot: AssistantMessage;

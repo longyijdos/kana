@@ -1,20 +1,18 @@
 import type { KanaMcpServerActivation } from "@/kana";
 import type { OAuthTokenStatus } from "@/oauth";
-import type { Editor, StatusLineState, Transcript } from "../../components";
+import type { Editor, Transcript } from "../../components";
 import {
+  ActivityBlock,
   type McpAuthAction,
   McpAuthActionMenu,
   type McpAuthActionMenuDecision,
   McpServerManager,
   type McpServerManagerDecision,
   type McpServerManagerItem,
-  TextBlock,
 } from "../../components";
 import { singleLine } from "../../render";
 import type { Tui } from "../../runtime";
-import { tuiTheme } from "../../theme";
 import type { BottomAreaController } from "../bottom-area-controller";
-import type { RunPhase } from "../status-phase";
 
 export type McpServerManagerControllerOptions = {
   editor: Editor;
@@ -31,14 +29,13 @@ export type McpServerManagerControllerOptions = {
   signOutServer?(serverId: string): Promise<OAuthTokenStatus>;
   onClose: (changed: boolean) => void;
   showError: (error: unknown) => void;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
 };
 
 export class McpServerManagerController {
   private activeManager?: McpServerManager;
   private activeAuthMenu?: McpAuthActionMenu;
   private servers: McpServerManagerItem[] = [];
-  private authOperation?: { controller: AbortController; block: TextBlock; serverId: string };
+  private authOperation?: { controller: AbortController; block: ActivityBlock; serverId: string };
   private reloadRequired = false;
 
   constructor(private readonly options: McpServerManagerControllerOptions) {}
@@ -138,14 +135,11 @@ export class McpServerManagerController {
     }
 
     const controller = new AbortController();
-    const block = new TextBlock(formatAuthOperationStart(serverId, action), {
-      color: tuiTheme.muted,
-    });
+    const block = new ActivityBlock(formatAuthOperationStart(serverId, action));
     const operation = { controller, block, serverId };
     this.authOperation = operation;
     this.options.transcript.addChild(block);
     menu.setOperation(formatAuthMenuOperation(action));
-    this.options.updateStatus("starting", { activeTool: undefined });
     this.options.tui.requestRender();
 
     try {
@@ -164,19 +158,19 @@ export class McpServerManagerController {
       if (action === "sign_out") {
         server.enabled = false;
         this.reloadRequired ||= wasEnabled;
-        block.setText(
+        block.setSettled(
           `Signed out of MCP OAuth server ${singleLine(serverId)}. The server has been disabled.`,
         );
       } else {
         this.reloadRequired ||= server.enabled;
-        block.setText(`MCP OAuth authorized: ${singleLine(serverId)}.`);
+        block.setSettled(`MCP OAuth authorized: ${singleLine(serverId)}.`);
       }
     } catch (error) {
       if (this.authOperation !== operation) {
         return;
       }
       if (controller.signal.aborted) {
-        block.setText(`MCP OAuth authorization cancelled: ${singleLine(serverId)}.`);
+        block.setSettled(`MCP OAuth authorization cancelled: ${singleLine(serverId)}.`);
       } else {
         this.options.transcript.removeChild(block);
         this.options.showError(error);
@@ -185,7 +179,6 @@ export class McpServerManagerController {
       if (this.authOperation === operation) {
         this.authOperation = undefined;
         menu.setOperation(undefined);
-        this.options.updateStatus("idle", { activeTool: undefined });
         this.returnToManager();
       }
     }
@@ -194,7 +187,7 @@ export class McpServerManagerController {
   private runConfiguredAuthAction(
     serverId: string,
     action: McpAuthAction,
-    operation: { controller: AbortController; block: TextBlock; serverId: string },
+    operation: { controller: AbortController; block: ActivityBlock; serverId: string },
     signal: AbortSignal,
   ): Promise<OAuthTokenStatus> {
     if (action === "sign_out") {
@@ -212,7 +205,12 @@ export class McpServerManagerController {
         if (this.authOperation !== operation) {
           return;
         }
-        operation.block.setText(formatAuthorizationUrl(serverId, url));
+        operation.block.setActive(
+          `Authorizing MCP server ${singleLine(serverId)} in your browser.`,
+          {
+            bodyLines: ["If the browser did not open, use this temporary URL:", url],
+          },
+        );
         this.options.tui.requestRender();
       },
       signal,
@@ -224,7 +222,7 @@ export class McpServerManagerController {
     if (!operation) {
       return;
     }
-    operation.block.setText(
+    operation.block.setSettled(
       `MCP OAuth authorization cancelled: ${singleLine(operation.serverId)}.`,
     );
     operation.controller.abort(new Error("MCP OAuth authorization was cancelled."));
@@ -269,12 +267,4 @@ function formatAuthOperationStart(serverId: string, action: McpAuthAction): stri
 
 function formatAuthMenuOperation(action: McpAuthAction): string {
   return action === "sign_out" ? "Signing out..." : "Waiting for browser authorization...";
-}
-
-function formatAuthorizationUrl(serverId: string, url: string): string {
-  return [
-    `Authorizing MCP server ${singleLine(serverId)} in your browser.`,
-    "If the browser did not open, use this temporary URL:",
-    url,
-  ].join("\n");
 }

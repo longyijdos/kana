@@ -1,4 +1,4 @@
-import { color, dim, summarizeText, truncateToWidth, wrapAnsiText } from "../render";
+import { color, summarizeText, truncateToWidth, visibleWidth, wrapAnsiText } from "../render";
 import type { Component } from "../runtime";
 import {
   isDown,
@@ -13,9 +13,16 @@ import {
 } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  META_SEPARATOR,
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+} from "./chrome";
 
 const TOOL_RESULT_VIEWER_VISIBLE_LIMIT = 18;
-const TOOL_RESULT_VIEWER_RESERVED_ROWS = 5;
+const INLINE_HEADER_RESERVED_ROWS = 4;
+const STACKED_HEADER_RESERVED_ROWS = 5;
 
 export type ContentView = {
   title: string;
@@ -101,11 +108,25 @@ export class ContentViewer implements Component {
       .render(contentWidth)
       .flatMap((line) => wrapAnsiText(line, contentWidth));
     this.contentLength = content.length;
+    const rawTitle = formatViewerTitle(summarizeText(this.view.title));
+
+    if (content.length === 0) {
+      return [
+        truncateToWidth(rawTitle, width),
+        color("No output yet.", tuiTheme.textMuted),
+        renderFooterHint(["Esc close"], width),
+      ];
+    }
+
+    const maxCounterWidth = visibleWidth(
+      `Lines ${content.length}-${content.length} of ${content.length}`,
+    );
+    const inlineHeader = visibleWidth(rawTitle) + 2 + maxCounterWidth <= width;
     this.viewport.setVisibleLimit(
       visibleLimitForHeight(
         this.maximumVisibleLines,
         availableHeight,
-        TOOL_RESULT_VIEWER_RESERVED_ROWS,
+        inlineHeader ? INLINE_HEADER_RESERVED_ROWS : STACKED_HEADER_RESERVED_ROWS,
       ),
       content.length,
     );
@@ -113,21 +134,16 @@ export class ContentViewer implements Component {
       this.viewport.moveTo(content.length - 1, content.length);
     }
     const window = this.viewport.window(content.length);
-    const title = truncateToWidth(
-      color(summarizeText(this.view.title), tuiTheme.bottomTitle),
-      width,
-    );
-    const lines = [title];
-
-    if (content.length === 0) {
-      lines.push(dim("No output yet."));
-      return lines;
-    }
-
-    lines.push(dim(`Lines ${window.start + 1}-${window.end} of ${content.length}`));
+    const counterText = `Lines ${window.start + 1}-${window.end} of ${content.length}`;
+    const counter = color(counterText, tuiTheme.textMuted);
+    const lines = inlineHeader
+      ? [
+          `${rawTitle}${" ".repeat(width - visibleWidth(rawTitle) - visibleWidth(counterText))}${counter}`,
+        ]
+      : [truncateToWidth(rawTitle, width), truncateToWidth(counter, width)];
 
     if (window.hiddenBefore > 0) {
-      lines.push(dim(`... ${window.hiddenBefore} lines above`));
+      lines.push(renderOverflowIndicator(window.hiddenBefore, "above", "lines"));
     }
 
     for (let index = window.start; index < window.end; index += 1) {
@@ -135,16 +151,27 @@ export class ContentViewer implements Component {
     }
 
     if (window.hiddenAfter > 0) {
-      lines.push(dim(`... ${window.hiddenAfter} lines below`));
+      lines.push(renderOverflowIndicator(window.hiddenAfter, "below", "lines"));
     }
 
-    const footer =
+    const footerParts =
       this.options.onPrevious !== undefined || this.options.onNext !== undefined
-        ? "Esc close  Up/Down scroll  Left/Right page  [/] tool"
-        : "Esc close  Up/Down scroll  Left/Right page";
+        ? ["↑/↓ scroll", "←/→ page", "[/] tool", "Esc close"]
+        : ["↑/↓ scroll", "←/→ page", "Esc close"];
 
-    lines.push(truncateToWidth(dim(footer), width));
+    lines.push(renderFooterHint(footerParts, width));
 
     return lines;
   }
+}
+
+function formatViewerTitle(title: string): string {
+  const splitIndex = title.indexOf(META_SEPARATOR);
+  if (splitIndex < 0) {
+    return renderPanelTitle(title);
+  }
+  return renderPanelTitle(
+    title.slice(0, splitIndex),
+    title.slice(splitIndex + META_SEPARATOR.length),
+  );
 }

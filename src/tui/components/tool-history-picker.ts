@@ -1,11 +1,18 @@
-import { color, dim, truncateToWidth } from "../render";
+import { color, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEnter, isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 const TOOL_HISTORY_PICKER_VISIBLE_LIMIT = 10;
-const TOOL_HISTORY_PICKER_RESERVED_ROWS = 3;
+const TOOL_HISTORY_PICKER_RESERVED_ROWS = 4;
 
 // Picker rows are tool-agnostic: title plus an optional one-line summary.
 // Tool-specific composition happens in ToolCallBlock / tools formatting, so
@@ -65,10 +72,13 @@ export class ToolHistoryPicker implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const lines = [color("Tool history", tuiTheme.bottomTitle)];
+    const lines = [truncateToWidth(renderPanelTitle("Tool history"), width)];
 
     if (this.entries.length === 0) {
-      lines.push(dim("No tool calls in this session."));
+      lines.push(
+        color("No tool calls in this session.", tuiTheme.textMuted),
+        renderFooterHint(["Esc close"], width),
+      );
       return lines;
     }
 
@@ -83,21 +93,22 @@ export class ToolHistoryPicker implements Component {
     const viewport = this.viewport.visible(this.entries);
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier tools`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", "tools"));
     }
 
     for (const { item: entry, selected } of viewport.rows) {
-      const marker = selected ? "> " : "  ";
+      const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const label = `${marker}${formatEntry(entry)}`;
-      const rendered = selected ? color(label, tuiTheme.user) : color(label, tuiTheme.muted);
+      const rendered = selected ? color(label, tuiTheme.accent) : color(label, tuiTheme.textMuted);
 
       lines.push(truncateToWidth(rendered, width));
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more tools`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "tools"));
     }
 
+    lines.push(renderFooterHint(["Enter inspect", "↑/↓ select", "←/→ page", "Esc close"], width));
     return lines;
   }
 }

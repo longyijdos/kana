@@ -36,6 +36,6 @@ describe("hosted tool block", () => {
     const rendered = block.render(80)[0] ?? "";
 
     expect(stripAnsi(rendered)).toBe("◆ Web search stopped");
-    expect(rendered).toContain(color("◆ Web search stopped", tuiTheme.muted));
+    expect(rendered).toContain(color("◆ Web search stopped", tuiTheme.textMuted));
   });
 });

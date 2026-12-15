@@ -54,7 +54,7 @@ describe("background Job manager", () => {
     });
 
     const rendered = manager.render(32).map(stripAnsi);
-    expect(rendered.find((line) => line.startsWith("> "))?.endsWith("…")).toBe(true);
+    expect(rendered.find((line) => line.startsWith("› "))?.endsWith("…")).toBe(true);
     expect(rendered).toContain("…");
     expect(rendered).toContain(`${"x".repeat(31)}…`);
     expect(rendered).toContain("last");

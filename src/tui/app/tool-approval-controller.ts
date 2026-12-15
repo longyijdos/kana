@@ -22,6 +22,7 @@ export type ToolApprovalControllerOptions = {
   tui: Tui;
   resolveToolSource?: (toolCall: ToolCallContent) => ToolApprovalSource | undefined;
   onApprovalRequired: (toolName: string, agent: ConversationAgentIdentity) => void;
+  onModeChanged?: (mode: KanaToolApprovalMode) => void;
 };
 
 type PendingApproval = {
@@ -53,12 +54,20 @@ export class ToolApprovalController {
   }
 
   setTemporaryMode(mode: KanaToolApprovalMode): void {
+    const previous = this.mode;
     this.temporaryMode = mode === this.options.config.mode ? undefined : mode;
+    if (this.mode !== previous) {
+      this.options.onModeChanged?.(this.mode);
+    }
   }
 
   resetTemporaryMode(): KanaToolApprovalMode | undefined {
     const previousMode = this.temporaryMode;
+    const previousEffective = this.mode;
     this.temporaryMode = undefined;
+    if (this.mode !== previousEffective) {
+      this.options.onModeChanged?.(this.mode);
+    }
     return previousMode;
   }
 

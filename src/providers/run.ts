@@ -6,7 +6,11 @@ import {
   type ModelContext,
   type ModelUsage,
 } from "@/core";
-import { isProviderInactivityTimeout, ProviderHttpError } from "./http";
+import {
+  type FetchWithRetriesOptions,
+  isProviderInactivityTimeout,
+  ProviderHttpError,
+} from "./http";
 import {
   formatProviderFailure,
   isAbortError,
@@ -107,6 +111,113 @@ export function assertOutputLimit(
   if (requested.some((tokens) => tokens !== undefined && tokens > supported)) {
     throw new Error(`${modelLabel} supports at most ${supported} output tokens.`);
   }
+}
+
+export function createProviderRetryHooks(
+  stream: AssistantEventStream,
+  diagnostics: ProviderDiagnostics,
+  maxRetries: number,
+): Pick<FetchWithRetriesOptions, "onRetry" | "onRetryEnd"> {
+  return {
+    onRetry: (details) => {
+      diagnostics.retrying(details);
+      emitProviderRetryStart(stream, {
+        attempt: details.attempt,
+        maxRetries,
+        delayMs: details.delayMs,
+        errorCode: details.errorCode,
+        httpStatus: details.httpStatus,
+        error: details.error,
+      });
+    },
+    onRetryEnd: (attempt) => {
+      stream.push({ type: "retry_end", attempt });
+    },
+  };
+}
+
+export function emitProviderRetryStart(
+  stream: AssistantEventStream,
+  retry: {
+    readonly attempt: number;
+    readonly maxRetries: number;
+    readonly delayMs: number;
+    readonly errorCode:
+      | "PROVIDER_HTTP_ERROR"
+      | "PROVIDER_NETWORK_ERROR"
+      | "PROVIDER_STREAM_TRANSIENT_ERROR";
+    readonly httpStatus?: number;
+    readonly error?: unknown;
+  },
+): void {
+  stream.push({
+    type: "retry_start",
+    retry: {
+      attempt: retry.attempt,
+      maxRetries: retry.maxRetries,
+      delayMs: retry.delayMs,
+      reason: formatProviderRetryReason({
+        errorCode: retry.errorCode,
+        httpStatus: retry.httpStatus,
+        timedOut: isRetryTimeoutError(retry.error),
+      }),
+    },
+  });
+}
+
+export function formatProviderRetryReason(details: {
+  readonly errorCode:
+    | "PROVIDER_HTTP_ERROR"
+    | "PROVIDER_NETWORK_ERROR"
+    | "PROVIDER_STREAM_TRANSIENT_ERROR";
+  readonly httpStatus?: number;
+  readonly timedOut?: boolean;
+}): string {
+  if (details.errorCode === "PROVIDER_STREAM_TRANSIENT_ERROR") {
+    return "Stream interrupted";
+  }
+  if (details.errorCode === "PROVIDER_NETWORK_ERROR") {
+    return details.timedOut ? "Connection timed out" : "Connection error";
+  }
+  switch (details.httpStatus) {
+    case 408:
+      return "Request timeout (408)";
+    case 409:
+      return "Conflict (409)";
+    case 429:
+      return "Rate limited (429)";
+    case 502:
+      return "Bad gateway (502)";
+    case 503:
+      return "Service unavailable (503)";
+    case 504:
+      return "Gateway timeout (504)";
+    case 529:
+      return "Overloaded (529)";
+    default:
+      if (details.httpStatus === undefined) {
+        return "Request failed";
+      }
+      return details.httpStatus >= 500
+        ? `Server error (${details.httpStatus})`
+        : `HTTP ${details.httpStatus}`;
+  }
+}
+
+function isRetryTimeoutError(error: unknown): boolean {
+  if (isProviderInactivityTimeout(error)) {
+    return true;
+  }
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return (
+    error.name === "TimeoutError" ||
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    code === "UND_ERR_HEADERS_TIMEOUT"
+  );
 }
 
 function classifyProviderError(error: unknown, normalized: unknown): ProviderErrorCode | undefined {

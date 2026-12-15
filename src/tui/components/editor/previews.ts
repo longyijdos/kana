@@ -1,6 +1,8 @@
 import type { MemoryConsolidationActivity } from "@/kana";
-import { color, dim, stripTerminalControlSequences, truncateToWidth } from "../../render";
+import { color, singleLine, stripTerminalControlSequences, truncateToWidth } from "../../render";
 import { tuiTheme } from "../../theme";
+import type { TodoChecklistBlock } from "../chat-blocks/todo-checklist-block";
+import { META_SEPARATOR, renderStripHeader } from "../chrome";
 
 export type EditorQueuedInput = {
   content: string;
@@ -25,6 +27,11 @@ export type EditorUserTaskItem = {
   label: string;
 };
 
+export type EditorNotice = {
+  readonly text: string;
+  readonly tone: "error" | "muted";
+};
+
 export type EditorInputPreviews = {
   readonly queuedInputs: readonly EditorQueuedInput[];
   readonly scheduledInputSummary?: EditorScheduledInputSummary;
@@ -45,12 +52,13 @@ export function hasInputPreviews(previews: EditorInputPreviews): boolean {
   );
 }
 
-// Renders the sections above the input within `availableHeight` rows: queued
-// inputs, the scheduled-wake summary, user tasks, then background work.
+// Renders the sections below status within `availableHeight` rows: queued
+// inputs, scheduled wakes, active plan checklist, user tasks, then background work.
 export function renderInputPreviews(
   previews: EditorInputPreviews,
   width: number,
   availableHeight?: number,
+  todoChecklist?: TodoChecklistBlock,
 ): string[] {
   if (availableHeight !== undefined && availableHeight <= 0) {
     return [];
@@ -64,7 +72,8 @@ export function renderInputPreviews(
     queuedInputs.length > 0 &&
     (availableHeight === undefined || availableHeight > 1);
   const lines = renderSection(
-    `Queued inputs · ${queuedInputs.length}`,
+    "Queued inputs",
+    String(queuedInputs.length),
     queuedInputs.map((input) => {
       const delivery =
         input.delivery === "turn"
@@ -89,15 +98,20 @@ export function renderInputPreviews(
     const nextAt = formatClockTime(scheduledInputSummary.nextAt);
     lines.push(
       truncateToWidth(
-        color(`Scheduled · ${scheduledInputSummary.count} · next ${nextAt}`, tuiTheme.command),
+        renderStripHeader("Scheduled", `${scheduledInputSummary.count} · next ${nextAt}`),
         width,
       ),
     );
   }
 
+  if (todoChecklist) {
+    lines.push(...todoChecklist.render(width, remaining(lines.length)));
+  }
+
   lines.push(
     ...renderSection(
-      `Your tasks · ${pendingUserTasks.length} · /task`,
+      "Your tasks",
+      `${pendingUserTasks.length} · /task`,
       pendingUserTasks.map((task) => [`  ${task.id} · `, normalizeLabel(task.label)]),
       USER_TASK_VISIBLE_LIMIT,
       width,
@@ -106,7 +120,8 @@ export function renderInputPreviews(
   );
   lines.push(
     ...renderSection(
-      `Background · ${backgroundActivity.length}`,
+      "Background",
+      String(backgroundActivity.length),
       backgroundActivity.map((item) => [
         `  ${item.kind.padEnd(8)} · ${item.id} · ${item.status} · `,
         normalizeLabel(item.label),
@@ -119,6 +134,12 @@ export function renderInputPreviews(
   return lines;
 }
 
+export function renderEditorNotice(notice: EditorNotice, width: number): string {
+  const safe = singleLine(stripTerminalControlSequences(notice.text));
+  const tone = notice.tone === "error" ? tuiTheme.error : tuiTheme.textMuted;
+  return truncateToWidth(color(safe, tone), width);
+}
+
 export function renderMemoryActivity(activity: readonly MemoryConsolidationActivity[]): string {
   const organizing = ["project", "global"].filter((scope) =>
     activity.some((item) => item.scope === scope && item.status === "organizing"),
@@ -126,13 +147,14 @@ export function renderMemoryActivity(activity: readonly MemoryConsolidationActiv
   const queued = ["project", "global"].filter(
     (scope) => !organizing.includes(scope) && activity.some((item) => item.scope === scope),
   );
-  return color(
-    [
-      "Memory",
-      ...(organizing.length > 0 ? [`organizing ${organizing.join(" + ")}`] : []),
-      ...(queued.length > 0 ? [`queued ${queued.join(" + ")}`] : []),
-    ].join(" · "),
-    tuiTheme.command,
+  const details = [
+    ...(organizing.length > 0 ? [`organizing ${organizing.join(" + ")}`] : []),
+    ...(queued.length > 0 ? [`queued ${queued.join(" + ")}`] : []),
+  ];
+  return renderStripHeader(
+    "Memory",
+    details.length > 0 ? details.join(META_SEPARATOR) : undefined,
+    tuiTheme.info,
   );
 }
 
@@ -140,6 +162,7 @@ export function renderMemoryActivity(activity: readonly MemoryConsolidationActiv
 // When rows overflow, the last detail row becomes a "… N more" marker.
 function renderSection(
   title: string,
+  meta: string,
   rows: readonly (readonly [prefix: string, label: string])[],
   visibleLimit: number,
   width: number,
@@ -153,7 +176,7 @@ function renderSection(
   if (maximumRows <= 0) {
     return [];
   }
-  const lines = [color(title, tuiTheme.command)];
+  const lines = [renderStripHeader(title, meta)];
   if (maximumRows === 1) {
     return lines;
   }
@@ -162,14 +185,11 @@ function renderSection(
   const visibleCount = overflow ? detailRows - 1 : detailRows;
   for (const [prefix, label] of rows.slice(0, visibleCount)) {
     lines.push(
-      truncateToWidth(
-        `${color(prefix, tuiTheme.muted)}${color(label, tuiTheme.userMessageText)}`,
-        width,
-      ),
+      truncateToWidth(`${color(prefix, tuiTheme.textMuted)}${color(label, tuiTheme.text)}`, width),
     );
   }
   if (overflow) {
-    lines.push(dim(`  … ${rows.length - visibleCount} more`));
+    lines.push(color(`  … ${rows.length - visibleCount} more`, tuiTheme.textMuted));
   }
   return lines;
 }

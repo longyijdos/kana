@@ -1,4 +1,9 @@
-import { truncateToWidth, visibleWidth } from "../render";
+import { getTerminalColorMode, truncateToWidth, visibleWidth } from "../render";
+import {
+  ANIMATION_FRAME_INTERVAL_MS,
+  runAnimationFrame,
+  UNCOLORED_ANIMATION_FRAME_INTERVAL_MS,
+} from "./animation";
 import { type Component, Container } from "./component";
 import { CURSOR_MARKER } from "./cursor";
 import type { Terminal } from "./terminal";
@@ -22,9 +27,16 @@ export class Tui extends Container {
   private hasRendered = false;
   private renderRequested = false;
   private renderTimer?: ReturnType<typeof setTimeout>;
+  private animationTimer?: ReturnType<typeof setTimeout>;
+  private animationOriginMs?: number;
+  private previousAnimationPhaseMs?: number;
+  private readonly frozenOffscreenPhases = new Map<number, number>();
   private stopped = true;
 
-  constructor(readonly terminal: Terminal) {
+  constructor(
+    readonly terminal: Terminal,
+    private readonly now: () => number = Date.now,
+  ) {
     super();
   }
 
@@ -32,6 +44,10 @@ export class Tui extends Container {
     this.stopped = false;
     this.hasRendered = false;
     this.renderRequested = false;
+    this.clearAnimationTimer();
+    this.animationOriginMs = undefined;
+    this.previousAnimationPhaseMs = undefined;
+    this.frozenOffscreenPhases.clear();
     this.terminal.start(
       (data) => this.handleInput(data),
       () => this.requestRender(),
@@ -52,6 +68,10 @@ export class Tui extends Container {
       clearTimeout(this.renderTimer);
       this.renderTimer = undefined;
     }
+    this.clearAnimationTimer();
+    this.animationOriginMs = undefined;
+    this.previousAnimationPhaseMs = undefined;
+    this.frozenOffscreenPhases.clear();
     this.renderRequested = false;
 
     this.terminal.stop();
@@ -118,7 +138,12 @@ export class Tui extends Container {
 
     const width = Math.max(this.terminal.columns, 1);
     const height = Math.max(this.terminal.rows, 1);
-    const rendered = this.render(width, height);
+    const now = this.now();
+    const phaseMs =
+      this.animationOriginMs === undefined ? 0 : Math.max(0, now - this.animationOriginMs);
+    const { result: rendered, needsAnimation } = runAnimationFrame(phaseMs, () =>
+      this.render(width, height),
+    );
     const extractedCursor = extractCursorPosition(rendered);
     // A visible but disabled editor still emits its layout marker. Only a
     // focused component may own the hardware cursor; otherwise forced exit
@@ -134,21 +159,41 @@ export class Tui extends Container {
     const widthChanged = this.previousWidth !== 0 && this.previousWidth !== width;
     const heightChanged = this.previousHeight !== 0 && this.previousHeight !== height;
 
-    this.previousRenderedLines = rendered;
-
-    if (!this.hasRendered) {
+    if (!this.hasRendered || widthChanged || heightChanged) {
+      this.previousRenderedLines = rendered;
+      this.frozenOffscreenPhases.clear();
+      this.previousAnimationPhaseMs = needsAnimation ? phaseMs : undefined;
+      this.syncAnimationTimer(needsAnimation, now);
       this.fullRender(lines, cursor, width, height);
       return;
     }
 
-    if (widthChanged || heightChanged) {
-      this.fullRender(lines, cursor, width, height);
-      return;
-    }
-
-    const changed = findChangedRange(this.previousLines, lines);
+    let changed = findChangedRange(this.previousLines, lines);
     const grew = lines.length > this.previousLines.length;
     const shrank = lines.length < this.previousLines.length;
+    let shouldAnimate = needsAnimation;
+
+    if (
+      needsAnimation &&
+      changed &&
+      changed.first < this.previousViewportTop &&
+      (this.previousAnimationPhaseMs !== undefined || this.frozenOffscreenPhases.size > 0)
+    ) {
+      this.freezeOffscreenAnimatedLines(rendered, lines, width, height);
+      changed = findChangedRange(this.previousLines, lines);
+      if (!changed && !grew && !shrank) {
+        shouldAnimate = this.hasVisibleAnimation(lines, width, height, phaseMs);
+      }
+    }
+
+    this.previousRenderedLines = rendered;
+    if (!needsAnimation) {
+      this.previousAnimationPhaseMs = undefined;
+      this.frozenOffscreenPhases.clear();
+    } else if (changed || grew || shrank) {
+      this.previousAnimationPhaseMs = phaseMs;
+    }
+    this.syncAnimationTimer(shouldAnimate, now);
 
     if (!changed && !grew && !shrank) {
       this.positionHardwareCursor(cursor, width, height);
@@ -203,6 +248,11 @@ export class Tui extends Container {
     this.previousLines = lines;
     this.previousWidth = width;
     this.previousHeight = height;
+    for (const index of this.frozenOffscreenPhases.keys()) {
+      if (index >= viewportTop || index >= lines.length) {
+        this.frozenOffscreenPhases.delete(index);
+      }
+    }
   }
 
   private renderChangedLines(
@@ -368,6 +418,95 @@ export class Tui extends Container {
     buffer += `\x1b[${Math.min(cursor.column, width - 1) + 1}G\x1b[?25h`;
 
     return { buffer, row: cursor.row };
+  }
+
+  private syncAnimationTimer(needsAnimation: boolean, now: number): void {
+    if (!needsAnimation || this.stopped) {
+      this.clearAnimationTimer();
+      this.animationOriginMs = undefined;
+      return;
+    }
+
+    this.animationOriginMs ??= now;
+    if (this.animationTimer) {
+      return;
+    }
+
+    const intervalMs =
+      getTerminalColorMode() === "uncolored"
+        ? UNCOLORED_ANIMATION_FRAME_INTERVAL_MS
+        : ANIMATION_FRAME_INTERVAL_MS;
+    this.animationTimer = setTimeout(() => {
+      this.animationTimer = undefined;
+      if (this.stopped || this.renderRequested) {
+        return;
+      }
+      this.renderNow();
+    }, intervalMs);
+  }
+
+  private freezeOffscreenAnimatedLines(
+    rendered: string[],
+    lines: string[],
+    width: number,
+    height: number,
+  ): void {
+    const limit = Math.min(this.previousViewportTop, this.previousLines.length, lines.length);
+    const baselines = new Map<number, string[]>();
+
+    for (let index = 0; index < limit; index += 1) {
+      if (lines[index] === this.previousLines[index]) {
+        continue;
+      }
+      const expectedPhase = this.frozenOffscreenPhases.get(index) ?? this.previousAnimationPhaseMs;
+      if (expectedPhase === undefined) {
+        continue;
+      }
+      let baseline = baselines.get(expectedPhase);
+      if (!baseline) {
+        const probe = runAnimationFrame(expectedPhase, () => this.render(width, height)).result;
+        extractCursorPosition(probe);
+        baseline = probe;
+        baselines.set(expectedPhase, baseline);
+      }
+      const baselineLine = baseline[index];
+      if (
+        baselineLine !== undefined &&
+        normalizeLine(baselineLine, width) === this.previousLines[index]
+      ) {
+        lines[index] = this.previousLines[index]!;
+        rendered[index] = this.previousRenderedLines[index]!;
+        this.frozenOffscreenPhases.set(index, expectedPhase);
+      } else {
+        this.frozenOffscreenPhases.delete(index);
+      }
+    }
+  }
+
+  private hasVisibleAnimation(
+    lines: readonly string[],
+    width: number,
+    height: number,
+    phaseMs: number,
+  ): boolean {
+    for (const deltaMs of [300, 600]) {
+      const probe = runAnimationFrame(phaseMs + deltaMs, () => this.render(width, height)).result;
+      extractCursorPosition(probe);
+      const count = Math.min(lines.length, probe.length);
+      for (let index = this.previousViewportTop; index < count; index += 1) {
+        if (normalizeLine(probe[index]!, width) !== lines[index]) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private clearAnimationTimer(): void {
+    if (this.animationTimer) {
+      clearTimeout(this.animationTimer);
+      this.animationTimer = undefined;
+    }
   }
 }
 

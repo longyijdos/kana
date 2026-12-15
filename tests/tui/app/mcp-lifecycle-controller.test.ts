@@ -20,10 +20,13 @@ describe("MCP lifecycle controller", () => {
     const loading = harness.controller.load();
 
     expect(harness.controller.loading).toBe(true);
-    expect(harness.render()).toEqual(["Starting MCP servers..."]);
-    expect(harness.events).toEqual(["status:starting", "focus:clear", "render"]);
+    expect(harness.render()).toEqual(["◉ Starting MCP servers... (Esc to cancel)"]);
+    expect(harness.events).toEqual(["focus:clear", "render"]);
 
     reportProgress?.("[1/2] MCP server github ready · 3 tools.");
+    expect(harness.render()).toEqual([
+      "◉ Starting MCP servers... · [1/2] MCP server github ready · 3 tools. (Esc to cancel)",
+    ]);
     pending.resolve({
       warnings: ["MCP server optional failed to start: unavailable"],
       status: "MCP startup complete: 1/2 servers ready · 3 tools",
@@ -32,18 +35,14 @@ describe("MCP lifecycle controller", () => {
     await expect(loading).resolves.toBe(true);
     expect(harness.controller.loading).toBe(false);
     expect(harness.render()).toEqual([
-      "Starting MCP servers...",
-      "[1/2] MCP server github ready · 3 tools.",
-      "MCP server optional failed to start: unavailable",
       "MCP startup complete: 1/2 servers ready · 3 tools",
+      "MCP server optional failed to start: unavailable",
     ]);
     expect(harness.events).toEqual([
-      "status:starting",
       "focus:clear",
       "render",
       "render",
       "mcp:changed",
-      "status:idle",
       "focus:editor",
       "render",
       "ready",
@@ -59,17 +58,9 @@ describe("MCP lifecycle controller", () => {
 
     expect(harness.controller.loading).toBe(false);
     expect(harness.render()).toEqual([
-      "Starting MCP servers...",
       "Failed to start MCP servers: MCP runtime initialization failed.",
     ]);
-    expect(harness.events).toEqual([
-      "status:starting",
-      "focus:clear",
-      "render",
-      "status:error",
-      "focus:editor",
-      "render",
-    ]);
+    expect(harness.events).toEqual(["focus:clear", "render", "focus:editor", "render"]);
   });
 
   test("cancels startup without rendering a failure and restores interaction", async () => {
@@ -87,13 +78,11 @@ describe("MCP lifecycle controller", () => {
 
     await expect(loading).resolves.toBe(true);
     expect(harness.controller.loading).toBe(false);
-    expect(harness.render()).toEqual(["Starting MCP servers...", "MCP startup cancelled."]);
+    expect(harness.render()).toEqual(["MCP startup cancelled."]);
     expect(harness.events).toEqual([
-      "status:starting",
       "focus:clear",
       "render",
       "mcp:changed",
-      "status:idle",
       "focus:editor",
       "render",
       "ready",
@@ -108,13 +97,11 @@ describe("MCP lifecycle controller", () => {
     await reloading;
 
     expect(harness.controller.loading).toBe(false);
-    expect(harness.render()).toEqual(["Reloading MCP servers...", "MCP reload cancelled."]);
+    expect(harness.render()).toEqual(["MCP reload cancelled."]);
     expect(harness.events).toEqual([
-      "status:starting",
       "focus:clear",
       "render",
       "mcp:changed",
-      "status:idle",
       "focus:editor",
       "render",
       "ready",
@@ -138,7 +125,6 @@ function createHarness(
     isStopping: () => false,
     onMcpChanged: () => events.push("mcp:changed"),
     onReady: () => events.push("ready"),
-    updateStatus: (phase) => events.push(`status:${phase}`),
     focusEditor: () => events.push("focus:editor"),
     clearFocus: () => events.push("focus:clear"),
   });

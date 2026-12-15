@@ -1,17 +1,13 @@
-import type { StatusLineState } from "../components";
 import type { Tui } from "../runtime";
-import type { RunPhase } from "./status-phase";
 
 export type AuxiliaryRunOptions = {
   tui: Tui;
   onRunStart: () => void;
   onRunEnd: () => void;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
 };
 
 // A user-started run outside the Agent, such as a local shell command or
-// manual memory compaction. One may be active at a time per owner; the task
-// returns the final status phase.
+// manual memory compaction. One may be active at a time per owner.
 export class AuxiliaryRun {
   private controller?: AbortController;
 
@@ -26,18 +22,16 @@ export class AuxiliaryRun {
       return false;
     }
     this.controller.abort();
-    this.options.updateStatus("aborted");
     return true;
   }
 
-  async run(activeTool: string, task: (signal: AbortSignal) => Promise<RunPhase>): Promise<void> {
+  async run(task: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const controller = new AbortController();
     this.controller = controller;
     this.options.onRunStart();
-    this.options.updateStatus("tool", { activeTool });
     this.options.tui.requestRender();
     try {
-      this.options.updateStatus(await task(controller.signal));
+      await task(controller.signal);
     } finally {
       if (this.controller === controller) {
         this.controller = undefined;

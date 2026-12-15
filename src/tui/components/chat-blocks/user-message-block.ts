@@ -2,8 +2,9 @@ import { createUserMessage, type UserImage, type UserMessage } from "@/core";
 
 import {
   base64ByteLength,
+  bold,
+  color,
   formatByteSize,
-  renderHighlightedLine,
   showControlCharacters,
   truncateToWidth,
   visibleWidth,
@@ -11,8 +12,7 @@ import {
 } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
-
-const PREFIX = "> ";
+import { PROMPT_PREFIX } from "../chrome";
 
 export class UserMessageBlock implements Component {
   private cachedWidth?: number;
@@ -26,37 +26,36 @@ export class UserMessageBlock implements Component {
         : message;
   }
 
+  invalidate(): void {
+    this.cachedWidth = undefined;
+    this.cachedLines = undefined;
+  }
+
   render(width: number, _availableHeight?: number): string[] {
     if (this.cachedLines && this.cachedWidth === width) {
       return this.cachedLines;
     }
 
-    const prefixWidth = visibleWidth(PREFIX);
+    const prefixWidth = visibleWidth(PROMPT_PREFIX);
     const messageLines = this.message.content
       ? wrapPlainText(showControlCharacters(this.message.content), width - prefixWidth - 1)
       : [];
-    const rows = [
-      ...(this.message.images ?? []).map((image, index) => formatImage(image, index)),
-      ...messageLines,
-    ];
+    const imageRows = (this.message.images ?? []).map((image, index) => ({
+      text: formatImage(image, index),
+      muted: true,
+    }));
+    const rows = [...imageRows, ...messageLines.map((text) => ({ text, muted: false }))];
     if (rows.length === 0) {
-      rows.push("");
+      rows.push({ text: "", muted: false });
     }
-    const separator = "-".repeat(width);
-    const lines = [
-      separator,
-      ...rows.map((line, index) => {
-        const rendered = renderHighlightedLine([
-          {
-            text: index === 0 ? PREFIX : " ".repeat(prefixWidth),
-            color: index === 0 ? tuiTheme.user : undefined,
-          },
-          { text: line, color: tuiTheme.userMessageText },
-        ]);
-        return truncateToWidth(rendered, width);
-      }),
-      separator,
-    ];
+    const indent = " ".repeat(prefixWidth);
+    const lines = rows.map((row, index) => {
+      const lead = index === 0 ? bold(color(PROMPT_PREFIX, tuiTheme.accent)) : indent;
+      const body = row.muted
+        ? color(row.text, tuiTheme.textMuted)
+        : color(row.text, tuiTheme.accent);
+      return truncateToWidth(`${lead}${body}`, width);
+    });
 
     this.cachedWidth = width;
     this.cachedLines = lines;

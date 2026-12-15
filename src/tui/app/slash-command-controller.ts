@@ -30,6 +30,7 @@ export type SlashCommandControllerOptions = {
   attachImageFile: (path: string) => void;
   openApproval: () => void;
   openModel: () => boolean;
+  openTheme?: () => boolean;
   openMemory: () => void;
   compactContext: () => void;
   openUsage: () => void;
@@ -152,6 +153,13 @@ export class SlashCommandController {
         this.runWithoutArguments(command, () => {
           if (!this.options.openModel()) {
             this.options.showError(new Error("Model management is unavailable."));
+          }
+        });
+        break;
+      case "theme":
+        this.runWithoutArguments(command, () => {
+          if (!this.options.openTheme?.()) {
+            this.options.showError(new Error("Theme selection is unavailable."));
           }
         });
         break;

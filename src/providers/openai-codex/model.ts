@@ -16,7 +16,12 @@ import {
   ResponsesStreamProcessor,
   type ResponsesStreamState,
 } from "../responses";
-import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
+import {
+  assertOutputLimit,
+  emitProviderRetryStart,
+  streamProviderRequest,
+  toContextWindowError,
+} from "../run";
 import { readSseJson } from "../sse";
 import { isOpenAICodexRetryable, recoveryHint, resolveOpenAICodexUrl } from "./http";
 import { getOpenAICodexModelMetadata } from "./metadata";
@@ -103,6 +108,17 @@ export class OpenAICodexModel extends BaseModel {
                 onRetry: (details) => {
                   retriesUsed += 1;
                   diagnostics.retrying({ ...details, attempt: retriesUsed });
+                  emitProviderRetryStart(stream, {
+                    attempt: retriesUsed,
+                    maxRetries,
+                    delayMs: details.delayMs,
+                    errorCode: details.errorCode,
+                    httpStatus: details.httpStatus,
+                    error: details.error,
+                  });
+                },
+                onRetryEnd: () => {
+                  stream.push({ type: "retry_end", attempt: retriesUsed });
                 },
                 isRetryable: isOpenAICodexRetryable,
                 describeCode: recoveryHint,
@@ -170,7 +186,15 @@ export class OpenAICodexModel extends BaseModel {
                 eventType: error.eventType,
                 ...(error.providerCode === undefined ? {} : { providerCode: error.providerCode }),
               });
+              emitProviderRetryStart(stream, {
+                attempt: retriesUsed,
+                maxRetries,
+                delayMs,
+                errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
+                error,
+              });
               await waitForProviderRetry(delayMs, requestSignal.signal);
+              stream.push({ type: "retry_end", attempt: retriesUsed });
             }
           }
         } finally {

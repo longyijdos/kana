@@ -13,6 +13,7 @@ import { isDown, isEnter, isEscape, isPrintable, isShiftEnter, isUp } from "../r
 import { tuiTheme } from "../theme";
 import { BracketedPasteBuffer } from "../utils/bracketed-paste";
 import { visibleLimitForHeight } from "../utils/list-viewport";
+import { PROMPT_PREFIX, renderFooterHint, renderPanelTitle } from "./chrome";
 import { createEditorDisplayState, splitEditorDisplayRange } from "./editor/display";
 import { resolveEditorInputAction } from "./editor/input-actions";
 import {
@@ -26,7 +27,6 @@ import { applyEditorAction } from "./editor/state";
 import type { EditorDisplayState, EditorTextState } from "./editor/text-state";
 
 const MAX_INPUT_LINES = 5;
-const PROMPT = "> ";
 
 export type TextPromptOptions = {
   title: string;
@@ -60,8 +60,14 @@ export class TextPrompt implements Component {
   render(width: number, availableHeight?: number): string[] {
     const frameWidth = Math.max(width, 8);
     const contentWidth = Math.max(1, frameWidth - 4);
-    const inputColumns = Math.max(1, contentWidth - visibleWidth(PROMPT));
-    const maximumInputLines = visibleLimitForHeight(MAX_INPUT_LINES, availableHeight, 3);
+    const promptWidth = visibleWidth(PROMPT_PREFIX);
+    const inputColumns = Math.max(1, contentWidth - promptWidth);
+    const showFooter = availableHeight === undefined || availableHeight >= 5;
+    const maximumInputLines = visibleLimitForHeight(
+      MAX_INPUT_LINES,
+      availableHeight,
+      showFooter ? 4 : 3,
+    );
     this.inputColumns = inputColumns;
     this.inputVisibleLines = maximumInputLines;
     const display = createEditorDisplayState(this.state);
@@ -73,25 +79,30 @@ export class TextPrompt implements Component {
       preferredStartLine: this.inputViewportStartLine,
     });
     this.inputViewportStartLine = layout.startLine;
+    const border = (value: string) => color(value, tuiTheme.border);
     const lines = [
-      truncateToWidth(color(summarizeText(this.options.title), tuiTheme.bottomTitle), width),
-      `+${"-".repeat(frameWidth - 2)}+`,
+      truncateToWidth(renderPanelTitle(summarizeText(this.options.title)), width),
+      border(`╭${"─".repeat(frameWidth - 2)}╮`),
     ];
 
     for (const [index, line] of layout.lines.entries()) {
-      const linePrompt = index === 0 ? PROMPT : " ".repeat(visibleWidth(PROMPT));
+      const linePrompt = index === 0 ? PROMPT_PREFIX : " ".repeat(promptWidth);
       const content = renderHighlightedLine([
-        { text: linePrompt, color: tuiTheme.user },
+        { text: linePrompt, color: tuiTheme.accent },
         ...renderInputLine(line, index === layout.cursor.line, display, {
           placeholder: this.options.placeholder,
           renderText: (text, start) => this.renderInputTokens(text, start, display),
         }),
       ]);
 
-      lines.push(`| ${padRightAnsi(content, contentWidth)} |`);
+      lines.push(`${border("│")} ${padRightAnsi(content, contentWidth)} ${border("│")}`);
     }
 
-    lines.push(`+${"-".repeat(frameWidth - 2)}+`);
+    lines.push(border(`╰${"─".repeat(frameWidth - 2)}╯`));
+
+    if (showFooter) {
+      lines.push(renderFooterHint(["Enter submit", "Shift+Enter newline", "Esc cancel"], width));
+    }
 
     return lines.map((line) => truncateToWidth(line, width));
   }
@@ -148,7 +159,7 @@ export class TextPrompt implements Component {
     return splitEditorDisplayRange(display, absoluteStart, absoluteStart + text.length).map(
       (segment) => ({
         text: segment.text,
-        color: segment.collapsedPaste ? tuiTheme.muted : tuiTheme.userMessageText,
+        color: segment.collapsedPaste ? tuiTheme.textMuted : tuiTheme.text,
       }),
     );
   }

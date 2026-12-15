@@ -1,15 +1,22 @@
 import type { KanaSessionMetadata } from "@/kana";
 import { shortId } from "@/utils";
-import { color, dim, pad2, truncateToWidth } from "../render";
+import { color, pad2, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEnter, isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import type { Clock } from "../utils/elapsed-timer";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 const SESSION_PICKER_VISIBLE_LIMIT = 10;
 const SESSION_PICKER_RESERVED_ROWS = 4;
-const SESSION_PICKER_HELP = "Enter resume · ↑/↓ select · ←/→ page · K delete · Esc close";
+const SESSION_PICKER_FOOTER = ["Enter resume", "↑/↓ select", "←/→ page", "K delete", "Esc close"];
 const ACTIVITY_COLUMN_WIDTH = 13;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -95,11 +102,11 @@ export class SessionPicker implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const lines = [color("Sessions", tuiTheme.bottomTitle)];
+    const lines = [truncateToWidth(renderPanelTitle("Sessions"), width)];
 
     if (this.sessions.length === 0) {
-      lines.push(dim("No saved sessions for this workspace."));
-      lines.push(dim(SESSION_PICKER_HELP));
+      lines.push(color("No saved sessions for this workspace.", tuiTheme.textMuted));
+      lines.push(renderFooterHint(["Esc close"], width));
       return lines;
     }
 
@@ -115,22 +122,22 @@ export class SessionPicker implements Component {
     const now = this.now();
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier sessions`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", "sessions"));
     }
 
     for (const { item: session, selected } of viewport.rows) {
-      const marker = selected ? "> " : "  ";
+      const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const label = `${marker}${formatSession(session, now)}`;
-      const rendered = selected ? color(label, tuiTheme.user) : color(label, tuiTheme.muted);
+      const rendered = selected ? color(label, tuiTheme.accent) : color(label, tuiTheme.textMuted);
 
       lines.push(truncateToWidth(rendered, width));
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more sessions`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "sessions"));
     }
 
-    lines.push(dim(SESSION_PICKER_HELP));
+    lines.push(renderFooterHint(SESSION_PICKER_FOOTER, width));
     return lines;
   }
 }

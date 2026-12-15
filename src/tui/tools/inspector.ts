@@ -1,5 +1,6 @@
 import type { ToolCallContent } from "@/core";
-import { splitLines, wrapPlainText } from "../render";
+import { bold, color, splitLines, wrapPlainText } from "../render";
+import { tuiTheme } from "../theme";
 import {
   buildToolInspectorContext,
   formatFullToolDetail,
@@ -44,8 +45,8 @@ export function formatToolInspector(
     if (lines.length > 0) {
       lines.push("");
     }
-    lines.push("Status");
-    lines.push(`${CONTENT_INDENT}${TOOL_STATUS_LABELS[state]}`);
+    lines.push(bold(color("Status", tuiTheme.heading)));
+    lines.push(`${CONTENT_INDENT}${color(TOOL_STATUS_LABELS[state], tuiTheme.textSecondary)}`);
   }
 
   if (toolCall.name === "run_code") {
@@ -72,7 +73,9 @@ export function formatToolInspector(
     if (lines.length > 0) {
       lines.push("");
     }
-    lines.push(isBuiltInToolName(toolCall.name) ? "Output" : "Result");
+    lines.push(
+      bold(color(isBuiltInToolName(toolCall.name) ? "Output" : "Result", tuiTheme.heading)),
+    );
     lines.push(...output);
   }
 
@@ -108,14 +111,16 @@ function renderContextSections(context: string, width: number): string[] {
 
   for (const row of splitLines(context)) {
     if (!row.startsWith(CONTENT_INDENT)) {
-      lines.push(row);
+      lines.push(row === "" ? "" : bold(color(row, tuiTheme.heading)));
       continue;
     }
 
     const content = row.slice(CONTENT_INDENT.length);
 
     for (const wrapped of wrapPlainText(content, Math.max(1, width - CONTENT_INDENT.length))) {
-      lines.push(wrapped === "" ? "" : `${CONTENT_INDENT}${wrapped}`);
+      lines.push(
+        wrapped === "" ? "" : `${CONTENT_INDENT}${color(wrapped, tuiTheme.textSecondary)}`,
+      );
     }
   }
 

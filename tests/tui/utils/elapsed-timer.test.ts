@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  AssistantMessageBlock,
-  ToolCallBlock,
-  ToolPreparationBlock,
-} from "../../../src/tui/components";
+import { ToolCallBlock, ToolGroupBlock } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import { ElapsedTimer } from "../../../src/tui/utils/elapsed-timer";
 
@@ -42,43 +38,25 @@ describe("tui elapsed timer", () => {
     expect(timer.elapsedSeconds()).toBe(3);
   });
 
-  test("updates the working placeholder as time advances", () => {
+  test("tracks Working elapsed seconds on ToolGroupBlock and settles in place", () => {
     let now = 0;
-    const block = new AssistantMessageBlock(() => now);
-    block.showWorking(true);
+    const group = new ToolGroupBlock([], () => now);
+    group.startWorking();
 
-    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("Working (0s) (Esc to abort)");
+    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
 
     now = 2_000;
-    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("Working (2s) (Esc to abort)");
+    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
+
+    now = 65_000;
+    group.settleWorked();
+    now = 90_000;
+    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("Worked for 1m 5s");
+    expect(group.hasActiveWorkingTimer()).toBe(false);
   });
 
-  test("freezes tool preparation in place when marked prepared", () => {
-    let now = 0;
-    const preparation = new ToolPreparationBlock(() => now);
-
-    expect(stripAnsi(preparation.render(80)[0] ?? "")).toBe("Preparing tools (0s) (Esc to abort)");
-
-    now = 3_000;
-    preparation.markPrepared();
-
-    expect(stripAnsi(preparation.render(80)[0] ?? "")).toBe("Prepared tools (3s)");
-    expect(preparation.hasActiveTimer()).toBe(false);
-
-    // Advancing the clock no longer changes the frozen elapsed seconds.
-    now = 10_000;
-    expect(stripAnsi(preparation.render(80)[0] ?? "")).toBe("Prepared tools (3s)");
-  });
-
-  test("tracks aggregate tool preparation separately from tool execution", () => {
-    let now = 0;
-    const preparation = new ToolPreparationBlock(() => now);
-
-    now = 2_000;
-    preparation.stopTimer();
-    now = 5_000;
-    expect(stripAnsi(preparation.render(80)[0] ?? "")).toBe("Preparing tools (2s)");
-
+  test("tracks tool execution time independently on ToolCallBlock", () => {
+    let now = 5_000;
     const block = new ToolCallBlock(
       {
         type: "tool_call",

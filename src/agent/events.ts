@@ -53,6 +53,17 @@ export type AgentEvent =
       readonly usage?: ModelUsage;
     }
   | {
+      readonly type: "model_retry_start";
+      readonly attempt: number;
+      readonly maxRetries: number;
+      readonly delayMs: number;
+      readonly reason: string;
+    }
+  | {
+      readonly type: "model_retry_end";
+      readonly attempt: number;
+    }
+  | {
       readonly type: "message_start";
       readonly message: AssistantMessage;
     }
@@ -140,6 +151,8 @@ export function logAgentEvent(logger: Logger, event: AgentEvent): void {
       });
       break;
 
+    case "model_retry_start":
+    case "model_retry_end":
     case "message_start":
     case "message_update":
     case "message_end":

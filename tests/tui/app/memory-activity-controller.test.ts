@@ -21,8 +21,7 @@ describe("memory activity controller", () => {
         return () => listeners.delete(listener);
       },
     };
-    const editor = new Editor();
-    editor.updateStatus({ phase: "working", running: true });
+    const editor = new Editor({ model: "test-model" });
     const errors: string[] = [];
     const controller = new MemoryActivityController({
       source,
@@ -43,7 +42,7 @@ describe("memory activity controller", () => {
     expect(render()).toContain("Memory · organizing project");
     publish({ type: "failed", scope: "project", error: "Provider unavailable" });
     expect(errors).toEqual(["Memory consolidation failed · project · Provider unavailable"]);
-    expect(render()).toContain("Working");
+    expect(render()).toContain("test-model");
 
     activity = [];
     publish({ type: "activity_changed" });

@@ -2,7 +2,6 @@ import type { KanaSubagentInspection, KanaSubagentProfile, KanaSubagentSummary }
 import { shortId } from "@/utils";
 import {
   color,
-  dim,
   singleLine,
   stripTerminalControlSequences,
   truncateToWidth,
@@ -12,6 +11,13 @@ import type { Component } from "../runtime";
 import { isEnter, isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 import type { ContentView } from "./content-viewer";
 import {
   createSubagentInspectionView,
@@ -96,29 +102,36 @@ export class SubagentManager implements Component {
   }
 
   render(width: number, availableHeight?: number): string[] {
-    const lines = [color("Agents · current session", tuiTheme.bottomTitle)];
-    lines.push(dim(renderProfileSummary(this.profiles, width)));
-    lines.push(dim("Runs"));
+    const lines = [truncateToWidth(renderPanelTitle("Agents", "current session"), width)];
+    lines.push(color(renderProfileSummary(this.profiles, width), tuiTheme.textMuted));
+    lines.push(color("Runs", tuiTheme.textMuted));
     if (this.subagents.length === 0) {
-      lines.push(dim("  No subagent runs for this session."));
+      lines.push(color("  No subagent runs for this session.", tuiTheme.textMuted));
     } else {
       const window = this.configureViewport(availableHeight);
       if (window.hiddenBefore > 0) {
-        lines.push(dim(`... ${window.hiddenBefore} earlier runs`));
+        lines.push(renderOverflowIndicator(window.hiddenBefore, "earlier", "runs"));
       }
       for (let index = window.start; index < window.end; index += 1) {
         const subagent = this.subagents[index] as KanaSubagentSummary;
         const selected = index === this.viewport.selectedIndex;
-        const line = `${selected ? "> " : "  "}${shortId(subagent.id)} · ${subagent.profile} · run ${subagent.runNumber} · ${subagent.status} · ${singleLine(subagent.label)}`;
-        lines.push(truncateToWidth(color(line, selected ? tuiTheme.user : tuiTheme.muted), width));
+        const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${shortId(subagent.id)} · ${subagent.profile} · run ${subagent.runNumber} · ${subagent.status} · ${singleLine(subagent.label)}`;
+        lines.push(
+          truncateToWidth(color(line, selected ? tuiTheme.accent : tuiTheme.textMuted), width),
+        );
       }
       if (window.hiddenAfter > 0) {
-        lines.push(dim(`... ${window.hiddenAfter} more runs`));
+        lines.push(renderOverflowIndicator(window.hiddenAfter, "more", "runs"));
       }
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
     }
-    if (this.notice) lines.push(truncateToWidth(dim(this.notice), width));
-    lines.push(dim("Enter transcript · ↑/↓ select · ←/→ page · K cancel · R refresh · Esc close"));
+    if (this.notice) lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
+    lines.push(
+      renderFooterHint(
+        ["Enter transcript", "↑/↓ select", "←/→ page", "K cancel", "R refresh", "Esc close"],
+        width,
+      ),
+    );
     return lines;
   }
 
@@ -168,15 +181,20 @@ export class SubagentManager implements Component {
 
     const selected = this.selectedSubagent;
     const preview = this.preview;
-    if (!selected || !preview || preview.id !== selected.id) return [dim("(loading result)")];
+    if (!selected || !preview || preview.id !== selected.id) {
+      return [color("(loading result)", tuiTheme.textMuted)];
+    }
     const outputLines = preview.view
       .render(width)
       .flatMap((line) => stripTerminalControlSequences(line).split(/\r?\n/))
       .filter(Boolean);
-    const visible = outputLines.slice(-maximum).map((line) => truncateToWidth(dim(line), width));
-    if (visible.length === 0) return [dim("(no visible activity)")];
+    const visible = outputLines
+      .slice(-maximum)
+      .map((line) => truncateToWidth(color(line, tuiTheme.textMuted), width));
+    if (visible.length === 0) return [color("(no visible activity)", tuiTheme.textMuted)];
     if (outputLines.length === visible.length) return visible;
-    return maximum === 1 ? [dim("…")] : [dim("…"), ...visible.slice(-(maximum - 1))];
+    const marker = color("…", tuiTheme.textMuted);
+    return maximum === 1 ? [marker] : [marker, ...visible.slice(-(maximum - 1))];
   }
 }
 

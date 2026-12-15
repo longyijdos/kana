@@ -1,8 +1,7 @@
 import type { KanaSkillActivation, LoadKanaSkillActivationsResult } from "@/kana";
-import type { Editor, StatusLineState } from "../../components";
+import type { Editor } from "../../components";
 import { SkillManager, type SkillManagerDecision } from "../../components";
 import type { BottomAreaController } from "../bottom-area-controller";
-import type { RunPhase } from "../status-phase";
 
 export type SkillManagerControllerOptions = {
   editor: Editor;
@@ -11,7 +10,6 @@ export type SkillManagerControllerOptions = {
   saveEnabledGlobalSkills: (names: string[]) => void;
   onSkillsChanged: () => void;
   showError: (error: unknown) => void;
-  updateStatus: (phase: RunPhase, extra?: Partial<StatusLineState>) => void;
 };
 
 export class SkillManagerController {
@@ -72,7 +70,6 @@ export class SkillManagerController {
     this.close();
     try {
       this.options.onSkillsChanged();
-      this.options.updateStatus("idle", { activeTool: undefined });
     } catch (error) {
       // Persistence already succeeded, so report the refresh error without
       // presenting the saved activation state as an unsaved draft.

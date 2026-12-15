@@ -1,6 +1,5 @@
-import { TextBlock, type Transcript } from "../components";
+import { ActivityBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 
 export type ContextCompactControllerOptions = {
   transcript: Transcript;
@@ -10,12 +9,34 @@ export type ContextCompactControllerOptions = {
 };
 
 export class ContextCompactController {
-  private activeBlock?: TextBlock;
+  private activeBlock?: ActivityBlock;
 
   constructor(private readonly options: ContextCompactControllerOptions) {}
 
-  handleCompacted(): void {
-    this.removeActiveBlock();
+  get active(): boolean {
+    return this.activeBlock !== undefined;
+  }
+
+  handleCompacted(summary?: string): boolean {
+    if (!this.activeBlock) {
+      return false;
+    }
+    if (summary !== undefined) {
+      this.activeBlock.setSettled(summary, "muted");
+    } else {
+      this.options.transcript.removeChild(this.activeBlock);
+    }
+    this.activeBlock = undefined;
+    return true;
+  }
+
+  handleError(message: string): boolean {
+    if (!this.activeBlock) {
+      return false;
+    }
+    this.activeBlock.setSettled(message, "error");
+    this.activeBlock = undefined;
+    return true;
   }
 
   async compact(): Promise<void> {
@@ -23,9 +44,7 @@ export class ContextCompactController {
       return;
     }
 
-    const block = new TextBlock("Compacting context…", {
-      color: tuiTheme.muted,
-    });
+    const block = new ActivityBlock("Compacting context…", { hint: "Esc to abort" });
     this.activeBlock = block;
     this.options.transcript.addChild(block);
     this.options.tui.requestRender();
@@ -35,20 +54,11 @@ export class ContextCompactController {
     } catch {
       // The runtime publishes run_error before rejecting the compact promise.
     } finally {
-      this.options.transcript.removeChild(block);
       if (this.activeBlock === block) {
+        this.options.transcript.removeChild(block);
         this.activeBlock = undefined;
       }
       this.options.tui.requestRender();
     }
-  }
-
-  private removeActiveBlock(): void {
-    if (!this.activeBlock) {
-      return;
-    }
-
-    this.options.transcript.removeChild(this.activeBlock);
-    this.activeBlock = undefined;
   }
 }

@@ -3,12 +3,17 @@ export {
   type BackgroundJobManagerAction,
 } from "./background-job-manager";
 export {
+  ActivityBlock,
   AssistantMessageBlock,
+  appendToolGroupItem,
+  collectTranscriptToolBlocks,
+  findAppendableToolGroup,
   HostedToolBlock,
   MarkdownBlock,
   TextBlock,
+  TodoChecklistBlock,
   ToolCallBlock,
-  ToolPreparationBlock,
+  ToolGroupBlock,
   Transcript,
   UserMessageBlock,
   WelcomeBlock,

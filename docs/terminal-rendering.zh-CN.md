@@ -68,7 +68,7 @@ Renderer 会缓存规范化文本行和 viewport 状态，并在终端支持时�
 
 ## Markdown
 
-TUI 会在构造应用前解析 `[tui].theme`，并让语义 palette 在退出前保持固定。`kana-dark` 与 `kana-light` 使用成对的 GitHub Default palette 及对应 Shiki 语法主题；Kana 不探测终端背景，因此需要显式选择。欢迎 logo 的绿色像素始终是固定的 Kana 品牌色，在 uncolored 模式下回退为可见块字符；logo 外围 panel 则使用当前主题。
+TUI 会在构造应用前解析 `[tui].theme`，并支持通过 `/theme` 在运行时热切换主题。内置主题（`kana-dark`、`kana-light`、`kana-moss`、`tokyo-night`、`rose-pine`）将语义 palette 与 Shiki 捆绑语法主题成对匹配；Kana 不探测终端背景，因此需要显式选择。欢迎 logo 保留 Kana 的绿色嫩芽品牌色，并根据深/浅外观微调明度，在 uncolored 模式下回退为可见块字符；外围 panel 使用当前主题。
 
 助手消息与 memory viewer 共用轻量 Markdown renderer，支持标题、列表、引用、代码围栏、部分 inline 样式、表格、链接与图片文本。HTML 与 XML 风格标签不会按格式解释：标签会作为可见纯文本保留，因此 `<think>...</think>` 这类成对标签与 `vector<int>` 这类孤立的编程文本都能忠实显示。inline code span 内的内容（包括 `</think>` 这类值）始终按字面保留。来自不可信文本的终端控制序列仍独立于 Markdown 解析进行清理。
 
@@ -76,7 +76,7 @@ TUI 会在构造应用前解析 `[tui].theme`，并让语义 palette 在退出�
 
 表格接受可选外侧管道、空单元格、转义管道和对齐。列宽按可见 cell 计算，窄终端会降级为纵向键值记录。流式过程中只有完整行参与列宽计算，正在增长的尾行单独预览，并在消息完成后合入最终表格。
 
-当前 TUI 主题会在后台预加载开始前选定 Shiki 捆绑的语法主题；highlighter 就绪前，代码围栏使用普通文本。
+当前 TUI 主题在启动时选定 Shiki 捆绑语法主题，并在 `/theme` 切换主题时动态加载新的语法主题；目标语法主题就绪前，代码围栏使用普通文本。
 
 ## LaTeX 与 Mermaid
 

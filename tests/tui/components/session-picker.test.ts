@@ -5,7 +5,7 @@ import {
   SessionPicker,
   type SessionPickerDecision,
 } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 
 const HELP_LINE = "Enter resume · ↑/↓ select · ←/→ page · K delete · Esc close";
@@ -41,11 +41,11 @@ describe("session picker", () => {
 
     expect(rendered.map(stripAnsi)).toEqual([
       "Sessions",
-      "> 2m ago       alpha-se  Explain lazy sessions",
+      "› 2m ago       alpha-se  Explain lazy sessions",
       "  3d ago       bravo-se  Add fork prompt titles",
       HELP_LINE,
     ]);
-    expect(rendered[0]).toBe(color("Sessions", tuiTheme.bottomTitle));
+    expect(rendered[0]).toBe(bold(color("Sessions", tuiTheme.heading)));
 
     picker.handleInput("\x1b[B");
     picker.handleInput("\r");
@@ -74,7 +74,7 @@ describe("session picker", () => {
         .map(stripAnsi),
     ).toEqual([
       "Sessions",
-      "> just now     seconds  Session seconds",
+      "› just now     seconds  Session seconds",
       "  12m ago      minutes  Session minutes",
       "  3h ago       hours  Session hours",
       "  4d ago       days  Session days",
@@ -115,9 +115,9 @@ describe("session picker", () => {
     const confirmation = new DeleteSessionConfirmation(sessions[0]!, () => {});
     const rendered = confirmation.render(100);
 
-    expect(rendered[0]).toBe(color("Delete session?", tuiTheme.error));
+    expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.error)));
     expect(rendered.find((line) => line.includes("No, keep it"))).toBe(
-      color("> No, keep it", tuiTheme.user),
+      color("› No, keep it", tuiTheme.accent),
     );
   });
 
@@ -149,7 +149,7 @@ describe("session picker", () => {
     expect(picker.render(100).map(stripAnsi)).toEqual([
       "Sessions",
       `  ${expectedRow(manySessions[0]!)}`,
-      `> ${expectedRow(manySessions[2]!)}`,
+      `› ${expectedRow(manySessions[2]!)}`,
       HELP_LINE,
     ]);
 
@@ -158,7 +158,7 @@ describe("session picker", () => {
     expect(picker.render(100).map(stripAnsi)).toEqual([
       "Sessions",
       "No saved sessions for this workspace.",
-      HELP_LINE,
+      "Esc close",
     ]);
   });
 
@@ -168,10 +168,10 @@ describe("session picker", () => {
 
     expect(picker.render(100).map(stripAnsi)).toEqual([
       "Sessions",
-      `> ${expectedRow(manySessions[0]!)}`,
+      `› ${expectedRow(manySessions[0]!)}`,
       `  ${expectedRow(manySessions[1]!)}`,
       `  ${expectedRow(manySessions[2]!)}`,
-      "... 2 more sessions",
+      "… 2 more sessions",
       HELP_LINE,
     ]);
 
@@ -181,11 +181,11 @@ describe("session picker", () => {
 
     expect(picker.render(100).map(stripAnsi)).toEqual([
       "Sessions",
-      "... 1 earlier sessions",
+      "… 1 earlier sessions",
       `  ${expectedRow(manySessions[1]!)}`,
       `  ${expectedRow(manySessions[2]!)}`,
-      `> ${expectedRow(manySessions[3]!)}`,
-      "... 1 more sessions",
+      `› ${expectedRow(manySessions[3]!)}`,
+      "… 1 more sessions",
       HELP_LINE,
     ]);
   });
@@ -199,11 +199,11 @@ describe("session picker", () => {
 
     expect(picker.render(100).map(stripAnsi)).toEqual([
       "Sessions",
-      "... 3 earlier sessions",
-      `> ${expectedRow(manySessions[3]!)}`,
+      "… 3 earlier sessions",
+      `› ${expectedRow(manySessions[3]!)}`,
       `  ${expectedRow(manySessions[4]!)}`,
       `  ${expectedRow(manySessions[5]!)}`,
-      "... 6 more sessions",
+      "… 6 more sessions",
       HELP_LINE,
     ]);
 
@@ -239,7 +239,7 @@ function selectedSession(picker: SessionPicker): string {
   return picker
     .render(100)
     .map(stripAnsi)
-    .find((line) => line.startsWith("> ")) as string;
+    .find((line) => line.startsWith("› ")) as string;
 }
 
 // The focused tests above pin the exact column layout; window and paging

@@ -23,7 +23,7 @@ describe("tui line helpers", () => {
   });
 
   test("retains the requested tail with a hidden-line summary", () => {
-    expect(tailLines("first\nsecond\nthird\n", 2)).toBe("... 1 more lines\nsecond\nthird");
+    expect(tailLines("first\nsecond\nthird\n", 2)).toBe("… 1 more lines\nsecond\nthird");
     expect(tailLines("first\nsecond", 3)).toBe("first\nsecond");
   });
 });

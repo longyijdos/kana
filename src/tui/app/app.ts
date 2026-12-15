@@ -15,6 +15,7 @@ import type { ConversationAgentIdentity, KanaToolApprovalMode } from "@/kana";
 import { ConversationRuntime, type ConversationRuntimeEvent } from "@/kana";
 import { createNoopLogger, type Logger } from "@/logging";
 import type { McpOAuthHttpDiagnosticEvent } from "@/mcp";
+import { formatError } from "@/utils";
 import {
   ChoicePrompt,
   createSubagentInspectionView,
@@ -24,8 +25,11 @@ import {
 } from "../components";
 import type { Terminal } from "../runtime";
 import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
-import { tuiTheme } from "../theme";
+import { activeTuiThemeName, applyTuiTheme } from "../theme";
+import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
 import { renderTodoState } from "../tools";
+import { createContextUsageSnapshot } from "../utils/context-usage";
+import { readGitBranch } from "../utils/git-branch";
 import { preloadSyntaxHighlighter } from "../utils/syntax-highlighter";
 import { AgentEventRenderer } from "./agent-event-renderer";
 import { AppLayout } from "./app-layout";
@@ -34,6 +38,7 @@ import { BackgroundActivityController } from "./background-activity-controller";
 import { BottomAreaController } from "./bottom-area-controller";
 import { BtwController } from "./btw-controller";
 import { ContextCompactController } from "./context-compact-controller";
+import { formatContextCompaction } from "./history";
 import { ImageAttachmentController } from "./image-attachment-controller";
 import { InteractionErrorReporter } from "./interaction-error-reporter";
 import { LocalShellController } from "./local-shell-controller";
@@ -69,7 +74,7 @@ export class KanaTuiApp {
   private readonly tui: Tui;
   private readonly transcript = new Transcript();
   private readonly editor: Editor;
-  private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.muted });
+  private readonly shutdownStatus = new TextBlock("", { color: "textMuted" });
   private readonly layout: AppLayout;
   private readonly bottomArea: BottomAreaController;
   private readonly agentEvents: AgentEventRenderer;
@@ -173,9 +178,11 @@ export class KanaTuiApp {
       this.tui.requestRender();
     });
     this.queuedInputs.syncRuntimeQueue(this.conversation.inputQueue);
+    this.editor.setTodoItems(this.conversation.todoState);
     this.layout = new AppLayout({
       main: this.transcript,
       bottom: this.editor,
+      editor: this.editor,
     });
     this.bottomArea = new BottomAreaController({
       layout: this.layout,
@@ -189,14 +196,16 @@ export class KanaTuiApp {
     });
     this.errors = new InteractionErrorReporter({
       transcript: this.transcript,
-      status: this.status,
+      editor: this.editor,
+      layout: this.layout,
+      tui: this.tui,
     });
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
       tui: this.tui,
       ...this.richText,
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
+      updateContextUsage: (contextUsage) => this.status.update({ contextUsage }),
     });
     this.mcpLifecycle = new McpLifecycleController({
       transcript: this.transcript,
@@ -206,7 +215,6 @@ export class KanaTuiApp {
       isStopping: () => this.stopping,
       onMcpChanged: () => this.recreateAgentForMcp(),
       onReady: () => this.conversation.notifyCanStartQueuedRun(),
-      updateStatus: (phase) => this.updateStatus(phase, { activeTool: undefined }),
       focusEditor: () => {
         this.editor.setLoading(false);
         this.bottomArea.showFallback();
@@ -223,7 +231,6 @@ export class KanaTuiApp {
       saveEnabledGlobalSkills: this.options.skills.saveEnabledGlobalNames,
       onSkillsChanged: () => this.refreshAgentSystemPrompt(),
       showError: (error) => this.showInteractionError(error),
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
     });
     if (!cleanMode && this.options.mcp?.management) {
       const mcp = this.options.mcp.management;
@@ -244,7 +251,6 @@ export class KanaTuiApp {
             this.conversation.notifyCanStartQueuedRun();
           }
         },
-        updateStatus: (phase, extra) => this.updateStatus(phase, extra),
       });
     }
     this.contentViewer = new ContentViewerController({
@@ -262,7 +268,6 @@ export class KanaTuiApp {
     this.informationViewer = new InformationViewerController({
       editor: this.editor,
       contentViewer: this.contentViewer,
-      status: this.status,
       cleanMode,
       ...this.richText,
       loadMemory: this.options.memory.load,
@@ -358,6 +363,13 @@ export class KanaTuiApp {
       onModelSelect: (selection) => {
         this.modelSelection.switch(selection);
       },
+      getThemeSettings: () => ({
+        active: activeTuiThemeName,
+        available: (this.options.ui.theme?.list ?? listAvailableTuiThemes)(),
+      }),
+      onThemeSelect: (themeName) => {
+        this.switchTheme(themeName);
+      },
       showError: (error) => this.showInteractionError(error),
     });
     this.toolApproval = new ToolApprovalController({
@@ -366,15 +378,17 @@ export class KanaTuiApp {
       bottomArea: this.bottomArea,
       tui: this.tui,
       onApprovalRequired: (toolName, agent) => {
-        if (agent.kind === "main") {
-          this.updateStatus("tool", {
-            activeTool: toolName,
-          });
-        }
         this.notifications.approvalRequired(
           agent.kind === "subagent" ? `${agent.label} · ${toolName}` : toolName,
         );
       },
+      onModeChanged: (approvalMode) => {
+        this.status.update({ approvalMode });
+      },
+    });
+    this.status.update({
+      approvalMode: this.toolApproval.mode,
+      gitBranch: readGitBranch(),
     });
     this.bottomArea.setFallback(() => this.toolApproval.activePrompt ?? this.editor);
     this.conversation.setBeforeToolExecution(({ toolCall, signal, agent }) =>
@@ -386,7 +400,6 @@ export class KanaTuiApp {
       tui: this.tui,
       onRunStart: () => this.status.startRun(),
       onRunEnd: () => this.finishAuxiliaryRun(),
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
       getLogger: this.getLogger,
     });
     this.memoryCompact = new MemoryCompactController({
@@ -396,7 +409,6 @@ export class KanaTuiApp {
       compactMemory: this.options.memory.compact,
       onRunStart: () => this.status.startRun(),
       onRunEnd: () => this.finishAuxiliaryRun(),
-      updateStatus: (phase, extra) => this.updateStatus(phase, extra),
       getLogger: this.getLogger,
     });
     this.contextCompact = new ContextCompactController({
@@ -430,7 +442,6 @@ export class KanaTuiApp {
       resetAgentEvents: () => this.agentEvents.resetRun(),
       clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
       updateContextUsage: () => this.updateContextUsage(),
-      updateStatus: (phase) => this.updateStatus(phase, { activeTool: undefined }),
       showError: (error) => this.showInteractionError(error),
       stop: () => {
         this.requestExit();
@@ -517,6 +528,7 @@ export class KanaTuiApp {
       },
       openApproval: () => this.slashCommandOptions.openApproval(),
       openModel: () => this.slashCommandOptions.openModel(),
+      openTheme: () => this.slashCommandOptions.openTheme(),
       openMemory: () => this.openMemory(),
       compactContext: () => {
         this.editor.clear();
@@ -536,7 +548,12 @@ export class KanaTuiApp {
       resumed: this.conversation.sessionId !== undefined,
     });
     void preloadSyntaxHighlighter(this.options.ui.syntaxTheme).then(
-      () => this.tui.requestRender(),
+      () => {
+        if (!this.stopping) {
+          this.layout.invalidate();
+          this.tui.requestRender();
+        }
+      },
       () => undefined,
     );
 
@@ -546,7 +563,7 @@ export class KanaTuiApp {
     if (this.options.launch.mode === "clean") {
       this.transcript.addChild(
         new TextBlock("Clean mode · temporary session; customizations and saving are disabled.", {
-          color: tuiTheme.muted,
+          color: "textMuted",
         }),
       );
     }
@@ -588,7 +605,6 @@ export class KanaTuiApp {
       this.showInteractionError(error);
     };
 
-    this.updateStatus("idle");
     this.tui.start();
 
     if (this.options.launch.startInResumePicker) {
@@ -688,6 +704,7 @@ export class KanaTuiApp {
     this.mcpServerManager?.close();
     this.backgroundActivity.unbind();
     this.memoryActivity.unbind();
+    this.errors.dispose();
     this.unsubscribeConversationEvents();
     this.showShutdownStatus("Shutting down Kana...");
     const resumeSessionId = this.options.conversation.getResumeSessionId();
@@ -732,6 +749,7 @@ export class KanaTuiApp {
   }
 
   private handleGlobalInput(data: string): { consume?: boolean } | undefined {
+    this.errors.clearNotice();
     if (this.stopping) {
       if (isCtrlC(data)) {
         this.getLogger().warn("tui.force_stop_requested");
@@ -798,7 +816,6 @@ export class KanaTuiApp {
     }
 
     this.conversation.abort();
-    this.updateStatus("aborted");
   }
 
   private handleCommand(command: SlashCommand): void {
@@ -883,14 +900,39 @@ export class KanaTuiApp {
         this.agentEvents.resetRun();
         const inputView = createRunInputView(event.source, event.input);
         if (inputView) this.transcript.addChild(inputView);
-        this.updateStatus(event.source === "compaction" ? "compacting" : "starting");
         this.tui.requestRender();
         break;
       }
 
       case "agent_event":
+        if (event.event.type === "context_compaction_start" && this.contextCompact.active) {
+          this.tui.requestRender();
+          break;
+        }
         if (event.event.type === "context_compacted") {
-          this.contextCompact.handleCompacted();
+          const summary = formatContextCompaction(
+            event.event.beforeTokens,
+            event.event.estimatedAfterTokens,
+          );
+          if (this.contextCompact.handleCompacted(summary)) {
+            this.status.recordUsage(event.event.usage);
+            const contextUsage = createContextUsageSnapshot(
+              event.event.estimatedAfterTokens,
+              event.event.contextLimit,
+            );
+            if (contextUsage) {
+              this.status.update({ contextUsage });
+            }
+            this.tui.requestRender();
+            break;
+          }
+        }
+        if (
+          event.event.type === "agent_end" &&
+          event.event.reason === "aborted" &&
+          this.contextCompact.active
+        ) {
+          this.contextCompact.handleCompacted(undefined);
         }
         if (event.event.type === "turn_input") {
           this.queuedInputs.deliverTurn(event.event.message);
@@ -903,6 +945,7 @@ export class KanaTuiApp {
           this.status.recordUsage(event.event.message.usage);
         } else if (event.event.type === "turn_end") {
           this.updateContextUsage(event.event.estimatedContextTokens);
+          this.refreshWorkspaceStatus();
           this.tui.requestRender();
         } else if (event.event.type === "context_compacted") {
           this.status.recordUsage(event.event.usage);
@@ -917,13 +960,16 @@ export class KanaTuiApp {
         break;
 
       case "run_error":
-        this.showRunError(event.error);
-        this.finishConversationRun();
+        if (!this.contextCompact.handleError(formatError(event.error))) {
+          this.showRunError(event.error);
+        }
+        this.finishConversationRun(true);
         break;
 
       case "session_changed":
         void this.btw.dispose();
         this.queuedInputs.clear();
+        this.editor.setTodoItems(this.conversation.todoState);
         this.backgroundActivity.bind();
         if (this.toolApproval.resetTemporaryMode() !== undefined) {
           this.getLogger().info("tui.tool_approval_mode_reset", {
@@ -931,6 +977,8 @@ export class KanaTuiApp {
             mode: this.toolApproval.mode,
           });
         }
+        this.syncGoalStatus();
+        this.refreshWorkspaceStatus();
         break;
 
       case "input_queue_changed":
@@ -938,24 +986,29 @@ export class KanaTuiApp {
         break;
 
       case "todo_state_changed":
+        this.editor.setTodoItems(event.change.items);
         this.agentEvents.handleTodoStateChange(event.change);
         break;
 
       case "goal_state_changed":
+        this.syncGoalStatus();
         if (event.change === "round_limit") {
           this.transcript.addChild(
             new TextBlock(`Goal stopped · reached the ${event.goal.maxRounds}-round limit.`, {
-              color: tuiTheme.muted,
+              color: "textMuted",
             }),
           );
-          this.tui.requestRender();
         }
+        this.tui.requestRender();
         break;
     }
   }
 
-  private finishConversationRun(): void {
+  private finishConversationRun(flushText = false): void {
+    this.agentEvents.finishRun(flushText);
     this.status.finishRun(true);
+    this.syncGoalStatus();
+    this.refreshWorkspaceStatus();
     this.tui.requestRender();
   }
 
@@ -964,21 +1017,14 @@ export class KanaTuiApp {
     this.toolApproval.setTemporaryMode(mode);
     const currentMode = this.toolApproval.mode;
 
-    this.transcript.addChild(
-      new TextBlock(
-        `Tool approval mode for this session: ${formatToolApprovalMode(currentMode)}.`,
-        {
-          color: tuiTheme.muted,
-        },
-      ),
+    this.errors.showNotice(
+      `Tool approval mode for this session: ${formatToolApprovalMode(currentMode)}.`,
     );
-    this.updateStatus("idle", { activeTool: undefined });
     this.getLogger().info("tui.tool_approval_mode_changed", {
       previousMode,
       mode: currentMode,
       scope: "session",
     });
-    this.tui.requestRender();
   }
 
   private showRunError(error: unknown): void {
@@ -1083,16 +1129,25 @@ export class KanaTuiApp {
 
   private finishAuxiliaryRun(): void {
     this.status.finishRun();
+    this.refreshWorkspaceStatus();
     this.conversation.notifyCanStartQueuedRun();
   }
 
-  private showToolApprovalPrompt(
+  private async showToolApprovalPrompt(
     toolCall: ToolCallContent,
     signal: AbortSignal | undefined,
     agent: ConversationAgentIdentity,
   ): Promise<BeforeToolExecutionResult> {
-    if (agent.kind === "main") this.agentEvents.prepareForToolInteraction();
-    return this.toolApproval.request(toolCall, signal, agent);
+    if (agent.kind === "main") {
+      this.agentEvents.prepareForToolInteraction(toolCall.id);
+    }
+    try {
+      return await this.toolApproval.request(toolCall, signal, agent);
+    } finally {
+      if (agent.kind === "main") {
+        this.agentEvents.finishToolInteraction(toolCall.id);
+      }
+    }
   }
 
   private forActiveSession<T>(
@@ -1104,12 +1159,55 @@ export class KanaTuiApp {
     };
   }
 
-  private updateStatus(...args: Parameters<StatusProjectionController["update"]>): void {
-    this.status.update(...args);
+  private switchTheme(name: string): void {
+    try {
+      const theme = (this.options.ui.theme?.load ?? loadTuiTheme)(name);
+      this.options.ui.theme?.save?.(theme.name);
+      applyTuiTheme(theme);
+      this.layout.invalidate();
+      this.errors.showNotice(`Switched theme to ${theme.name}.`);
+      this.getLogger().info("tui.theme_switched", {
+        name: theme.name,
+        source: theme.source,
+        syntaxTheme: theme.syntaxTheme,
+      });
+      void preloadSyntaxHighlighter(theme.syntaxTheme).then(
+        () => {
+          if (!this.stopping) {
+            this.layout.invalidate();
+            this.tui.requestRender();
+          }
+        },
+        (error) => {
+          this.getLogger().warn("tui.syntax_theme_load_failed", {
+            name: theme.name,
+            syntaxTheme: theme.syntaxTheme,
+            error,
+          });
+        },
+      );
+    } catch (error) {
+      this.getLogger().error("tui.theme_switch_failed", { name, error });
+      this.showInteractionError(error);
+    }
   }
 
   private updateContextUsage(estimatedTokens?: number): void {
     this.status.updateContextUsage(estimatedTokens);
+  }
+
+  private syncGoalStatus(): void {
+    const goal = this.conversation.goal;
+    this.status.update({
+      goalProgress:
+        goal?.status === "active"
+          ? { round: goal.admittedRounds, maxRounds: goal.maxRounds }
+          : undefined,
+    });
+  }
+
+  private refreshWorkspaceStatus(): void {
+    this.status.update({ gitBranch: readGitBranch() });
   }
 }
 

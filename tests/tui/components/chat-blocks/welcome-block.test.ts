@@ -40,9 +40,9 @@ describe("tui welcome block", () => {
     const renderedLines = lines.map(stripAnsi);
     const rendered = renderedLines.join("\n");
     const greetingLine = renderedLines.find((line) => line.includes("Welcome back"));
-    const [, leftColumn, rightColumn] = greetingLine?.split("|") ?? [];
+    const [, leftColumn, rightColumn] = greetingLine?.split("│") ?? [];
     const highlightsLine = renderedLines.findIndex((line) => line.includes("Highlights"));
-    const helpLine = renderedLines.findIndex((line) => line.includes("... /help for more"));
+    const helpLine = renderedLines.findIndex((line) => line.includes("… /help for more"));
 
     expect(visibleWidth(leftColumn ?? "")).toBe(35);
     expect(visibleWidth(rightColumn ?? "")).toBe(35);
@@ -51,7 +51,7 @@ describe("tui welcome block", () => {
     expect(rendered).toContain("Highlights");
     expect(helpLine - highlightsLine - 1).toBe(3);
     expect(rendered).not.toContain("Session runtime logs");
-    expect(rendered).toContain("... /help for more");
+    expect(rendered).toContain("… /help for more");
     expect(rendered).toContain("Wire recent sessions");
     expect(rendered).toContain("Trim welcome panel");
     expect(rendered).not.toContain("Start a new conversation");
@@ -72,7 +72,7 @@ describe("tui welcome block", () => {
       .map(stripAnsi);
 
     const sessionLine = renderedLines.find((line) => line.includes("帮我做一次"));
-    const sessionColumn = sessionLine?.split("|")[2];
+    const sessionColumn = sessionLine?.split("│")[2];
 
     expect(sessionLine).toBeDefined();
     expect(sessionColumn?.trimEnd().endsWith("…")).toBe(true);
@@ -84,7 +84,7 @@ describe("tui welcome block", () => {
       logoLines: LOGO,
     }).render(72);
 
-    expect(stripAnsi(lines[0] ?? "")).toBe("Kana");
+    expect(stripAnsi(lines[0] ?? "")).toBe(`Kana v${KANA_VERSION}`);
     expect(lines.every((line) => visibleWidth(line) <= 72)).toBe(true);
     expect(stripAnsi(lines.join("\n"))).toContain("Plan, act, and follow through");
     expect(stripAnsi(lines.join("\n"))).not.toContain("Recent activity");
@@ -119,11 +119,14 @@ describe("tui welcome block", () => {
   });
 
   test("keeps the default logo compact within the welcome panel", () => {
-    const lines = renderWelcomeLogoLines();
+    const darkLines = renderWelcomeLogoLines("dark");
+    const lightLines = renderWelcomeLogoLines("light");
 
-    expect(lines).toHaveLength(7);
-    expect(Math.max(...lines.map(visibleWidth))).toBeLessThanOrEqual(22);
-    expect(lines.join("\n")).toContain("\x1b[48;2;");
+    expect(darkLines).toHaveLength(7);
+    expect(Math.max(...darkLines.map(visibleWidth))).toBeLessThanOrEqual(22);
+    expect(darkLines.join("\n")).toContain("\x1b[48;2;");
+    expect(lightLines).toHaveLength(7);
+    expect(lightLines).not.toEqual(darkLines);
   });
 
   test("keeps the logo visible without color support", () => {

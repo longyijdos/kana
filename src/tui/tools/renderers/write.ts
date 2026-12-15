@@ -22,7 +22,7 @@ export function formatWriteOutput(
   const content = getStringProperty(toolCall.args, "content");
   const bytesWritten = getNumberProperty(result, "bytesWritten");
   const header =
-    bytesWritten === undefined ? undefined : color(`${bytesWritten} bytes`, tuiTheme.toolOutput);
+    bytesWritten === undefined ? undefined : color(`${bytesWritten} bytes`, tuiTheme.textSecondary);
 
   if (!content) return header ? [header] : [];
 
@@ -39,7 +39,7 @@ export function formatWriteOutput(
       lines.push(
         renderHighlightedLine(tokens, {
           prefix: "+ ",
-          background: tuiTheme.diffInsertBackground,
+          background: tuiTheme.diffInsertBg,
           clearToEnd: true,
         }),
       );
@@ -50,7 +50,7 @@ export function formatWriteOutput(
       lines.push(
         renderHighlightedLine(wrapped, {
           prefix: "+ ",
-          background: tuiTheme.diffInsertBackground,
+          background: tuiTheme.diffInsertBg,
           clearToEnd: true,
         }),
       );

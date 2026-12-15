@@ -41,34 +41,40 @@ const LANGUAGE_ALIASES: Record<string, BundledLanguage> = {
 };
 
 let highlighter: Highlighter | undefined;
-let highlighterPromise: Promise<void> | undefined;
-let syntaxTheme: BundledTheme | undefined;
+let highlighterPromise: Promise<Highlighter> | undefined;
+let syntaxTheme: BundledTheme = DEFAULT_SHIKI_THEME;
+const loadedThemes = new Set<BundledTheme>();
 const highlightedCodeCache = new Map<string, HighlightedCodeLine[]>();
 
-export function preloadSyntaxHighlighter(theme: BundledTheme = DEFAULT_SHIKI_THEME): Promise<void> {
-  if (syntaxTheme !== undefined && syntaxTheme !== theme) {
-    return Promise.reject(
-      new Error(
-        `Syntax highlighting already uses ${syntaxTheme}; it cannot switch to ${theme} at runtime.`,
-      ),
-    );
+export async function preloadSyntaxHighlighter(
+  theme: BundledTheme = DEFAULT_SHIKI_THEME,
+): Promise<void> {
+  if (syntaxTheme !== theme) {
+    syntaxTheme = theme;
+    highlightedCodeCache.clear();
   }
-  syntaxTheme = theme;
+
   highlighterPromise ??= createHighlighter({
     themes: [theme],
     langs: [...SHIKI_LANGUAGES],
   }).then((nextHighlighter) => {
     highlighter = nextHighlighter;
+    loadedThemes.add(theme);
+    return nextHighlighter;
   });
 
-  return highlighterPromise;
+  const active = await highlighterPromise;
+  if (!loadedThemes.has(theme)) {
+    await active.loadTheme(theme);
+    loadedThemes.add(theme);
+  }
 }
 
 export function highlightCodeSync(
   code: string,
   language: string | undefined,
 ): HighlightedCodeLine[] | undefined {
-  if (!highlighter || !language) {
+  if (!highlighter || !language || !loadedThemes.has(syntaxTheme)) {
     return undefined;
   }
 
@@ -78,7 +84,7 @@ export function highlightCodeSync(
     return undefined;
   }
 
-  const cacheKey = `${normalizedLanguage}\0${code}`;
+  const cacheKey = `${syntaxTheme}\0${normalizedLanguage}\0${code}`;
   const cached = highlightedCodeCache.get(cacheKey);
 
   if (cached) {
@@ -89,7 +95,7 @@ export function highlightCodeSync(
     const highlighted = highlighter
       .codeToTokensBase(code, {
         lang: normalizedLanguage,
-        theme: syntaxTheme ?? DEFAULT_SHIKI_THEME,
+        theme: syntaxTheme,
       })
       .map((line) => line.map(formatToken));
 

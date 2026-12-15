@@ -11,7 +11,7 @@ type AnsiColor =
   | "white"
   | "gray";
 
-type RgbColor = readonly [red: number, green: number, blue: number];
+export type RgbColor = readonly [red: number, green: number, blue: number];
 export type Color = AnsiColor | RgbColor;
 export type HighlightedLineToken = { text: string; color?: Color | string };
 

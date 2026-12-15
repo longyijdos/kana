@@ -1,8 +1,7 @@
 import type { McpOAuthHttpDiagnosticEvent } from "@/mcp";
-import { TextBlock, type Transcript } from "../components";
+import { ActivityBlock, type Transcript } from "../components";
 import { singleLine } from "../render";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 
 export type McpOAuthStatusControllerOptions = {
   transcript: Transcript;
@@ -10,7 +9,7 @@ export type McpOAuthStatusControllerOptions = {
 };
 
 export class McpOAuthStatusController {
-  private readonly blocks = new Map<string, TextBlock>();
+  private readonly blocks = new Map<string, ActivityBlock>();
 
   constructor(private readonly options: McpOAuthStatusControllerOptions) {}
 
@@ -20,13 +19,9 @@ export class McpOAuthStatusController {
 
   showAuthorization(serverId: string, authorizationUrl: string): void {
     const block = this.getBlock(serverId);
-    block.setText(
-      [
-        `Authorizing MCP server ${singleLine(serverId)} in your browser.`,
-        "If the browser did not open, use this temporary URL:",
-        authorizationUrl,
-      ].join("\n"),
-    );
+    block.setActive(`Authorizing MCP server ${singleLine(serverId)} in your browser.`, {
+      bodyLines: ["If the browser did not open, use this temporary URL:", authorizationUrl],
+    });
     this.options.tui.requestRender();
   }
 
@@ -37,23 +32,24 @@ export class McpOAuthStatusController {
     }
 
     if (diagnostic.event === "oauth.authorization_succeeded") {
-      block.setText(`MCP OAuth authorized: ${singleLine(serverId)}.`);
+      block.setSettled(`MCP OAuth authorized: ${singleLine(serverId)}.`, "muted");
       this.options.tui.requestRender();
     } else if (diagnostic.event === "oauth.authorization_failed") {
-      block.setText(
+      block.setSettled(
         `MCP OAuth authorization failed: ${singleLine(serverId)}. See logs for details.`,
+        "error",
       );
       this.options.tui.requestRender();
     }
   }
 
-  private getBlock(serverId: string): TextBlock {
+  private getBlock(serverId: string): ActivityBlock {
     const existing = this.blocks.get(serverId);
     if (existing) {
       return existing;
     }
 
-    const block = new TextBlock("", { color: tuiTheme.muted });
+    const block = new ActivityBlock(`Authorizing MCP server ${singleLine(serverId)}…`);
     this.blocks.set(serverId, block);
     this.options.transcript.addChild(block);
     return block;

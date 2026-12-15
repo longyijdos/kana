@@ -2,7 +2,12 @@ import { Agent, type AgentStableContext } from "@/agent";
 import type { Logger } from "@/logging";
 import { formatError } from "@/utils";
 import { type ContentView, ContentViewer, MarkdownBlock, TextBlock } from "../components";
-import { dim } from "../render";
+import {
+  type RetryActivityState,
+  renderActivityLine,
+  renderRetryActivityLine,
+} from "../components/chrome";
+import { color } from "../render";
 import { tuiTheme } from "../theme";
 import type { BottomAreaController } from "./bottom-area-controller";
 
@@ -24,6 +29,7 @@ type BtwSlot = {
   content: MarkdownBlock;
   renderOptions: { complete: boolean };
   running: boolean;
+  retry?: RetryActivityState;
   answer: string;
   error?: string;
   completion?: Promise<void>;
@@ -89,13 +95,15 @@ export class BtwController {
       render: (width) => {
         const lines = slot.answer
           ? slot.content.render(width)
-          : [dim(slot.running ? "Working…" : "No answer.")];
+          : [
+              slot.running
+                ? ((slot.retry
+                    ? renderRetryActivityLine(slot.retry, Date.now(), { animated: true })
+                    : undefined) ?? renderActivityLine("Working…", { animated: true }))
+                : color("No answer.", tuiTheme.textMuted),
+            ];
         if (slot.error) {
-          return [
-            ...lines,
-            "",
-            ...new TextBlock(slot.error, { color: tuiTheme.error }).render(width),
-          ];
+          return [...lines, "", ...new TextBlock(slot.error, { color: "error" }).render(width)];
         }
         return lines;
       },
@@ -133,13 +141,24 @@ export class BtwController {
     try {
       const stream = slot.agent.stream(question);
       for await (const event of stream) {
-        if (event.type === "message_update" || event.type === "message_end") {
+        if (event.type === "model_retry_start") {
+          slot.retry = {
+            attempt: event.attempt,
+            maxRetries: event.maxRetries,
+            retryAtMs: Date.now() + Math.max(0, event.delayMs),
+            reason: event.reason,
+          };
+        } else if (event.type === "model_retry_end" || event.type === "message_start") {
+          slot.retry = undefined;
+        } else if (event.type === "message_update" || event.type === "message_end") {
+          slot.retry = undefined;
           slot.answer = event.message.content
             .filter((content) => content.type === "text")
             .map((content) => content.text)
             .join("\n\n");
           slot.content.setText(slot.answer);
         } else if (event.type === "agent_end") {
+          slot.retry = undefined;
           if (event.reason === "error") {
             throw new Error("BTW request failed.");
           }
@@ -159,6 +178,7 @@ export class BtwController {
     } finally {
       await slot.agent.waitForIdle();
       slot.running = false;
+      slot.retry = undefined;
       slot.renderOptions.complete = true;
       slot.content.invalidate();
       slot.view.title = `BTW · ${question} · ${outcome}`;

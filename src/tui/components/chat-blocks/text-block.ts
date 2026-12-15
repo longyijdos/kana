@@ -1,5 +1,9 @@
 import { color, dim, truncateToWidth, visibleWidth, wrapPlainText } from "../../render";
 import type { Component } from "../../runtime";
+import { tuiTheme } from "../../theme";
+import type { TuiThemeColorKey } from "../../themes/types";
+
+type TextBlockColor = Parameters<typeof color>[1] | TuiThemeColorKey;
 
 export class TextBlock implements Component {
   private cachedWidth?: number;
@@ -8,7 +12,7 @@ export class TextBlock implements Component {
   constructor(
     private text: string,
     private readonly options: {
-      color?: Parameters<typeof color>[1];
+      color?: TextBlockColor;
       dim?: boolean;
       prefix?: string;
     } = {},
@@ -50,14 +54,15 @@ export class TextBlock implements Component {
 function style(
   text: string,
   options: {
-    color?: Parameters<typeof color>[1];
+    color?: TextBlockColor;
     dim?: boolean;
   },
 ): string {
   let next = text;
 
   if (options.color) {
-    next = color(next, options.color);
+    const resolved = isThemeColorKey(options.color) ? tuiTheme[options.color] : options.color;
+    next = color(next, resolved);
   }
 
   if (options.dim) {
@@ -65,4 +70,8 @@ function style(
   }
 
   return next;
+}
+
+function isThemeColorKey(value: TextBlockColor): value is TuiThemeColorKey {
+  return typeof value === "string" && value in tuiTheme;
 }

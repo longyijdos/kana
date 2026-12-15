@@ -1,4 +1,5 @@
-import { dim } from "../render";
+import { renderRule } from "../components/chrome";
+import { type EditorNotice, renderEditorNotice } from "../components/editor/previews";
 import type { Component } from "../runtime";
 
 const BOTTOM_HEIGHT_TIERS = [
@@ -11,15 +12,23 @@ const BOTTOM_HEIGHT_TIERS = [
 export type AppLayoutOptions = {
   main: Component;
   bottom: Component;
+  editor?: Component;
 };
 
 export class AppLayout implements Component {
   private main: Component;
   private bottom: Component;
+  private readonly editor?: Component;
+  private overlayNotice?: EditorNotice;
 
   constructor(options: AppLayoutOptions) {
     this.main = options.main;
     this.bottom = options.bottom;
+    this.editor = options.editor;
+  }
+
+  setOverlayNotice(notice: EditorNotice | undefined): void {
+    this.overlayNotice = notice;
   }
 
   showMain(component: Component): void {
@@ -45,14 +54,24 @@ export class AppLayout implements Component {
       availableHeight === undefined || !Number.isFinite(availableHeight)
         ? undefined
         : Math.max(0, Math.floor(availableHeight) - bottomHeight);
-    const bottomLines = this.bottom.render(width, bottomContentHeight);
+    const mainLines = this.main.render(width, mainHeight);
+    const showOverlayNotice =
+      this.overlayNotice !== undefined &&
+      this.editor !== undefined &&
+      !this.isBottom(this.editor) &&
+      bottomContentHeight >= 2;
+    const effectiveBottomHeight = showOverlayNotice ? bottomContentHeight - 1 : bottomContentHeight;
+    const bottomLines = this.bottom.render(width, effectiveBottomHeight);
+    const renderedBottom = showOverlayNotice
+      ? [...bottomLines, renderEditorNotice(this.overlayNotice!, width)]
+      : bottomLines;
 
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
     return [
-      ...this.main.render(width, mainHeight),
-      dim("─".repeat(Math.max(1, width))),
-      ...bottomLines,
-      ...Array.from({ length: Math.max(0, bottomContentHeight - bottomLines.length) }, () => ""),
+      ...mainLines,
+      renderRule(width),
+      ...renderedBottom,
+      ...Array.from({ length: Math.max(0, bottomContentHeight - renderedBottom.length) }, () => ""),
     ];
   }
 

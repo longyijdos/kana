@@ -1,8 +1,15 @@
-import { collapseWhitespace, color, dim, setsEqual, truncateToWidth } from "../render";
+import { collapseWhitespace, color, setsEqual, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEnter, isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
+import {
+  renderFooterHint,
+  renderOverflowIndicator,
+  renderPanelTitle,
+  SELECT_PREFIX,
+  UNSELECT_PREFIX,
+} from "./chrome";
 
 const SKILL_MANAGER_VISIBLE_LIMIT = 10;
 const SKILL_MANAGER_RESERVED_ROWS = 6;
@@ -65,15 +72,21 @@ export class SkillManager implements Component {
 
   render(width: number, availableHeight?: number): string[] {
     const lines = [
-      color("Skills", tuiTheme.bottomTitle),
+      truncateToWidth(renderPanelTitle("Skills"), width),
       truncateToWidth(
-        dim("Disabled Skills are manual-only; all Skills remain available through @."),
+        color(
+          "Disabled Skills are manual-only; all Skills remain available through @.",
+          tuiTheme.textMuted,
+        ),
         width,
       ),
     ];
 
     if (this.skills.length === 0) {
-      lines.push(dim("No skills found for this workspace."), dim("Esc close"));
+      lines.push(
+        color("No skills found for this workspace.", tuiTheme.textMuted),
+        renderFooterHint(["Esc close"], width),
+      );
       return lines;
     }
 
@@ -88,31 +101,41 @@ export class SkillManager implements Component {
     const viewport = this.viewport.visible(this.skills);
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(dim(`... ${viewport.hiddenBefore} earlier skills`));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", "skills"));
     }
 
     for (const { item: skill, selected } of viewport.rows) {
-      const marker = selected ? "> " : "  ";
+      const marker = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
       const checkbox = skill.enabled ? "[x]" : "[ ]";
       const scope = skill.mutable ? "global" : "project";
       const lock = skill.mutable ? "" : " locked";
       const label = `${marker}${checkbox} ${skill.name}  ${scope}${lock}`;
       const rendered = selected
-        ? color(label, skill.mutable ? tuiTheme.user : tuiTheme.muted)
-        : color(label, tuiTheme.muted);
+        ? color(label, skill.mutable ? tuiTheme.accent : tuiTheme.textMuted)
+        : color(label, tuiTheme.textMuted);
 
       lines.push(truncateToWidth(rendered, width));
 
       if (selected && skill.description.trim()) {
-        lines.push(truncateToWidth(dim(`  ${collapseWhitespace(skill.description)}`), width));
+        lines.push(
+          truncateToWidth(
+            color(`  ${collapseWhitespace(skill.description)}`, tuiTheme.textMuted),
+            width,
+          ),
+        );
       }
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(dim(`... ${viewport.hiddenAfter} more skills`));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "skills"));
     }
 
-    lines.push(truncateToWidth(dim("Enter toggle automatic use · Esc apply and close"), width));
+    lines.push(
+      renderFooterHint(
+        ["Enter toggle automatic use", "↑/↓ select", "←/→ page", "Esc apply and close"],
+        width,
+      ),
+    );
     return lines;
   }
 

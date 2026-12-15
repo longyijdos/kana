@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ChoicePrompt } from "../../../src/tui/components";
-import { color, stripAnsi } from "../../../src/tui/render";
+import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 
 describe("choice prompt", () => {
@@ -21,11 +21,12 @@ describe("choice prompt", () => {
     expect(rendered.map(stripAnsi)).toEqual([
       "Delete session?",
       "Example session",
-      "> No, keep it",
+      "› No, keep it",
       "  Yes, delete",
+      "Enter select · ↑/↓ select",
     ]);
-    expect(rendered[0]).toBe(color("Delete session?", tuiTheme.bottomTitle));
-    expect(rendered[2]).toBe(color("> No, keep it", tuiTheme.user));
+    expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.heading)));
+    expect(rendered[2]).toBe(color("› No, keep it", tuiTheme.accent));
   });
 
   test("colors a title hint separately and truncates the whole title line", () => {
@@ -41,8 +42,8 @@ describe("choice prompt", () => {
     });
 
     expect(prompt.render(80)[0]).toBe(
-      color("Allow tool?", tuiTheme.bottomTitle) +
-        color(" (Shift+Tab to stop asking)", tuiTheme.shortcutHint),
+      bold(color("Allow tool?", tuiTheme.heading)) +
+        color(" (Shift+Tab to stop asking)", tuiTheme.command),
     );
     expect(stripAnsi(prompt.render(20)[0] ?? "")).toBe("Allow tool? (Shift+…");
   });
@@ -66,8 +67,9 @@ describe("choice prompt", () => {
       "bash -lc 'printf",
       " hello && printf",
       " world'",
-      "> Allow once",
+      "› Allow once",
       "  Deny",
+      "Enter select · …",
     ]);
   });
 
@@ -88,9 +90,9 @@ describe("choice prompt", () => {
     expect(firstPage.length).toBeLessThanOrEqual(10);
     expect(firstPage).toContain("detail line 1");
     expect(firstPage).not.toContain("detail line 5");
-    expect(firstPage).toContain("... 6 detail lines below");
-    expect(firstPage).toContain("Left/Right page detail");
-    expect(firstPage).toContain("> Allow once");
+    expect(firstPage).toContain("… 6 detail lines below");
+    expect(firstPage.at(-1)).toContain("←/→ page");
+    expect(firstPage).toContain("› Allow once");
     expect(firstPage).toContain("  Deny");
 
     prompt.handleInput("\x1b[C");
@@ -100,7 +102,7 @@ describe("choice prompt", () => {
     expect(secondPage.length).toBeLessThanOrEqual(10);
     expect(secondPage).toContain("detail line 5");
     expect(secondPage).not.toContain("detail line 1");
-    expect(secondPage).toContain("> Allow once");
+    expect(secondPage).toContain("› Allow once");
 
     prompt.handleInput("\x1b[D");
     expect(prompt.render(40, 10).map(stripAnsi)).toContain("detail line 1");
@@ -148,5 +150,30 @@ describe("choice prompt", () => {
     prompt.handleInput("\x1b");
 
     expect(cancelled).toBe(true);
+  });
+
+  test("pages long option lists within availableHeight while keeping the selected option visible", () => {
+    const options = Array.from({ length: 13 }, (_, index) => ({
+      value: `theme-${index + 1}`,
+      label: `theme-${index + 1}`,
+    }));
+    const prompt = new ChoicePrompt({
+      title: "Select theme",
+      options,
+      defaultValue: "theme-1",
+      onSelect: () => {},
+      onCancel: () => {},
+    });
+
+    const firstPage = prompt.render(40, 6).map(stripAnsi);
+    expect(firstPage.length).toBeLessThanOrEqual(6);
+    expect(firstPage).toContain("› theme-1");
+    expect(firstPage.some((line) => line.includes("options below"))).toBe(true);
+
+    prompt.handleInput("\x1b[C");
+    const nextPage = prompt.render(40, 6).map(stripAnsi);
+    expect(nextPage.length).toBeLessThanOrEqual(6);
+    expect(nextPage.some((line) => line.startsWith("› "))).toBe(true);
+    expect(nextPage).not.toContain("› theme-1");
   });
 });

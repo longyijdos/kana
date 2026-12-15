@@ -3,7 +3,6 @@ import type { ConversationRuntime } from "@/kana";
 import type { Logger } from "@/logging";
 import { type Editor, TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import type { BottomAreaController } from "./bottom-area-controller";
 import {
   formatTuiReasoningSelection,
@@ -50,10 +49,9 @@ export class ModelSelectionController {
             true,
             true,
           )}.`,
-          { color: tuiTheme.muted },
+          { color: "textMuted" },
         ),
       );
-      this.options.status.update("idle", { activeTool: undefined });
       this.options.getLogger().info("tui.model_switch_completed", logMetadata);
     } catch (error) {
       this.options.getLogger().error("tui.model_switch_failed", {
