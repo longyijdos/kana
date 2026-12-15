@@ -30,7 +30,8 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 | `tool_execution_update` | 更新 `ToolCallBlock` 上保存的实时部分输出供 `Ctrl+O` 详情查看，同时保持 transcript 工具行恒定单行不抖动。 |
 | `tool_execution_end` | 写入结构化结果并标记成功、失败或取消。用户中止的调用显示为已取消，而不是工具失败。 |
 | `todo_state_changed` | 把完整接受快照关联到对应的实时 `todo_write` 工具块，并同步更新编辑器底部预览区的 `Plan` 清单以及 `/todo` 使用的 session 状态。 |
-| `turn_input` | 先定格前一段进行中的工作块，再在当前 run 的回合边界提交并渲染 Enter 排队的用户消息。 |
+| `turn_input` | 对人类发起的输入（`user_input`、用户设定的定时消息与 `/tasks` 回复），先定格前一段进行中的工作块，再在回合边界提交并渲染该消息；后台内部通知（`job_completion`、`subagent_completion` 与 Agent 自设唤醒）在 `Working` 期间保持静默不打断计时，仅在空闲唤醒新 run 时显示去掉内部指令的精简单行 muted 提示。 |
+| `context_compaction_start` / `context_compacted` | 将手动与自动压缩统一为相同的原地 `ActivityBlock` 阶段：自动压缩先将前一段 `Working` 定格为 `Worked for …`，原地展示 `◉ Compacting context… (Esc to abort)`，完成后原地定格为 muted token 摘要并刷新状态栏 `ctx`，随后开启压缩后的新 `Working` 段。 |
 | `agent_end` | 无例外地将当前进行中的 `Working` 行原地定格为 `Worked for …`，随后在非正常结束时统一追加一条红色终态提示（`Aborted.`、provider 报错信息或 `length` / `turn_limit` 提示）。 |
 
 实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又在主屏可见视口内保持高度稳定：相邻的只读探索调用原地聚合成单行摘要（从进行中的 warning 样式原地切换为完成的 success 样式，不增删行），进行中的工具调用始终保持单行（运行满 1 秒后露出耗时与 `Ctrl+O` 提示，避免快速命令因部分输出展开再收起而闪烁），已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，近期失败调用直接展示精简报错（`run_code` 优先展示 `error.message` 而非前置 stdout），超长序列会把中间已结束动作收拢为唯一一行按类计数的 `… N more actions (…)` 汇总，并由尾部槽位原地承接正在运行的调用（展开统计 `run_code` 内部子调用并标红折叠的失败数）。实时运行期间，每段助手正文前的工作活动在 `ToolGroupBlock` 底部展示一行连续计时的 `Working`，正文开始或该段结束时原地定格为 `Worked for …`。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。`todo_write` 调用会在 `ToolGroupBlock` 内显示为紧凑单行，同时当前 session 的未完成待办项会在编辑器状态栏下方的固定高度底部预览区实时渲染为 `Plan` 清单（空间紧张时自动收敛为单行，空列表或全部完成时自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。

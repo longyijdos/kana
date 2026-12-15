@@ -2,6 +2,7 @@ import type { AgentEvent } from "@/agent";
 import type { AssistantMessage } from "@/core";
 import type { KanaTodoStateChange } from "@/kana";
 import {
+  ActivityBlock,
   AssistantMessageBlock,
   appendToolGroupItem,
   findAppendableToolGroup,
@@ -15,7 +16,11 @@ import { stripTerminalControlSequences } from "../render";
 import type { Tui } from "../runtime";
 import { tuiTheme } from "../theme";
 import { type ContextUsageSnapshot, createContextUsageSnapshot } from "../utils/context-usage";
-import { formatContextCompaction, formatUserMessage } from "./history";
+import {
+  formatContextCompaction,
+  formatUserMessage,
+  isInternalBackgroundNotification,
+} from "./history";
 import { StreamingTextPresenter } from "./streaming-text-presenter";
 import { ToolCallBlocks } from "./tool-call-blocks";
 
@@ -35,6 +40,7 @@ export class AgentEventRenderer {
   private readonly assistantTextBlocks = new Map<number, AssistantMessageBlock>();
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
   private activeWorkGroup?: ToolGroupBlock;
+  private compactionBlock?: ActivityBlock;
   private messageStarted = false;
   private activityTimer?: ReturnType<typeof setInterval>;
 
@@ -72,12 +78,14 @@ export class AgentEventRenderer {
 
   finishRun(): void {
     this.textPresenter.flush();
+    this.clearCompactionBlock();
     this.settleActiveWorkGroup();
     this.stopActiveTimers();
   }
 
   resetRun(): void {
     this.textPresenter.flush();
+    this.clearCompactionBlock();
     this.settleActiveWorkGroup();
     this.stopActiveTimers();
     this.assistantTextBlocks.clear();
@@ -100,6 +108,9 @@ export class AgentEventRenderer {
       case "turn_end":
         break;
       case "turn_input":
+        if (isInternalBackgroundNotification(event.message)) {
+          break;
+        }
         this.settleActiveWorkGroup();
         this.options.transcript.addChild(
           event.message.provenance.kind === "user_input"
@@ -108,16 +119,27 @@ export class AgentEventRenderer {
         );
         break;
       case "context_compaction_start":
-        break;
-      case "context_compacted": {
         if (event.reason !== "manual") {
           this.settleActiveWorkGroup();
         }
-        this.options.transcript.addChild(
-          new TextBlock(formatContextCompaction(event.beforeTokens, event.estimatedAfterTokens), {
-            color: tuiTheme.textMuted,
-          }),
-        );
+        if (!this.compactionBlock) {
+          this.compactionBlock = new ActivityBlock("Compacting context…", {
+            hint: "Esc to abort",
+          });
+          this.options.transcript.addChild(this.compactionBlock);
+        }
+        break;
+      case "context_compacted": {
+        const summary = formatContextCompaction(event.beforeTokens, event.estimatedAfterTokens);
+        if (this.compactionBlock) {
+          this.compactionBlock.setSettled(summary, "muted");
+          this.compactionBlock = undefined;
+        } else {
+          if (event.reason !== "manual") {
+            this.settleActiveWorkGroup();
+          }
+          this.options.transcript.addChild(new TextBlock(summary, { color: tuiTheme.textMuted }));
+        }
         const contextUsage = createContextUsageSnapshot(
           event.estimatedAfterTokens,
           event.contextLimit,
@@ -182,6 +204,7 @@ export class AgentEventRenderer {
 
   private handleAgentEnd(event: Extract<AgentEvent, { type: "agent_end" }>): void {
     this.textPresenter.flush();
+    this.clearCompactionBlock();
     if (event.reason === "aborted") {
       this.toolCallBlocks.markPendingCancelled();
     }
@@ -351,5 +374,13 @@ export class AgentEventRenderer {
     this.textPresenter.catchUp();
     this.ensureActiveWorkGroup().resumeWorkingTimer();
     this.toolCallBlocks.markStarted(toolCallId, toolName, args);
+  }
+
+  private clearCompactionBlock(): void {
+    if (!this.compactionBlock) {
+      return;
+    }
+    this.options.transcript.removeChild(this.compactionBlock);
+    this.compactionBlock = undefined;
   }
 }

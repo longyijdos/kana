@@ -6,6 +6,7 @@ import {
   HostedToolBlock,
   TextBlock,
   ToolCallBlock,
+  ToolGroupBlock,
   type Transcript,
   UserMessageBlock,
 } from "../components";
@@ -61,6 +62,12 @@ function addHistoryMessage(
       ) {
         break;
       }
+      if (
+        isInternalBackgroundNotification(message) &&
+        transcript.children.at(-1) instanceof ToolGroupBlock
+      ) {
+        break;
+      }
       transcript.addChild(
         message.provenance.kind !== "user_input"
           ? new TextBlock(formatUserMessage(message), { color: tuiTheme.textMuted })
@@ -78,6 +85,20 @@ function addHistoryMessage(
   }
 }
 
+export function isInternalBackgroundNotification(
+  message: Extract<Message, { role: "user" }>,
+): boolean {
+  switch (message.provenance.kind) {
+    case "job_completion":
+    case "subagent_completion":
+      return true;
+    case "scheduled_input":
+      return message.provenance.origin === "agent";
+    default:
+      return false;
+  }
+}
+
 export function formatUserMessage(message: Extract<Message, { role: "user" }>): string {
   switch (message.provenance.kind) {
     case "scheduled_input":
@@ -85,9 +106,17 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
     case "goal_continuation":
       return `Goal continuation · round ${message.provenance.round}`;
     case "job_completion":
-      return message.content.replace(/^\[Background Job completion\]\n?/, "");
+      return formatBackgroundCompletion(
+        message.content,
+        "[Background Job completion]",
+        "Use job_output ",
+      );
     case "subagent_completion":
-      return message.content.replace(/^\[Subagent completion\]\n?/, "");
+      return formatBackgroundCompletion(
+        message.content,
+        "[Subagent completion]",
+        "Use wait_subagent ",
+      );
     case "user_task_completion":
       return message.content.replace(/^\[User task update\]\n?/, "");
     case "recovery":
@@ -102,6 +131,19 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
     case "context_summary":
       return message.content;
   }
+}
+
+function formatBackgroundCompletion(
+  content: string,
+  header: string,
+  instructionPrefix: string,
+): string {
+  const body = content.startsWith(header) ? content.slice(header.length) : content;
+  const lines = body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith(instructionPrefix));
+  return lines.join(" · ") || body.trim();
 }
 
 function addAssistantMessage(

@@ -20,11 +20,8 @@ export function createRunInputView(
         ? muted(`Goal continuation · round ${input.provenance.round}`)
         : new UserMessageBlock(input);
     case "scheduled":
-      return muted(`Scheduled wake: ${stripHeader(input.content, "[Scheduled wake event]")}`);
     case "job":
-      return muted(stripHeader(input.content, "[Background Job completion]"));
     case "subagent":
-      return muted(stripHeader(input.content, "[Subagent completion]"));
     case "user_task":
       return muted(formatUserMessage(input));
     case "compaction":
@@ -34,8 +31,4 @@ export function createRunInputView(
 
 function muted(text: string): TextBlock {
   return new TextBlock(text, { color: tuiTheme.textMuted });
-}
-
-function stripHeader(content: string, header: string): string {
-  return content.startsWith(header) ? content.slice(header.length).replace(/^\n/, "") : content;
 }

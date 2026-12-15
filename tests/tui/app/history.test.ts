@@ -478,6 +478,78 @@ describe("tui history transcript", () => {
     expect(stripAnsi(marker)).toContain("Context compacted · 812k → ~430k tokens");
     expect(marker).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
   });
+
+  test("strips internal LLM instructions from idle wake notifications and hides mid-work background completions", () => {
+    const transcript = new Transcript();
+    const messages: Message[] = [
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "text", text: "Started background work." }],
+      },
+      {
+        ...createMessageIdentity({ kind: "subagent_completion", agentId: "sub-1" }),
+        role: "user",
+        content: [
+          "[Subagent completion]",
+          "Subagent sub-1 (research) run 1 reached completed.",
+          "Use wait_subagent to read its latest result before deciding the next action.",
+        ].join("\n"),
+      },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "tool_call", id: "call-1", name: "read", args: { path: "src/a.ts" } }],
+      },
+      {
+        ...messageIdentityForTest("tool"),
+        role: "tool",
+        toolCallId: "call-1",
+        toolName: "read",
+        content: "a",
+        result: { path: "src/a.ts", content: "a" },
+        isError: false,
+      },
+      {
+        ...createMessageIdentity({ kind: "job_completion", jobId: "job-1" }),
+        role: "user",
+        content: [
+          "[Background Job completion]",
+          "Job job-1 reached exited.",
+          "exitCode: 0",
+          "Use job_output to consume any remaining output before deciding the next action.",
+        ].join("\n"),
+      },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [
+          { type: "tool_call", id: "call-2", name: "job_output", args: { jobId: "job-1" } },
+        ],
+      },
+      {
+        ...messageIdentityForTest("tool"),
+        role: "tool",
+        toolCallId: "call-2",
+        toolName: "job_output",
+        content: "ok",
+        result: { stdout: "ok" },
+        isError: false,
+      },
+    ];
+
+    addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
+    const lines = transcript.render(100).map(stripAnsi);
+
+    expect(lines).toEqual([
+      "Started background work.",
+      "",
+      "Subagent sub-1 (research) run 1 reached completed.",
+      "",
+      "◆ Read src/a.ts",
+      "◆ Read job job-1",
+    ]);
+  });
 });
 
 function timelineFromMessages(messages: Message[]): KanaSessionTimelineEntry[] {

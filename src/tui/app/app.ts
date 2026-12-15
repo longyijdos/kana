@@ -899,6 +899,10 @@ export class KanaTuiApp {
       }
 
       case "agent_event":
+        if (event.event.type === "context_compaction_start" && this.contextCompact.active) {
+          this.tui.requestRender();
+          break;
+        }
         if (event.event.type === "context_compacted") {
           const summary = formatContextCompaction(
             event.event.beforeTokens,
@@ -916,6 +920,13 @@ export class KanaTuiApp {
             this.tui.requestRender();
             break;
           }
+        }
+        if (
+          event.event.type === "agent_end" &&
+          event.event.reason === "aborted" &&
+          this.contextCompact.active
+        ) {
+          this.contextCompact.handleCompacted(undefined);
         }
         if (event.event.type === "turn_input") {
           this.queuedInputs.deliverTurn(event.event.message);

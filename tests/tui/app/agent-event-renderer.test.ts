@@ -20,7 +20,6 @@ describe("AgentEventRenderer", () => {
         role: "user" as const,
         content: "[Background Job completion]\nJob finished.",
       },
-      "Job finished.",
     ],
     [
       "Subagent",
@@ -29,10 +28,53 @@ describe("AgentEventRenderer", () => {
         role: "user" as const,
         content: "[Subagent completion]\nSubagent finished.",
       },
-      "Subagent finished.",
+    ],
+    [
+      "Agent-scheduled wake",
+      {
+        ...createMessageIdentity({ kind: "scheduled_input" as const, origin: "agent" as const }),
+        role: "user" as const,
+        content: "[Scheduled wake event]\nCheck status.",
+      },
+    ],
+  ] satisfies Array<[string, UserMessage]>)(
+    "keeps %s turn_input silent during active Working without splitting the work segment",
+    (_label, message) => {
+      const transcript = new TranscriptComponent();
+      const renderer = new AgentEventRenderer({
+        transcript,
+        tui: { requestRender() {} } as unknown as Tui,
+      });
+
+      renderer.handle({ type: "turn_start", turn: 1 });
+      renderer.handle({ type: "turn_input", message });
+
+      expect(transcript.children).toHaveLength(1);
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◉ Working (Esc to abort)"]);
+    },
+  );
+
+  test.each([
+    [
+      "user-scheduled wake",
+      {
+        ...createMessageIdentity({ kind: "scheduled_input" as const, origin: "user" as const }),
+        role: "user" as const,
+        content: "[Scheduled wake event]\nCheck build status.",
+      },
+      "Scheduled wake: Check build status.",
+    ],
+    [
+      "user task response",
+      {
+        ...createMessageIdentity({ kind: "user_task_completion" as const, taskId: "task-1" }),
+        role: "user" as const,
+        content: "[User task update]\nTask task-1 was done by the user.",
+      },
+      "Task task-1 was done by the user.",
     ],
   ] satisfies Array<[string, UserMessage, string]>)(
-    "renders live %s completion as muted automatic input",
+    "settles active Working before rendering human-origin %s turn_input",
     (_label, message, expected) => {
       const transcript = new TranscriptComponent();
       const renderer = new AgentEventRenderer({
@@ -40,11 +82,12 @@ describe("AgentEventRenderer", () => {
         tui: { requestRender() {} } as unknown as Tui,
       });
 
+      renderer.handle({ type: "turn_start", turn: 1 });
       renderer.handle({ type: "turn_input", message });
 
       const rendered = transcript.render(80);
-      expect(rendered.map(stripAnsi)).toEqual([expected]);
-      expect(rendered[0]).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
+      expect(rendered.map(stripAnsi)).toEqual(["Worked for <1s", "", expected]);
+      expect(rendered.at(-1)).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
     },
   );
 
@@ -145,6 +188,69 @@ describe("AgentEventRenderer", () => {
       "Context compacted · 60.8k → ~14.8k tokens",
     );
     expect(usages).toEqual([{ usedTokens: 14_800, limitTokens: 100_000, usedPercent: 15 }]);
+  });
+
+  test("renders automatic compaction as a distinct in-place phase between pre and post work segments", () => {
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
+
+    try {
+      renderer.handle({ type: "turn_start", turn: 1 });
+      now = 4_000;
+      renderer.handle({
+        type: "context_compaction_start",
+        reason: "threshold",
+        estimatedTokens: 82_000,
+        contextLimit: 100_000,
+      });
+
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Worked for 4s",
+        "",
+        "◉ Compacting context… (Esc to abort)",
+      ]);
+
+      renderer.handle({
+        type: "context_compacted",
+        reason: "threshold",
+        beforeTokens: 82_000,
+        estimatedAfterTokens: 18_000,
+        compactedMessageCount: 12,
+        contextLimit: 100_000,
+      });
+
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Worked for 4s",
+        "",
+        "Context compacted · 82.0k → ~18.0k tokens",
+        "",
+        "◉ Working (Esc to abort)",
+      ]);
+
+      renderer.handle({
+        type: "context_compaction_start",
+        reason: "threshold",
+        estimatedTokens: 85_000,
+        contextLimit: 100_000,
+      });
+      renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "Worked for 4s",
+        "",
+        "Context compacted · 82.0k → ~18.0k tokens",
+        "",
+        "Worked for <1s",
+        "",
+        "Aborted.",
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("preserves LaTeX source for live assistant text when rendering is disabled", () => {

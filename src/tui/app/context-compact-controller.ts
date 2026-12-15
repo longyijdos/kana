@@ -13,6 +13,10 @@ export class ContextCompactController {
 
   constructor(private readonly options: ContextCompactControllerOptions) {}
 
+  get active(): boolean {
+    return this.activeBlock !== undefined;
+  }
+
   handleCompacted(summary?: string): boolean {
     if (!this.activeBlock) {
       return false;
@@ -40,7 +44,7 @@ export class ContextCompactController {
       return;
     }
 
-    const block = new ActivityBlock("Compacting context…");
+    const block = new ActivityBlock("Compacting context…", { hint: "Esc to abort" });
     this.activeBlock = block;
     this.options.transcript.addChild(block);
     this.options.tui.requestRender();

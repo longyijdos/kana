@@ -23,7 +23,7 @@ describe("context compact controller", () => {
 
     const operation = controller.compact();
 
-    expect(renderTranscript(transcript)).toBe("◉ Compacting context…");
+    expect(renderTranscript(transcript)).toBe("◉ Compacting context… (Esc to abort)");
     expect(renderCount).toBe(1);
 
     expect(controller.handleCompacted("Context compacted · 60.8k → ~14.8k tokens")).toBe(true);
