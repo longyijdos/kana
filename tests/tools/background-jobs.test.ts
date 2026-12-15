@@ -35,6 +35,7 @@ describe("Background Job tools", () => {
     const first = await outputTool.execute({ jobId: job.id }, createToolContext());
     expectToolResult(first);
     expect(first.content).toContain("status: running");
+    expect(first.content).toContain("end your turn");
     expect(first.content).toContain("stdout:\nalpha\n");
     expect(first.content).toContain("stderr:\nbeta\n");
     expect(first.result).toEqual({

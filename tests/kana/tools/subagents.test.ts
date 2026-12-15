@@ -52,6 +52,7 @@ describe("subagent tools", () => {
       output: "",
       waitTimedOut: false,
     });
+    expect(running.content).toContain("end your turn");
     expect(running.content).not.toContain("agentId:");
     expect(running.content).not.toContain("profile:");
 
@@ -61,6 +62,7 @@ describe("subagent tools", () => {
       createToolContext(),
     );
     expectToolResult(completed);
+    expect(completed.content).not.toContain("note:");
     expect(completed.result).toEqual({
       status: "completed",
       runNumber: 1,

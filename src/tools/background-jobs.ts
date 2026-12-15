@@ -101,7 +101,7 @@ export function createJobStartTool(
   return {
     name: "job_start",
     description:
-      "Start a session-owned background shell command and return immediately with its Job ID and launch status. The command continues running after this call returns. Completion is delivered back to the parent Agent automatically. Do not poll job_output solely to detect completion.",
+      "Start a session-owned background shell command and return immediately with its Job ID and launch status. The command continues running after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools—do not poll job_output solely to detect completion.",
     parameters: jobStartParameters,
     outputSchema: Type.Object({
       jobId: Type.String(),
@@ -173,7 +173,7 @@ export function createJobOutputTool(
   return {
     name: "job_output",
     description:
-      "Read all currently unseen retained output from a Background Job. Repeated calls continue from the session's Agent cursor. Completed Jobs notify the parent Agent automatically, so do not repeatedly poll a running Job solely to detect completion. Use waitMs only when explicitly blocking for new output or a result is useful.",
+      "Read currently unseen retained output from a Background Job. Repeated calls continue from the session's Agent cursor. Completed Jobs notify the parent Agent automatically, even after you end your turn, so do not poll job_output solely to detect completion. Use waitMs only for a brief one-off check for immediate output (for example, startup logs); if the Job is still running and you have no other independent work, end your turn and wait for the completion notification.",
     parameters: jobOutputParameters,
     outputSchema: Type.Object({
       status: jobStatusSchema,
@@ -241,14 +241,19 @@ export function createJobKillTool(
 
 function formatJobOutput(snapshot: JobOutputResult): string {
   const output = formatOutputChunks(snapshot.chunks);
-  return [
+  const lines = [
     `status: ${snapshot.status}`,
     `exitCode: ${snapshot.exitCode}`,
     `droppedBytes: ${snapshot.droppedBytes}`,
     `waitTimedOut: ${snapshot.waitTimedOut}`,
-    "",
-    output || "(no new output)",
-  ].join("\n");
+  ];
+  if (snapshot.status === "running" || snapshot.status === "stopping") {
+    lines.push(
+      "note: This Job is still active and will notify you automatically when it finishes, even after you end your turn. Do not poll job_output; end your turn if you have no other independent work.",
+    );
+  }
+  lines.push("", output || "(no new output)");
+  return lines.join("\n");
 }
 
 function formatOutputChunks(chunks: readonly BackgroundJobOutputChunk[]): string {

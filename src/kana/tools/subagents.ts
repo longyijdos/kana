@@ -110,7 +110,7 @@ export function createSpawnSubagentTool(
     name: "spawn_subagent",
     description: [
       "Start a new configured, session-owned subagent and return immediately with its stable ID.",
-      "The child continues independently after this call returns. Completion is delivered back to the parent Agent automatically; do not poll wait_subagent solely to detect completion.",
+      "The child continues independently after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools; do not poll wait_subagent solely to detect completion.",
       "The child receives only its profile instructions and the task argument, so make the task self-contained.",
       "Choose only from these profiles:",
       ...options.profiles.map((profile) => {
@@ -151,7 +151,7 @@ export function createWaitSubagentTool(
   return {
     name: "wait_subagent",
     description:
-      "Read the current or latest run of a subagent, optionally waiting for a bounded time. Finished runs notify the parent Agent automatically, so normally wait for that notification instead of repeatedly polling. Use timeoutMs only when explicitly blocking for a result is useful. A timeout does not cancel the subagent.",
+      "Read the current or latest run of a subagent, optionally waiting for a bounded time. Finished runs notify the parent Agent automatically, even after you end your turn, so normally end your turn and wait for that notification instead of repeatedly polling. Use timeoutMs only when a brief one-off block is needed; a timeout does not cancel the subagent.",
     parameters: waitParameters,
     outputSchema: Type.Object({
       status: subagentStatusSchema,
@@ -255,6 +255,11 @@ function formatWaitResult(result: WaitSubagentResult): string {
     `terminalReason: ${result.terminalReason ?? "n/a"}`,
     `waitTimedOut: ${result.waitTimedOut}`,
     ...(result.error ? [`error: ${result.error}`] : []),
+    ...(result.status === "running"
+      ? [
+          "note: This subagent is still running and will notify you automatically when it finishes, even after you end your turn. Do not poll wait_subagent; end your turn if you have no other independent work.",
+        ]
+      : []),
     "",
     result.output || "(no final output)",
   ].join("\n");
