@@ -477,6 +477,8 @@ export class Tui extends Container {
         lines[index] = this.previousLines[index]!;
         rendered[index] = this.previousRenderedLines[index]!;
         this.frozenOffscreenPhases.set(index, expectedPhase);
+      } else {
+        this.frozenOffscreenPhases.delete(index);
       }
     }
   }

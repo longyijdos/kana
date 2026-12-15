@@ -131,6 +131,52 @@ describe("interaction error reporting", () => {
     await app.stop();
   });
 
+  test("keeps palette visible on async notices and never submits hidden incomplete commands", async () => {
+    let sendInput!: (data: string) => void;
+    let publish!: (event: MemoryConsolidationEvent) => void;
+    const options = createTuiAppOptions();
+    options.memory.activity = {
+      getActivity: () => [],
+      subscribe: (listener) => {
+        publish = listener;
+        return () => {};
+      },
+    };
+    const app = new KanaTuiApp(
+      () => createTuiAgentStub(),
+      createTerminal((onInput) => {
+        sendInput = onInput;
+      }),
+      options,
+    );
+    const internal = app as unknown as AppInternals;
+    app.start();
+
+    // Typing "/" opens the palette; an async memory failure shows its notice without hiding /quit.
+    sendInput("/");
+    publish({ type: "failed", scope: "global", error: "Provider unavailable" });
+    const withAsyncNotice = renderEditor(internal);
+    expect(withAsyncNotice).toContain(
+      "Memory consolidation failed · global · Provider unavailable",
+    );
+    expect(withAsyncNotice).toContain("/quit");
+
+    // Submitting an incomplete prefix "/f" dismisses the palette to show usage;
+    // pressing Enter again restores the palette instead of executing a hidden suggestion.
+    sendInput("f");
+    sendInput("\r");
+    const afterIncompleteError = renderEditor(internal);
+    expect(afterIncompleteError).toContain("Usage: /fork <prompt>");
+    expect(afterIncompleteError).not.toContain("/fork <prompt>\n");
+
+    sendInput("\r");
+    const afterSecondEnter = renderEditor(internal);
+    expect(afterSecondEnter).not.toContain("Usage: /fork <prompt>");
+    expect(afterSecondEnter).toContain("/fork <prompt>");
+
+    await app.stop();
+  });
+
   test("renders interaction errors directly below active overlays inside fixed bottom height", () => {
     const transcript = new Transcript();
     const editor = new Editor();

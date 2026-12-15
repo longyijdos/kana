@@ -142,11 +142,30 @@ describe("Tui shared animation clock", () => {
     expect(noOpWrites.some((write) => write.includes("\x1b[2J"))).toBe(false);
     expect(noOpWrites.some((write) => write.includes("\x1b[3J"))).toBe(false);
 
+    // Updating an off-screen active progress row redraws once, then freezes again.
+    startupActivity.setActive("[1/2] MCP server files ready · 2 tools.");
+    tui.requestRender();
+    await wait(30);
+    const writesAfterProgress = terminal.writes.length;
+    expect(
+      terminal.writes
+        .slice(writesAfterStop, writesAfterProgress)
+        .some((write) => write.includes("[1/2] MCP server files ready · 2 tools.")),
+    ).toBe(true);
+
+    for (let frame = 0; frame < 4; frame += 1) {
+      now += 150;
+      await wait(ANIMATION_FRAME_INTERVAL_MS + 25);
+    }
+    const postProgressWrites = terminal.writes.slice(writesAfterProgress);
+    expect(postProgressWrites.some((write) => write.includes("\x1b[2J"))).toBe(false);
+    expect(postProgressWrites.some((write) => write.includes("\x1b[3J"))).toBe(false);
+
     // Settling the off-screen activity is a real content change and still redraws.
     startupActivity.setSettled("Started MCP servers.");
     tui.requestRender();
     await wait(30);
-    const settleWrites = terminal.writes.slice(writesAfterStop);
+    const settleWrites = terminal.writes.slice(writesAfterProgress);
     expect(settleWrites.some((write) => write.includes("Started MCP servers."))).toBe(true);
 
     tui.stop();

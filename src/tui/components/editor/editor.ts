@@ -150,6 +150,7 @@ export class Editor implements Component {
   };
   private memoryActivity: MemoryConsolidationActivity[] = [];
   private notice?: EditorNotice;
+  private paletteDismissed = false;
   private images: UserImage[] = [];
   // Keep the selected tip stable between submissions so terminal redraws do not make it flicker.
   private placeholder = createRandomPromptPlaceholder();
@@ -187,6 +188,7 @@ export class Editor implements Component {
     };
     this.inputViewportStartLine = undefined;
     this.historyIndex = -1;
+    this.paletteDismissed = false;
     this.syncPaletteSelection();
   }
 
@@ -264,8 +266,11 @@ export class Editor implements Component {
     this.notice = notice;
   }
 
-  clearNotice(): void {
+  clearNotice(restorePalette = false): void {
     this.notice = undefined;
+    if (restorePalette) {
+      this.paletteDismissed = false;
+    }
   }
 
   invalidate(): void {
@@ -277,11 +282,11 @@ export class Editor implements Component {
     // Leave a cell for the hardware cursor after a full row.
     const inputColumns = Math.max(1, width - promptWidth - 1);
     const paletteState = this.getPaletteState();
-    const showPalette = !this.loading && this.notice === undefined && paletteState.showPalette;
+    const showPalette = !this.loading && !this.paletteDismissed && paletteState.showPalette;
     const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 4);
     const imageRows = this.images.length > 0 ? 1 : 0;
     const showNotice =
-      showStatus &&
+      !this.loading &&
       this.notice !== undefined &&
       (availableHeight === undefined || availableHeight >= 4 + imageRows);
     const showMemory =
@@ -339,11 +344,14 @@ export class Editor implements Component {
     }
 
     lines.push(renderRule(width));
-    const commandPaletteHeight =
-      availableHeight === undefined
-        ? undefined
-        : Math.max(1, Math.floor(availableHeight) - lines.length);
     if (showPalette) {
+      if (showNotice && this.notice) {
+        lines.push(renderEditorNotice(this.notice, width));
+      }
+      const commandPaletteHeight =
+        availableHeight === undefined
+          ? undefined
+          : Math.max(1, Math.floor(availableHeight) - lines.length);
       lines.push(...this.renderSuggestionPalette(width, commandPaletteHeight));
     }
 
@@ -351,7 +359,7 @@ export class Editor implements Component {
       lines.push(renderStatusLine(width, this.model, this.statusState));
     }
 
-    if (showNotice && this.notice) {
+    if (!showPalette && showNotice && this.notice) {
       lines.push(renderEditorNotice(this.notice, width));
     }
 
@@ -371,7 +379,9 @@ export class Editor implements Component {
   }
 
   handleInput(data: string): void {
+    const wasPaletteDismissed = this.paletteDismissed;
     this.notice = undefined;
+    this.paletteDismissed = false;
     const paste = this.bracketedPaste.consume(data);
 
     if (paste !== undefined) {
@@ -401,9 +411,20 @@ export class Editor implements Component {
 
     if (isEnter(data)) {
       this.placeholder = createRandomPromptPlaceholder(Math.random, this.placeholder);
-      const submit = this.createSubmit(this.getPaletteState());
+      const paletteState = this.getPaletteState();
+      if (
+        wasPaletteDismissed &&
+        paletteState.showPalette &&
+        !paletteState.suggestions.some((candidate) => candidate.name === paletteState.query)
+      ) {
+        return;
+      }
+      const submit = this.createSubmit(paletteState);
       if (submit) {
         this.onSubmit?.(submit);
+      }
+      if (this.notice !== undefined && this.getPaletteState().showPalette) {
+        this.paletteDismissed = true;
       }
       return;
     }
@@ -442,6 +463,9 @@ export class Editor implements Component {
 
     if (isTab(data)) {
       const paletteState = this.getPaletteState();
+      if (wasPaletteDismissed && paletteState.showPalette) {
+        return;
+      }
       const suggestion = paletteState.suggestions[this.paletteViewport.selectedIndex];
 
       if (paletteState.showPalette && suggestion) {

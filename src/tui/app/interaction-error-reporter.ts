@@ -41,7 +41,7 @@ export class InteractionErrorReporter {
     if (durationMs > 0) {
       this.noticeTimer = setTimeout(() => {
         this.noticeTimer = undefined;
-        this.options.editor.clearNotice();
+        this.options.editor.clearNotice(true);
         this.options.layout?.setOverlayNotice(undefined);
         this.options.tui.requestRender();
       }, durationMs);
