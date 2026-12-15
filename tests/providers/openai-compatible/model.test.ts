@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { ContextWindowExceededError } from "@/core";
+import { type AssistantMessage, ContextWindowExceededError } from "@/core";
 import { OpenAICompatibleModel, type OpenAICompatibleModelConfig } from "../../../src/providers";
+import { buildOpenAICompatibleRequest } from "../../../src/providers/openai-compatible/request";
 import { createRecordingLogger, type RecordedLog } from "../../helpers/logging";
 import { messageIdentityForTest } from "../../helpers/messages";
 
@@ -143,13 +144,175 @@ describe("OpenAICompatibleModel", () => {
       server.stop(true);
     }
   });
+
+  test("preserves settled replay fields on mid-text abort while dropping incomplete reasoning-only aborts", async () => {
+    const encoder = new TextEncoder();
+    const textAbortServer = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [
+                      {
+                        index: 0,
+                        delta: {
+                          reasoning_details: [
+                            { index: 0, type: "reasoning.text", text: "complete plan" },
+                          ],
+                        },
+                      },
+                    ],
+                  })}\n\n`,
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [{ index: 0, delta: { content: "partial answer" } }],
+                  })}\n\n`,
+                ),
+              );
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    });
+    const reasoningAbortServer = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    choices: [
+                      {
+                        index: 0,
+                        delta: {
+                          reasoning_content: "half thought",
+                          reasoning_details: [
+                            { index: 0, type: "reasoning.text", text: "half thought" },
+                          ],
+                        },
+                      },
+                    ],
+                  })}\n\n`,
+                ),
+              );
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    });
+
+    try {
+      const textConfig = createConfig(textAbortServer, {
+        metadata: {
+          contextWindow: 32_768,
+          maxOutputTokens: 8_192,
+          supportsParallelToolCalls: true,
+          supportsHostedWebSearch: false,
+          supportsImageInput: false,
+          assistantReplayFields: ["reasoning_details"],
+        },
+      });
+      const textController = new AbortController();
+      let abortedTextSnapshot: AssistantMessage | undefined;
+      for await (const event of new OpenAICompatibleModel(textConfig).stream({
+        messages: [{ ...messageIdentityForTest("user"), role: "user", content: "question" }],
+        signal: textController.signal,
+      })) {
+        if (event.type === "text_delta") {
+          textController.abort(new DOMException("Cancelled", "AbortError"));
+        } else if (event.type === "error") {
+          expect(event.reason).toBe("aborted");
+          abortedTextSnapshot = event.snapshot;
+        }
+      }
+      if (!abortedTextSnapshot) {
+        throw new Error("Expected aborted text snapshot.");
+      }
+
+      const nextAfterTextAbort = buildOpenAICompatibleRequest(
+        {
+          messages: [
+            { ...messageIdentityForTest("user"), role: "user", content: "question" },
+            { ...abortedTextSnapshot, stopReason: "aborted" },
+            { ...messageIdentityForTest("user"), role: "user", content: "continue" },
+          ],
+        },
+        textConfig,
+      );
+      expect(nextAfterTextAbort.messages).toEqual([
+        { role: "user", content: "question" },
+        {
+          role: "assistant",
+          content: "partial answer",
+          reasoning_details: [{ index: 0, type: "reasoning.text", text: "complete plan" }],
+        },
+        { role: "user", content: "continue" },
+      ]);
+
+      const reasoningConfig = createConfig(reasoningAbortServer, {
+        metadata: {
+          contextWindow: 32_768,
+          maxOutputTokens: 8_192,
+          supportsParallelToolCalls: true,
+          supportsHostedWebSearch: false,
+          supportsImageInput: false,
+          assistantReplayFields: ["reasoning_details"],
+        },
+      });
+      const reasoningController = new AbortController();
+      let abortedReasoningSnapshot: AssistantMessage | undefined;
+      for await (const event of new OpenAICompatibleModel(reasoningConfig).stream({
+        messages: [{ ...messageIdentityForTest("user"), role: "user", content: "question" }],
+        signal: reasoningController.signal,
+      })) {
+        if (event.type === "thinking_delta") {
+          reasoningController.abort(new DOMException("Cancelled", "AbortError"));
+        } else if (event.type === "error") {
+          expect(event.reason).toBe("aborted");
+          abortedReasoningSnapshot = event.snapshot;
+        }
+      }
+      if (!abortedReasoningSnapshot) {
+        throw new Error("Expected aborted reasoning snapshot.");
+      }
+
+      const nextAfterReasoningAbort = buildOpenAICompatibleRequest(
+        {
+          messages: [
+            { ...messageIdentityForTest("user"), role: "user", content: "question" },
+            { ...abortedReasoningSnapshot, stopReason: "aborted" },
+            { ...messageIdentityForTest("user"), role: "user", content: "retry" },
+          ],
+        },
+        reasoningConfig,
+      );
+      expect(nextAfterReasoningAbort.messages).toEqual([
+        { role: "user", content: "question" },
+        { role: "user", content: "retry" },
+      ]);
+    } finally {
+      textAbortServer.stop(true);
+      reasoningAbortServer.stop(true);
+    }
+  });
 });
 
-function createModel(
+function createConfig(
   server: Bun.Server<undefined>,
   overrides: Partial<OpenAICompatibleModelConfig> = {},
-): OpenAICompatibleModel {
-  return new OpenAICompatibleModel({
+): OpenAICompatibleModelConfig {
+  return {
     provider: "compatible",
     model: "compatible-model",
     baseUrl: `http://127.0.0.1:${server.port}/v1`,
@@ -162,7 +325,14 @@ function createModel(
     },
     maxRetries: 0,
     ...overrides,
-  });
+  };
+}
+
+function createModel(
+  server: Bun.Server<undefined>,
+  overrides: Partial<OpenAICompatibleModelConfig> = {},
+): OpenAICompatibleModel {
+  return new OpenAICompatibleModel(createConfig(server, overrides));
 }
 
 function completionSse(chunks: Record<string, unknown>[]): Response {

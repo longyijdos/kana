@@ -58,13 +58,22 @@ export function applyOpenAICompatibleChunk(
 export function finishOpenAICompatibleAssistantReplay(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
+  options?: { settledOnly?: boolean },
 ): void {
   const replay = state.assistantReplay;
-  if (!replay || replay.values.size === 0 || message.content.length === 0) {
+  const values = options?.settledOnly ? replay?.settledValues : replay?.values;
+  if (!replay || !values || values.size === 0 || message.content.length === 0) {
     return;
   }
 
-  message.update(0, (carrier) => ({
+  const carrierIndex = options?.settledOnly
+    ? message.content.findIndex((block) => block.type === "text")
+    : 0;
+  if (carrierIndex === -1) {
+    return;
+  }
+
+  message.update(carrierIndex, (carrier) => ({
     ...carrier,
     providerState: {
       provider: replay.provider,
@@ -72,7 +81,7 @@ export function finishOpenAICompatibleAssistantReplay(
         type: OPENAI_COMPATIBLE_ASSISTANT_REPLAY_TYPE,
         model: replay.model,
         baseUrl: replay.baseUrl,
-        fields: Object.fromEntries(replay.values),
+        fields: Object.fromEntries(values),
       },
     },
   }));
@@ -211,6 +220,9 @@ function applyTextDelta(
   // Reasoning and visible text are separate ordered content blocks. The first
   // visible token establishes the end of the current reasoning block.
   finishContentOfType(stream, message, state, "thinking");
+  if (state.assistantReplay && state.assistantReplay.values.size > 0) {
+    state.assistantReplay.settledValues = new Map(state.assistantReplay.values);
+  }
 
   let contentIndex = findOpenContentIndex(message, state, "text");
   if (contentIndex === -1) {

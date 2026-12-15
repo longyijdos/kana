@@ -54,6 +54,8 @@ type OpenAICompatibleAssistantReplayState = {
   baseUrl: string;
   fields: ReadonlySet<string>;
   values: Map<string, unknown>;
+  // Snapshot of replay fields already complete once visible text starts.
+  settledValues?: Map<string, unknown>;
 };
 
 export type OpenAICompatibleToolCallDelta = {

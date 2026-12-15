@@ -49,7 +49,20 @@ export async function streamResponsesWithRetries(
   } = options;
 
   let retriesUsed = 0;
-  for (let recoveries = 0; ; ) {
+  let started = false;
+  let pendingRecoveryAttempt: number | undefined;
+  const markStreamStarted = (): void => {
+    if (pendingRecoveryAttempt !== undefined) {
+      diagnostics.streamRecoveryEnded(pendingRecoveryAttempt);
+      pendingRecoveryAttempt = undefined;
+    }
+    if (!started) {
+      started = true;
+      stream.push({ type: "start", snapshot: message.snapshot() });
+    }
+  };
+
+  for (;;) {
     setPhase("http_request");
     const response = await sendRequest({
       maxRetries: maxRetries - retriesUsed,
@@ -70,21 +83,22 @@ export async function streamResponsesWithRetries(
       },
     });
     requestSignal.refresh();
-    if (recoveries > 0) {
-      diagnostics.streamRecoveryEnded(retriesUsed);
-    }
-    if (recoveries === 0) {
-      stream.push({ type: "start", snapshot: message.snapshot() });
-    }
 
     setPhase("response_stream");
     const state: ResponsesStreamState = {};
-    const processor = new ResponsesStreamProcessor(stream, message, state, processorOptions);
+    const processor = new ResponsesStreamProcessor(stream, message, state, {
+      ...processorOptions,
+      onOutputStarted: () => {
+        markStreamStarted();
+        processorOptions.onOutputStarted?.();
+      },
+    });
     try {
       await readSseJson(response, label, (event) => processor.apply(event), requestSignal.refresh);
       if (state.stopReason === undefined) {
         throw new Error(`${label} stream ended before a terminal response event.`);
       }
+      markStreamStarted();
       return { stopReason: state.stopReason, usage: state.usage };
     } catch (error) {
       if (error instanceof ResponsesStreamError) {
@@ -102,8 +116,8 @@ export async function streamResponsesWithRetries(
         throw error;
       }
       const delayMs = getRetryAfterDelayMs(response) ?? getExponentialBackoffDelayMs(retriesUsed);
-      recoveries += 1;
       retriesUsed += 1;
+      pendingRecoveryAttempt = retriesUsed;
       diagnostics.streamRecoveryStarted({
         attempt: retriesUsed,
         delayMs,

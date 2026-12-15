@@ -91,6 +91,12 @@ function toAssistantItems(
     return [
       {
         ...item,
+        ...(itemType === "web_search_call" &&
+        typeof item.id !== "string" &&
+        content.type === "hosted_tool" &&
+        content.id
+          ? { id: content.id }
+          : {}),
         ...(itemType === "function_call" && options.namespace
           ? { namespace: options.namespace }
           : {}),

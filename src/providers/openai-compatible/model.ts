@@ -116,13 +116,18 @@ export class OpenAICompatibleModel extends BaseModel {
                 }
               : {}),
           };
-          await readSseJson(
-            response,
-            LABEL,
-            (chunk) =>
-              applyOpenAICompatibleChunk(stream, message, state, chunk as OpenAICompatibleChunk),
-            requestSignal.refresh,
-          );
+          try {
+            await readSseJson(
+              response,
+              LABEL,
+              (chunk) =>
+                applyOpenAICompatibleChunk(stream, message, state, chunk as OpenAICompatibleChunk),
+              requestSignal.refresh,
+            );
+          } catch (error) {
+            finishOpenAICompatibleAssistantReplay(message, state, { settledOnly: true });
+            throw error;
+          }
           finishOpenAICompatibleContent(stream, message, state);
           const hasToolCalls = message.content.some((content) => content.type === "tool_call");
           const finishReason = state.finishReason ?? (hasToolCalls ? "tool_calls" : undefined);
