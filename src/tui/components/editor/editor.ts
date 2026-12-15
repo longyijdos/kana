@@ -277,7 +277,7 @@ export class Editor implements Component {
     // Leave a cell for the hardware cursor after a full row.
     const inputColumns = Math.max(1, width - promptWidth - 1);
     const paletteState = this.getPaletteState();
-    const showPalette = !this.loading && paletteState.showPalette;
+    const showPalette = !this.loading && this.notice === undefined && paletteState.showPalette;
     const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 4);
     const imageRows = this.images.length > 0 ? 1 : 0;
     const showNotice =

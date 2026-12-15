@@ -161,6 +161,7 @@ export class Tui extends Container {
 
     if (!this.hasRendered || widthChanged || heightChanged) {
       this.previousRenderedLines = rendered;
+      this.frozenOffscreenPhases.clear();
       this.previousAnimationPhaseMs = needsAnimation ? phaseMs : undefined;
       this.syncAnimationTimer(needsAnimation, now);
       this.fullRender(lines, cursor, width, height);
@@ -176,7 +177,7 @@ export class Tui extends Container {
       needsAnimation &&
       changed &&
       changed.first < this.previousViewportTop &&
-      this.previousAnimationPhaseMs !== undefined
+      (this.previousAnimationPhaseMs !== undefined || this.frozenOffscreenPhases.size > 0)
     ) {
       this.freezeOffscreenAnimatedLines(rendered, lines, width, height);
       changed = findChangedRange(this.previousLines, lines);
@@ -186,7 +187,12 @@ export class Tui extends Container {
     }
 
     this.previousRenderedLines = rendered;
-    this.previousAnimationPhaseMs = shouldAnimate ? phaseMs : undefined;
+    if (!needsAnimation) {
+      this.previousAnimationPhaseMs = undefined;
+      this.frozenOffscreenPhases.clear();
+    } else if (changed || grew || shrank) {
+      this.previousAnimationPhaseMs = phaseMs;
+    }
     this.syncAnimationTimer(shouldAnimate, now);
 
     if (!changed && !grew && !shrank) {
@@ -242,7 +248,11 @@ export class Tui extends Container {
     this.previousLines = lines;
     this.previousWidth = width;
     this.previousHeight = height;
-    this.frozenOffscreenPhases.clear();
+    for (const index of this.frozenOffscreenPhases.keys()) {
+      if (index >= viewportTop || index >= lines.length) {
+        this.frozenOffscreenPhases.delete(index);
+      }
+    }
   }
 
   private renderChangedLines(
@@ -414,7 +424,6 @@ export class Tui extends Container {
     if (!needsAnimation || this.stopped) {
       this.clearAnimationTimer();
       this.animationOriginMs = undefined;
-      this.frozenOffscreenPhases.clear();
       return;
     }
 
@@ -449,7 +458,10 @@ export class Tui extends Container {
       if (lines[index] === this.previousLines[index]) {
         continue;
       }
-      const expectedPhase = this.frozenOffscreenPhases.get(index) ?? this.previousAnimationPhaseMs!;
+      const expectedPhase = this.frozenOffscreenPhases.get(index) ?? this.previousAnimationPhaseMs;
+      if (expectedPhase === undefined) {
+        continue;
+      }
       let baseline = baselines.get(expectedPhase);
       if (!baseline) {
         const probe = runAnimationFrame(expectedPhase, () => this.render(width, height)).result;

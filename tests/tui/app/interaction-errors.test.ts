@@ -91,6 +91,46 @@ describe("interaction error reporting", () => {
     await app.stop();
   });
 
+  test("dismisses the command palette so errors appear when submitting slash commands via Enter", async () => {
+    let sendInput!: (data: string) => void;
+    const options = createTuiAppOptions();
+    const app = new KanaTuiApp(
+      () => createTuiAgentStub(),
+      createTerminal((onInput) => {
+        sendInput = onInput;
+      }),
+      options,
+    );
+    const internal = app as unknown as AppInternals;
+    app.start();
+
+    for (const ch of "/fork") {
+      sendInput(ch);
+    }
+    expect(renderEditor(internal)).toContain("/fork <prompt>");
+
+    sendInput("\r");
+    const afterForkEnter = renderEditor(internal);
+    expect(afterForkEnter).toContain("/fork");
+    expect(afterForkEnter).toContain("Usage: /fork <prompt>");
+
+    // Typing again clears the notice and restores palette completion for slash prefixes.
+    sendInput("\x7f");
+    expect(renderEditor(internal)).not.toContain("Usage: /fork <prompt>");
+    expect(renderEditor(internal)).toContain("/fork <prompt>");
+
+    internal.editor.setText("");
+    internal.status.startRun();
+    for (const ch of "/theme") {
+      sendInput(ch);
+    }
+    sendInput("\r");
+    const afterThemeEnter = renderEditor(internal);
+    expect(afterThemeEnter).toContain("/theme is unavailable while Agent is running.");
+
+    await app.stop();
+  });
+
   test("renders interaction errors directly below active overlays inside fixed bottom height", () => {
     const transcript = new Transcript();
     const editor = new Editor();
@@ -117,7 +157,8 @@ describe("interaction error reporting", () => {
 
 type AppInternals = {
   transcript: { render: (width: number) => string[] };
-  editor: { render: (width: number) => string[] };
+  editor: { render: (width: number) => string[]; setText: (text: string) => void };
+  status: { startRun: () => void };
   handleCommand: (command: { name: "skills" | "fork"; arguments: string; raw: string }) => void;
 };
 

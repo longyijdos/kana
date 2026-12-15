@@ -428,7 +428,7 @@ describe("ToolGroupBlock", () => {
     expect(afterChildInvalidate).not.toBe(afterInvalidate);
   });
 
-  test("keeps row count flat at 4 when a middle parallel tool finishes last", () => {
+  test("keeps a fixed 4-row window and counts running collapsed tools as parallel calls finish", () => {
     const jobs = Array.from({ length: 6 }, (_, index) => {
       const block = new ToolCallBlock({
         type: "tool_call",
@@ -436,8 +436,10 @@ describe("ToolGroupBlock", () => {
         name: "job_output",
         args: { jobId: `j${index + 1}` },
       });
-      if (index === 2) {
+      if (index === 1 || index === 3 || index === 5) {
         block.markExecutionStarted();
+      } else if (index === 2) {
+        block.updateResult({ error: "timed out" }, true, 10);
       } else {
         block.updateResult({ stdout: "ok" }, false, 10);
       }
@@ -445,13 +447,37 @@ describe("ToolGroupBlock", () => {
     });
 
     const group = new ToolGroupBlock(jobs);
-    const whileMiddleRunning = group.render(100).map(stripAnsi);
-    expect(whileMiddleRunning).toHaveLength(4);
-    expect(whileMiddleRunning.some((line) => line.includes("Reading job j3"))).toBe(true);
+    const initial = group.render(100).map(stripAnsi);
+    expect(initial).toEqual([
+      "◆ Read job j1 · 10 ms",
+      "… 3 more actions (3 commands) · 2 running · 1 failed",
+      "◆ Read job j5 · 10 ms",
+      "◆ Reading job j6",
+    ]);
 
-    jobs[2]!.updateResult({ stdout: "ok" }, false, 12);
-    const afterAllDone = group.render(100).map(stripAnsi);
-    expect(afterAllDone).toHaveLength(4);
+    jobs[1]!.updateResult({ stdout: "ok" }, false, 12);
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Read job j1 · 10 ms",
+      "… 3 more actions (3 commands) · 1 running · 1 failed",
+      "◆ Read job j5 · 10 ms",
+      "◆ Reading job j6",
+    ]);
+
+    jobs[3]!.updateResult({ stdout: "ok" }, false, 14);
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Read job j1 · 10 ms",
+      "… 3 more actions (3 commands) · 1 failed",
+      "◆ Read job j5 · 10 ms",
+      "◆ Reading job j6",
+    ]);
+
+    jobs[5]!.updateResult({ stdout: "ok" }, false, 16);
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Read job j1 · 10 ms",
+      "… 3 more actions (3 commands) · 1 failed",
+      "◆ Read job j5 · 10 ms",
+      "◆ Read job j6 · 16 ms",
+    ]);
   });
 
   test("reflects declined delegate_user_task and missing cancel_wake outcomes in summaries", () => {

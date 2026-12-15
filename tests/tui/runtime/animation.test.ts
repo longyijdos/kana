@@ -105,4 +105,50 @@ describe("Tui shared animation clock", () => {
 
     tui.stop();
   });
+
+  test("preserves frozen off-screen animation phase across timer stop and subsequent renders", async () => {
+    const terminal = new VirtualTerminal({ columns: 80, rows: 12 });
+    let now = 1_000;
+    const tui = new Tui(terminal, () => now);
+    const transcript = new Transcript();
+    const startupActivity = new ActivityBlock("Starting MCP servers…");
+    transcript.addChild(startupActivity);
+    tui.addChild(transcript);
+
+    tui.start();
+    await Promise.resolve();
+
+    // Advance while the animated row is still visible on screen.
+    now += 225;
+    await wait(ANIMATION_FRAME_INTERVAL_MS + 25);
+
+    // Push the animated row off-screen with a long OAuth authorization block.
+    const longUrl = `https://example.com/oauth/authorize?state=${"a".repeat(380)}`;
+    transcript.addChild(
+      new TextBlock(`Authorize MCP server docs in your browser:\n${longUrl}\n\n\n\n\n\n\n`),
+    );
+    tui.requestRender();
+    await wait(30);
+
+    // Let one animation tick freeze the off-screen row and stop the timer.
+    now += 150;
+    await wait(ANIMATION_FRAME_INTERVAL_MS + 35);
+    const writesAfterStop = terminal.writes.length;
+
+    // A no-op render after the timer stopped must not clear screen or scrollback.
+    tui.requestRender();
+    await wait(30);
+    const noOpWrites = terminal.writes.slice(writesAfterStop);
+    expect(noOpWrites.some((write) => write.includes("\x1b[2J"))).toBe(false);
+    expect(noOpWrites.some((write) => write.includes("\x1b[3J"))).toBe(false);
+
+    // Settling the off-screen activity is a real content change and still redraws.
+    startupActivity.setSettled("Started MCP servers.");
+    tui.requestRender();
+    await wait(30);
+    const settleWrites = terminal.writes.slice(writesAfterStop);
+    expect(settleWrites.some((write) => write.includes("Started MCP servers."))).toBe(true);
+
+    tui.stop();
+  });
 });

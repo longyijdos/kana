@@ -42,6 +42,7 @@ const EXPLORATION_TOOLS = new Set([
 
 const MAX_VISIBLE_ENTRIES = 4;
 const HEAD_ANCHOR_COUNT = 1;
+const TAIL_ANCHOR_COUNT = 2;
 const MAX_DETAIL_PREVIEW_LINES = 3;
 const MAX_CLUSTER_SAMPLES = 3;
 
@@ -169,24 +170,8 @@ export class ToolGroupBlock implements Component {
       return [];
     }
 
-    const visibleIndices = selectVisibleEntryIndices(entries);
     const lines: string[] = [];
-    let hiddenBuffer: GroupEntry[] = [];
-
-    const flushHidden = () => {
-      if (hiddenBuffer.length === 0) {
-        return;
-      }
-      lines.push(renderCollapsedSummary(hiddenBuffer, width));
-      hiddenBuffer = [];
-    };
-
-    for (const [index, entry] of entries.entries()) {
-      if (!visibleIndices.has(index)) {
-        hiddenBuffer.push(entry);
-        continue;
-      }
-      flushHidden();
+    const appendEntry = (entry: GroupEntry) => {
       if (entry.kind === "cluster") {
         lines.push(renderClusterLine(entry.blocks, width));
       } else if (entry.kind === "hosted") {
@@ -194,8 +179,23 @@ export class ToolGroupBlock implements Component {
       } else {
         lines.push(...renderSingleLocalEntry(entry.block, width));
       }
+    };
+
+    if (entries.length <= MAX_VISIBLE_ENTRIES) {
+      for (const entry of entries) {
+        appendEntry(entry);
+      }
+    } else {
+      for (const entry of entries.slice(0, HEAD_ANCHOR_COUNT)) {
+        appendEntry(entry);
+      }
+      lines.push(
+        renderCollapsedSummary(entries.slice(HEAD_ANCHOR_COUNT, -TAIL_ANCHOR_COUNT), width),
+      );
+      for (const entry of entries.slice(-TAIL_ANCHOR_COUNT)) {
+        appendEntry(entry);
+      }
     }
-    flushHidden();
 
     if (this.workStatus !== "none") {
       lines.push(
@@ -333,75 +333,6 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
   flushExploration();
 
   return entries;
-}
-
-function selectVisibleEntryIndices(entries: readonly GroupEntry[]): Set<number> {
-  if (entries.length <= MAX_VISIBLE_ENTRIES) {
-    return new Set(entries.keys());
-  }
-
-  const visible = new Set<number>();
-  const settledIndices: number[] = [];
-
-  for (const [index, entry] of entries.entries()) {
-    if (isEntryActive(entry)) {
-      visible.add(index);
-    } else {
-      settledIndices.push(index);
-    }
-  }
-
-  // Account for collapsed summary rows so out-of-order parallel completions stay
-  // within MAX_VISIBLE_ENTRIES instead of bouncing between 5 and 4 rows.
-  const tryAdd = (index: number) => {
-    if (visible.has(index)) {
-      return;
-    }
-    visible.add(index);
-    if (countRenderedGroupRows(entries.length, visible) > MAX_VISIBLE_ENTRIES) {
-      visible.delete(index);
-    }
-  };
-
-  if (settledIndices.length > 0 && !visible.has(0)) {
-    for (const index of settledIndices.slice(0, HEAD_ANCHOR_COUNT)) {
-      tryAdd(index);
-    }
-  }
-  for (let offset = settledIndices.length - 1; offset >= 0; offset -= 1) {
-    if (countRenderedGroupRows(entries.length, visible) >= MAX_VISIBLE_ENTRIES) {
-      break;
-    }
-    tryAdd(settledIndices[offset]!);
-  }
-
-  return visible;
-}
-
-function countRenderedGroupRows(total: number, visible: ReadonlySet<number>): number {
-  let rows = visible.size;
-  let inHiddenRun = false;
-
-  for (let index = 0; index < total; index += 1) {
-    if (visible.has(index)) {
-      inHiddenRun = false;
-    } else if (!inHiddenRun) {
-      rows += 1;
-      inHiddenRun = true;
-    }
-  }
-
-  return rows;
-}
-
-function isEntryActive(entry: GroupEntry): boolean {
-  if (entry.kind === "local") {
-    return entry.block.state === "running";
-  }
-  if (entry.kind === "hosted") {
-    return entry.block.hostedContent.status === "in_progress";
-  }
-  return entry.blocks.some((block) => block.state === "running");
 }
 
 function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
@@ -659,15 +590,21 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     other: 0,
   };
   let totalActions = 0;
+  let runningCount = 0;
   let failedCount = 0;
 
   for (const item of items) {
     if (item instanceof HostedToolBlock) {
+      if (item.hostedContent.status === "in_progress") {
+        runningCount += 1;
+      }
       counts[classifyHostedTool(item)] += 1;
       totalActions += 1;
       continue;
     }
-    if (item.state === "failed") {
+    if (item.state === "running") {
+      runningCount += 1;
+    } else if (item.state === "failed") {
       failedCount += 1;
     }
     if (
@@ -704,11 +641,13 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
 
   const countLabel = `${totalActions} more ${totalActions === 1 ? "action" : "actions"}`;
   const detail = breakdown.length > 0 ? ` (${breakdown.join(", ")})` : "";
+  const runningSuffix =
+    runningCount > 0 ? color(`${META_SEPARATOR}${runningCount} running`, tuiTheme.warning) : "";
   const failedSuffix =
     failedCount > 0 ? color(`${META_SEPARATOR}${failedCount} failed`, tuiTheme.error) : "";
 
   return truncateToWidth(
-    `${color(`… ${countLabel}${detail}`, tuiTheme.textMuted)}${failedSuffix}`,
+    `${color(`… ${countLabel}${detail}`, tuiTheme.textMuted)}${runningSuffix}${failedSuffix}`,
     width,
   );
 }
