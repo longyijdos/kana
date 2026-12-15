@@ -51,6 +51,7 @@ export function applyOpenAICompatibleChunk(
         );
       }
       state.finishReason = choice.finish_reason;
+      settleAssistantReplay(state);
     }
   }
 }
@@ -125,6 +126,13 @@ export function getOpenAICompatibleDoneReason(
     case "stop":
     case undefined:
       return "stop";
+  }
+}
+
+function settleAssistantReplay(state: OpenAICompatibleStreamState): void {
+  const replay = state.assistantReplay;
+  if (replay && replay.values.size > 0) {
+    replay.settledValues = new Map(replay.values);
   }
 }
 
@@ -220,12 +228,10 @@ function applyTextDelta(
   // Reasoning and visible text are separate ordered content blocks. The first
   // visible token establishes the end of the current reasoning block.
   finishContentOfType(stream, message, state, "thinking");
-  if (state.assistantReplay && state.assistantReplay.values.size > 0) {
-    state.assistantReplay.settledValues = new Map(state.assistantReplay.values);
-  }
 
   let contentIndex = findOpenContentIndex(message, state, "text");
   if (contentIndex === -1) {
+    settleAssistantReplay(state);
     contentIndex = message.add({ type: "text", text: "" });
     stream.push({ type: "text_start", contentIndex, snapshot: message.snapshot() });
   }

@@ -54,7 +54,7 @@ type OpenAICompatibleAssistantReplayState = {
   baseUrl: string;
   fields: ReadonlySet<string>;
   values: Map<string, unknown>;
-  // Snapshot of replay fields already complete once visible text starts.
+  // Snapshot of replay fields settled when visible text starts or the choice finishes.
   settledValues?: Map<string, unknown>;
 };
 
