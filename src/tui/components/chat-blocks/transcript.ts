@@ -7,6 +7,15 @@ export class Transcript implements Component {
     this.children.push(component);
   }
 
+  insertAfter(anchor: Component, component: Component): boolean {
+    const index = this.children.indexOf(anchor);
+    if (index < 0) {
+      return false;
+    }
+    this.children.splice(index + 1, 0, component);
+    return true;
+  }
+
   removeChild(component: Component): void {
     const index = this.children.indexOf(component);
 

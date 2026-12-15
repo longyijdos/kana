@@ -4,6 +4,7 @@ import { AgentEventRenderer } from "../../../src/tui/app/agent-event-renderer";
 import { AppLayout } from "../../../src/tui/app/app-layout";
 import {
   collectTranscriptToolBlocks,
+  TextBlock,
   Transcript as TranscriptComponent,
 } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
@@ -49,8 +50,10 @@ describe("AgentEventRenderer", () => {
       renderer.handle({ type: "turn_start", turn: 1 });
       renderer.handle({ type: "turn_input", message });
 
-      expect(transcript.children).toHaveLength(1);
-      expect(transcript.render(80).map(stripAnsi)).toEqual(["◉ Working (Esc to abort)"]);
+      expect(transcript.children).toHaveLength(0);
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+        "◉ Working (Esc to abort)",
+      ]);
     },
   );
 
@@ -74,7 +77,7 @@ describe("AgentEventRenderer", () => {
       "Task task-1 was done by the user.",
     ],
   ] satisfies Array<[string, UserMessage, string]>)(
-    "settles active Working before rendering human-origin %s turn_input",
+    "renders human-origin %s turn_input in transcript while keeping whole-run Working active",
     (_label, message, expected) => {
       const transcript = new TranscriptComponent();
       const renderer = new AgentEventRenderer({
@@ -86,12 +89,15 @@ describe("AgentEventRenderer", () => {
       renderer.handle({ type: "turn_input", message });
 
       const rendered = transcript.render(80);
-      expect(rendered.map(stripAnsi)).toEqual(["Worked for <1s", "", expected]);
+      expect(rendered.map(stripAnsi)).toEqual([expected]);
       expect(rendered.at(-1)).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+        "◉ Working (Esc to abort)",
+      ]);
     },
   );
 
-  test("appends one provider error after partial assistant output while keeping Worked intact", () => {
+  test("appends Worked and one provider error after partial assistant output", () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
@@ -121,14 +127,15 @@ describe("AgentEventRenderer", () => {
 
     const rendered = transcript.render(80);
     expect(rendered.map(stripAnsi)).toEqual([
-      "Worked for <1s",
-      "",
       "Partial response",
+      "",
+      "Worked for <1s",
       "",
       errorMessage,
     ]);
     expect(rendered.at(-1)).toContain(`\x1b[38;2;${tuiTheme.error.join(";")}m`);
     expect(rendered.at(-1)).not.toContain("\x1b[2J");
+    expect(renderer.workingIndicator.render(80)).toEqual([]);
   });
 
   test("settles active Working to Worked before appending a provider error", () => {
@@ -190,7 +197,7 @@ describe("AgentEventRenderer", () => {
     expect(usages).toEqual([{ usedTokens: 14_800, limitTokens: 100_000, usedPercent: 15 }]);
   });
 
-  test("renders automatic compaction as a distinct in-place phase between pre and post work segments", () => {
+  test("hides Working during automatic compaction and resumes the same whole-run timer", () => {
     let now = 0;
     const clock = spyOn(Date, "now").mockImplementation(() => now);
     const transcript = new TranscriptComponent();
@@ -210,11 +217,11 @@ describe("AgentEventRenderer", () => {
       });
 
       expect(transcript.render(80).map(stripAnsi)).toEqual([
-        "Worked for 4s",
-        "",
         "◉ Compacting context… (Esc to abort)",
       ]);
+      expect(renderer.workingIndicator.render(80)).toEqual([]);
 
+      now = 6_000;
       renderer.handle({
         type: "context_compacted",
         reason: "threshold",
@@ -225,11 +232,10 @@ describe("AgentEventRenderer", () => {
       });
 
       expect(transcript.render(80).map(stripAnsi)).toEqual([
-        "Worked for 4s",
-        "",
         "Context compacted · 82.0k → ~18.0k tokens",
-        "",
-        "◉ Working (Esc to abort)",
+      ]);
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+        "◉ Working · 6s (Esc to abort)",
       ]);
 
       renderer.handle({
@@ -240,14 +246,13 @@ describe("AgentEventRenderer", () => {
       });
       renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
       expect(transcript.render(80).map(stripAnsi)).toEqual([
-        "Worked for 4s",
-        "",
         "Context compacted · 82.0k → ~18.0k tokens",
         "",
-        "Worked for <1s",
+        "Worked for 6s",
         "",
         "Aborted.",
       ]);
+      expect(renderer.workingIndicator.render(80)).toEqual([]);
     } finally {
       clock.mockRestore();
     }
@@ -282,7 +287,7 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(transcript.render(80).map(stripAnsi)).toEqual(["Worked for <1s", "", "Result $x^2$"]);
+    expect(transcript.render(80).map(stripAnsi)).toEqual(["Result $x^2$"]);
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
@@ -316,16 +321,11 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(transcript.render(80).map(stripAnsi)).toEqual([
-      "Worked for <1s",
-      "",
-      "    flowchart LR",
-      "      A --> B",
-    ]);
+    expect(transcript.render(80).map(stripAnsi)).toEqual(["    flowchart LR", "      A --> B"]);
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("catches up buffered text and starts a fresh Working segment when a tool call follows", () => {
+  test("catches up buffered text and keeps whole-run Working active when a tool call follows", () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
@@ -363,7 +363,7 @@ describe("AgentEventRenderer", () => {
         snapshot: textMessage,
       },
     });
-    expect(stripAnsi(transcript.children[1]?.render(500).join("") ?? "")).not.toBe(text);
+    expect(stripAnsi(transcript.children[0]?.render(500).join("") ?? "")).not.toBe(text);
 
     renderer.handle({
       type: "message_update",
@@ -375,13 +375,15 @@ describe("AgentEventRenderer", () => {
       },
     });
 
-    expect(stripAnsi(transcript.children[0]?.render(80)[0] ?? "")).toBe("Worked for <1s");
-    expect(stripAnsi(transcript.children[1]?.render(500).join("") ?? "")).toBe(text);
-    expect(stripAnsi(transcript.children[2]?.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
+    expect(transcript.children).toHaveLength(1);
+    expect(stripAnsi(transcript.children[0]?.render(500).join("") ?? "")).toBe(text);
+    expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+      "◉ Working (Esc to abort)",
+    ]);
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("keeps tools above the Working footer and settles each pre-reply work segment separately", () => {
+  test("keeps one whole-run Working timer across replies and tools and appends Worked once at agent_end", () => {
     let now = 0;
     const clock = spyOn(Date, "now").mockImplementation(() => now);
     const transcript = new TranscriptComponent();
@@ -392,7 +394,7 @@ describe("AgentEventRenderer", () => {
     });
 
     try {
-      // Segment 1: read + edit across two turns, then assistant reply 1.
+      // Turns 1-2: read + edit, then assistant reply 1.
       renderer.handle({ type: "turn_start", turn: 1 });
       renderer.handle(toolStart("c-read", "read", { path: "src/a.ts" }));
       now = 2_000;
@@ -405,6 +407,8 @@ describe("AgentEventRenderer", () => {
       expect(transcript.render(100).map(stripAnsi)).toEqual([
         "◆ Read src/a.ts",
         "◆ Edited src/a.ts",
+      ]);
+      expect(renderer.workingIndicator.render(100).map(stripAnsi)).toEqual([
         "◉ Working · 5s (Esc to abort)",
       ]);
 
@@ -426,7 +430,7 @@ describe("AgentEventRenderer", () => {
       });
       renderer.handle({ type: "message_end", message: { ...firstReply, stopReason: "toolUse" } });
 
-      // Segment 2: shell test, then assistant reply 2.
+      // Turn 3: shell test, then final assistant reply 2.
       renderer.handle({ type: "turn_start", turn: 3 });
       renderer.handle(toolStart("c-shell", "shell", { command: "bun test" }));
       now = 8_000;
@@ -454,15 +458,16 @@ describe("AgentEventRenderer", () => {
       expect(transcript.render(100).map(stripAnsi)).toEqual([
         "◆ Read src/a.ts",
         "◆ Edited src/a.ts",
-        "Worked for 5s",
         "",
         "First step done.",
         "",
         "◆ Ran bun test",
-        "Worked for 3s",
         "",
         "All tests pass.",
+        "",
+        "Worked for 8s",
       ]);
+      expect(renderer.workingIndicator.render(100)).toEqual([]);
     } finally {
       clock.mockRestore();
     }
@@ -602,10 +607,11 @@ describe("AgentEventRenderer", () => {
     renderer.handle(toolEnd("call-local-read", "read", false));
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
 
-    expect(transcript.children).toHaveLength(1);
+    expect(transcript.children).toHaveLength(2);
     expect(transcript.render(100).map(stripAnsi)).toEqual([
       "◆ Searched the web · kana tui",
       "◆ Read src/app.ts",
+      "",
       "Worked for <1s",
     ]);
     expect(collectTranscriptToolBlocks(transcript)).toHaveLength(1);
@@ -665,6 +671,7 @@ describe("AgentEventRenderer", () => {
 
       expect(transcript.render(80).map(stripAnsi)).toEqual([
         "◆ Web search stopped",
+        "",
         "Worked for 2s",
         "",
         "Aborted.",
@@ -674,7 +681,7 @@ describe("AgentEventRenderer", () => {
     }
   });
 
-  test("appends Aborted after partial streaming text when aborted mid-reply", () => {
+  test("appends Worked and Aborted after partial streaming text when aborted mid-reply", () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
@@ -702,9 +709,9 @@ describe("AgentEventRenderer", () => {
     renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
 
     expect(transcript.render(80).map(stripAnsi)).toEqual([
-      "Worked for <1s",
-      "",
       "Halfway through...",
+      "",
+      "Worked for <1s",
       "",
       "Aborted.",
     ]);
@@ -739,8 +746,10 @@ describe("AgentEventRenderer", () => {
 
     try {
       renderer.handle({ type: "turn_start", turn: 1 });
-      expect(transcript.children).toHaveLength(1);
-      expect(transcript.render(80).map(stripAnsi)).toEqual(["◉ Working (Esc to abort)"]);
+      expect(transcript.children).toHaveLength(0);
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+        "◉ Working (Esc to abort)",
+      ]);
 
       renderer.handle({
         type: "model_retry_start",
@@ -749,20 +758,22 @@ describe("AgentEventRenderer", () => {
         delayMs: 4_000,
         reason: "Rate limited (429)",
       });
-      expect(transcript.children).toHaveLength(1);
-      expect(transcript.render(80).map(stripAnsi)).toEqual([
+      expect(transcript.children).toHaveLength(0);
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
         "◉ Retrying 1/5 in 4s · Rate limited (429) (Esc to abort)",
       ]);
 
       now = 3_000;
-      expect(transcript.render(80).map(stripAnsi)).toEqual([
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
         "◉ Retrying 1/5 in 2s · Rate limited (429) (Esc to abort)",
       ]);
 
       now = 5_000;
       renderer.handle({ type: "model_retry_end", attempt: 1 });
-      expect(transcript.children).toHaveLength(1);
-      expect(transcript.render(80).map(stripAnsi)).toEqual(["◉ Working · 4s (Esc to abort)"]);
+      expect(transcript.children).toHaveLength(0);
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+        "◉ Working · 4s (Esc to abort)",
+      ]);
 
       renderer.handle({
         type: "model_retry_start",
@@ -773,6 +784,7 @@ describe("AgentEventRenderer", () => {
       });
       now = 7_000;
       renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
+      expect(renderer.workingIndicator.render(80)).toEqual([]);
       expect(transcript.render(80).map(stripAnsi)).toEqual(["Worked for 6s", "", "Aborted."]);
     } finally {
       dateNow.mockRestore();
@@ -811,7 +823,9 @@ describe("AgentEventRenderer", () => {
 
     try {
       renderer.handle({ type: "turn_start", turn: 1 });
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe(
+        "◉ Working (Esc to abort)",
+      );
 
       renderer.handle({
         type: "message_start",
@@ -838,7 +852,9 @@ describe("AgentEventRenderer", () => {
           snapshot: firstThinking,
         },
       });
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe(
+        "◉ Working · 2s (Esc to abort)",
+      );
 
       now = 3_000;
       renderer.handle({
@@ -850,7 +866,9 @@ describe("AgentEventRenderer", () => {
           snapshot: adjacentThinking,
         },
       });
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 3s (Esc to abort)");
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe(
+        "◉ Working · 3s (Esc to abort)",
+      );
 
       now = 4_000;
       renderer.handle({
@@ -862,8 +880,10 @@ describe("AgentEventRenderer", () => {
           snapshot: toolMessage,
         },
       });
-      expect(transcript.children).toHaveLength(1);
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 4s (Esc to abort)");
+      expect(transcript.children).toHaveLength(0);
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe(
+        "◉ Working · 4s (Esc to abort)",
+      );
     } finally {
       renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
       dateNow.mockRestore();
@@ -901,19 +921,22 @@ describe("AgentEventRenderer", () => {
 
       now = 2_000;
       renderer.prepareForToolInteraction();
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 2s");
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe("◉ Working · 2s");
 
       // Waiting 30 seconds for user approval must not inflate Working time.
       now = 32_000;
-      expect(stripAnsi(transcript.render(80)[0] ?? "")).toBe("◉ Working · 2s");
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe("◉ Working · 2s");
 
       renderer.handle(toolStart(toolCall.id, toolCall.name, toolCall.args));
       now = 34_000;
-      expect(stripAnsi(transcript.render(80)[1] ?? "")).toBe("◉ Working · 4s (Esc to abort)");
+      expect(stripAnsi(renderer.workingIndicator.render(80)[0] ?? "")).toBe(
+        "◉ Working · 4s (Esc to abort)",
+      );
 
       renderer.handle(toolEnd(toolCall.id, toolCall.name, false));
       renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
-      expect(stripAnsi(transcript.render(80)[1] ?? "")).toBe("Worked for 4s");
+      expect(renderer.workingIndicator.render(80)).toEqual([]);
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◆ Ran pwd", "", "Worked for 4s"]);
     } finally {
       clock.mockRestore();
     }
@@ -967,15 +990,16 @@ describe("AgentEventRenderer", () => {
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
 
-  test("keeps total layout height flat across back-to-back collapsed tool turns", () => {
+  test("keeps total layout height flat across back-to-back collapsed tool turns and agent_end", () => {
     const transcript = new TranscriptComponent();
-    const layout = new AppLayout({
-      main: transcript,
-      bottom: { render: () => ["editor", "status"] },
-    });
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
+    });
+    const layout = new AppLayout({
+      main: transcript,
+      bottom: { render: () => ["editor", "status"] },
+      activity: renderer.workingIndicator,
     });
 
     const runEditTurn = (turn: number) => {
@@ -1016,9 +1040,9 @@ describe("AgentEventRenderer", () => {
     }
 
     const steadyHeights = [...runEditTurn(5), ...runEditTurn(6), ...runEditTurn(7)];
-    expect(new Set(steadyHeights).size).toBe(1);
-
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+    steadyHeights.push(layout.render(100, 30).length);
+    expect(new Set(steadyHeights).size).toBe(1);
   });
 
   test("preserves text-before-web-search order even when text arrives without text_delta", () => {
@@ -1097,7 +1121,7 @@ describe("AgentEventRenderer", () => {
       renderer.handle(toolEnd("call-1", "read", false));
 
       now = 5_000;
-      expect(transcript.render(80).map(stripAnsi).at(-1)).toBe("◉ Working");
+      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual(["◉ Working"]);
 
       // Approving call-2 clears the last pending approval and resumes Working.
       renderer.finishToolInteraction("call-2");
@@ -1106,20 +1130,79 @@ describe("AgentEventRenderer", () => {
       now = 5_200;
       renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
 
+      expect(renderer.workingIndicator.render(80)).toEqual([]);
       expect(transcript.render(80).map(stripAnsi).at(-1)).toBe("Worked for <1s");
     } finally {
       clock.mockRestore();
     }
   });
 
-  test("allows smooth text streaming to unfold after normal stop without flushing immediately", async () => {
+  test("keeps Working unchanged while smooth text unfolds, then replaces it in place with Worked", async () => {
     const transcript = new TranscriptComponent();
     const renderer = new AgentEventRenderer({
       transcript,
       tui: { requestRender() {} } as unknown as Tui,
       smoothTextStreaming: true,
     });
+    const layout = new AppLayout({
+      main: transcript,
+      bottom: { render: () => ["editor", "status"] },
+      activity: renderer.workingIndicator,
+    });
     const fullText = "A".repeat(120);
+    const message: AssistantMessage = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "text", text: fullText }],
+    };
+
+    renderer.handle({ type: "message_start", message: { ...message, content: [] } });
+    renderer.handle({
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "text_delta",
+        contentIndex: 0,
+        delta: fullText,
+        snapshot: message,
+      },
+    });
+    const heightWhileStreaming = layout.render(200, 30).length;
+    renderer.handle({ type: "message_end", message: { ...message, stopReason: "stop" } });
+    renderer.handle({ type: "agent_end", reason: "stop", messages: [message] });
+    renderer.finishRun(false);
+
+    expect(renderer.workingIndicator.render(200).map(stripAnsi)).toEqual([
+      "◉ Working (Esc to abort)",
+    ]);
+    expect(layout.render(200, 30).length).toBe(heightWhileStreaming);
+    const immediate = stripAnsi(transcript.render(200).join("\n"));
+    expect(immediate).not.toContain(fullText);
+    expect(immediate).not.toContain("Worked for");
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const mid = stripAnsi(transcript.render(200).join("\n"));
+    expect(mid.length).toBeGreaterThan(immediate.length);
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (stripAnsi(transcript.render(200).join("\n")).includes("Worked for")) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(renderer.workingIndicator.render(200)).toEqual([]);
+    expect(transcript.render(200).map(stripAnsi)).toEqual([fullText, "", "Worked for <1s"]);
+    expect(layout.render(200, 30).length).toBe(heightWhileStreaming);
+  });
+
+  test("anchors deferred Worked before blocks appended during smooth unfolding and drops it on clear", async () => {
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+      smoothTextStreaming: true,
+    });
+    const fullText = "B".repeat(120);
     const message: AssistantMessage = {
       ...messageIdentityForTest("assistant"),
       role: "assistant",
@@ -1141,20 +1224,44 @@ describe("AgentEventRenderer", () => {
     renderer.handle({ type: "agent_end", reason: "stop", messages: [message] });
     renderer.finishRun(false);
 
-    const immediate = stripAnsi(transcript.render(200).join("\n"));
-    expect(immediate).not.toContain(fullText);
-
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    const mid = stripAnsi(transcript.render(200).join("\n"));
-    expect(mid.length).toBeGreaterThan(immediate.length);
+    // Simulate an unrelated async notice (e.g. background memory error or !cmd) arriving mid-unfold.
+    transcript.addChild(
+      new TextBlock("Memory consolidation failed · project · boom", { color: "error" }),
+    );
 
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      if (stripAnsi(transcript.render(200).join("\n")).includes(fullText)) {
+      if (stripAnsi(transcript.render(200).join("\n")).includes("Worked for")) {
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    expect(stripAnsi(transcript.render(200).join("\n"))).toContain(fullText);
+    expect(transcript.render(200).map(stripAnsi)).toEqual([
+      fullText,
+      "",
+      "Worked for <1s",
+      "",
+      "Memory consolidation failed · project · boom",
+    ]);
+
+    // Clearing the transcript mid-unfold drops the stale deferred Worked summary.
+    renderer.handle({ type: "message_start", message: { ...message, content: [] } });
+    renderer.handle({
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "text_delta",
+        contentIndex: 0,
+        delta: fullText,
+        snapshot: message,
+      },
+    });
+    renderer.handle({ type: "message_end", message: { ...message, stopReason: "stop" } });
+    renderer.handle({ type: "agent_end", reason: "stop", messages: [message] });
+    renderer.finishRun(false);
+    transcript.clear();
+    renderer.resetRun();
+    expect(transcript.render(200)).toEqual([]);
+    expect(renderer.workingIndicator.render(200)).toEqual([]);
   });
 });
 

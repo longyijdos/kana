@@ -18,13 +18,8 @@ import {
   sanitizeToolTargetText,
   summarizeEditLineChanges,
 } from "../../tools";
-import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
-import {
-  META_SEPARATOR,
-  type RetryActivityState,
-  renderActivityLine,
-  renderRetryActivityLine,
-} from "../chrome";
+import { formatWorkDuration } from "../../utils/elapsed-timer";
+import { META_SEPARATOR } from "../chrome";
 import { AssistantMessageBlock } from "./assistant-message-block";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
@@ -57,7 +52,6 @@ type ToolCategory =
   | "other";
 
 type ToolGroupItem = ToolCallBlock | HostedToolBlock;
-type WorkStatus = "none" | "working" | "worked";
 
 type GroupEntry =
   | { readonly kind: "local"; readonly block: ToolCallBlock }
@@ -66,87 +60,19 @@ type GroupEntry =
 
 export class ToolGroupBlock implements Component {
   private readonly items: ToolGroupItem[] = [];
-  private readonly workTimer: ElapsedTimer;
-  private readonly now: Clock;
-  private workStatus: WorkStatus = "none";
-  private retryStatus?: RetryActivityState;
   private groupVersion = 0;
   private cachedWidth?: number;
   private cachedGroupVersion?: number;
   private cachedItemVersions?: number[];
   private cachedLines?: string[];
 
-  constructor(initialItems: readonly ToolGroupItem[] = [], now: Clock = Date.now) {
+  constructor(initialItems: readonly ToolGroupItem[] = []) {
     this.items.push(...initialItems);
-    this.now = now;
-    this.workTimer = new ElapsedTimer(now);
   }
 
   addBlock(item: ToolGroupItem): void {
     this.items.push(item);
     this.clearCache();
-  }
-
-  startWorking(): void {
-    if (this.workStatus === "working") {
-      return;
-    }
-    this.workStatus = "working";
-    this.workTimer.start();
-    this.clearCache();
-  }
-
-  setRetry(retry: {
-    readonly attempt: number;
-    readonly maxRetries: number;
-    readonly delayMs: number;
-    readonly reason: string;
-  }): void {
-    this.retryStatus = {
-      attempt: retry.attempt,
-      maxRetries: retry.maxRetries,
-      retryAtMs: this.now() + Math.max(0, retry.delayMs),
-      reason: retry.reason,
-    };
-    this.clearCache();
-  }
-
-  clearRetry(): void {
-    if (this.retryStatus === undefined) {
-      return;
-    }
-    this.retryStatus = undefined;
-    this.clearCache();
-  }
-
-  settleWorked(): void {
-    if (this.workStatus !== "working") {
-      return;
-    }
-    this.workTimer.stop();
-    this.retryStatus = undefined;
-    this.workStatus = "worked";
-    this.clearCache();
-  }
-
-  stopWorkingTimer(): void {
-    this.workTimer.stop();
-    this.clearCache();
-  }
-
-  resumeWorkingTimer(): void {
-    if (this.workStatus === "working") {
-      this.workTimer.resume();
-      this.clearCache();
-    }
-  }
-
-  hasActiveWorkingTimer(): boolean {
-    return this.workStatus === "working" && this.workTimer.active;
-  }
-
-  get isSettled(): boolean {
-    return this.workStatus === "worked";
   }
 
   getToolCallBlocks(): ToolCallBlock[] {
@@ -166,7 +92,7 @@ export class ToolGroupBlock implements Component {
     }
 
     const entries = buildGroupEntries(this.items);
-    if (entries.length === 0 && this.workStatus === "none") {
+    if (entries.length === 0) {
       return [];
     }
 
@@ -197,19 +123,6 @@ export class ToolGroupBlock implements Component {
       }
     }
 
-    if (this.workStatus !== "none") {
-      lines.push(
-        renderWorkFooter(
-          this.workStatus,
-          this.workTimer.elapsedSeconds(),
-          this.workTimer.active,
-          this.retryStatus,
-          this.now(),
-          width,
-        ),
-      );
-    }
-
     const rendered = lines.map((line) => truncateToWidth(line, width));
     if (this.isCacheable()) {
       this.cachedWidth = width;
@@ -229,9 +142,6 @@ export class ToolGroupBlock implements Component {
   }
 
   private isCacheable(): boolean {
-    if (this.workStatus === "working") {
-      return false;
-    }
     for (const item of this.items) {
       if (item.hasActiveTimer()) {
         return false;
@@ -284,14 +194,14 @@ export function appendToolGroupItem(transcript: Transcript, item: ToolGroupItem)
 }
 
 // Skips trailing empty assistant placeholders so back-to-back local and hosted
-// tool turns collapse into one group until a segment settles.
+// tool turns collapse into one group until visible non-tool output appears.
 export function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undefined {
   for (let index = transcript.children.length - 1; index >= 0; index -= 1) {
     const child = transcript.children[index];
     if (child instanceof AssistantMessageBlock && !child.hasVisibleContent()) {
       continue;
     }
-    return child instanceof ToolGroupBlock && !child.isSettled ? child : undefined;
+    return child instanceof ToolGroupBlock ? child : undefined;
   }
   return undefined;
 }
@@ -692,49 +602,4 @@ function formatDuration(durationMs: number): string {
     return `${Math.round(durationMs)} ms`;
   }
   return `${(durationMs / 1_000).toFixed(1)} s`;
-}
-
-function renderWorkFooter(
-  status: Exclude<WorkStatus, "none">,
-  elapsedSeconds: number,
-  timerActive: boolean,
-  retryStatus: RetryActivityState | undefined,
-  nowMs: number,
-  width: number,
-): string {
-  if (status === "working") {
-    const retryLine =
-      timerActive && retryStatus
-        ? renderRetryActivityLine(retryStatus, nowMs, {
-            hint: "Esc to abort",
-            animated: true,
-          })
-        : undefined;
-    return truncateToWidth(
-      retryLine ??
-        renderActivityLine("Working", {
-          detail: elapsedSeconds >= 1 ? formatWorkDuration(elapsedSeconds) : undefined,
-          hint: timerActive ? "Esc to abort" : undefined,
-          animated: timerActive,
-        }),
-      width,
-    );
-  }
-
-  return truncateToWidth(
-    color(`Worked for ${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted),
-    width,
-  );
-}
-
-function formatWorkDuration(seconds: number): string {
-  if (seconds < 1) {
-    return "<1s";
-  }
-  if (seconds < 60) {
-    return `${seconds}s`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`;
 }

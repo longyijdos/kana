@@ -36,3 +36,15 @@ export class ElapsedTimer {
     return Math.max(0, Math.floor(elapsedMs / 1_000));
   }
 }
+
+export function formatWorkDuration(seconds: number): string {
+  if (seconds < 1) {
+    return "<1s";
+  }
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`;
+}

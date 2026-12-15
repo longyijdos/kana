@@ -100,4 +100,31 @@ describe("tui app layout", () => {
     expect(rendered.map(stripAnsi)).toContain(DIVIDER);
     expect(rendered).toHaveLength(bottomHeight + 1);
   });
+
+  test("renders activity above the divider only for the default main view", () => {
+    const main = new LinesComponent(["transcript"]);
+    const editor = new LinesComponent(["editor", "status"]);
+    const activity = new LinesComponent(["◉ Working · 2s (Esc to abort)"]);
+    const layout = new AppLayout({ main, bottom: editor, activity });
+
+    expect(layout.render(80).map(stripAnsi)).toEqual([
+      "transcript",
+      "",
+      "◉ Working · 2s (Esc to abort)",
+      DIVIDER,
+      "editor",
+      "status",
+      ...Array.from({ length: 12 }, () => ""),
+    ]);
+
+    const viewerMain = new LinesComponent(["viewer main"]);
+    layout.showMain(viewerMain);
+    expect(layout.render(80).map(stripAnsi)).toEqual([
+      "viewer main",
+      DIVIDER,
+      "editor",
+      "status",
+      ...Array.from({ length: 12 }, () => ""),
+    ]);
+  });
 });

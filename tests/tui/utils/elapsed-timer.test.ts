@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ToolCallBlock, ToolGroupBlock } from "../../../src/tui/components";
+import { formatWorkedSummary, ToolCallBlock, WorkingIndicator } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import { ElapsedTimer } from "../../../src/tui/utils/elapsed-timer";
 
@@ -38,21 +38,41 @@ describe("tui elapsed timer", () => {
     expect(timer.elapsedSeconds()).toBe(3);
   });
 
-  test("tracks Working elapsed seconds on ToolGroupBlock and settles in place", () => {
+  test("tracks Working elapsed seconds and retry countdown on WorkingIndicator", () => {
     let now = 0;
-    const group = new ToolGroupBlock([], () => now);
-    group.startWorking();
+    const indicator = new WorkingIndicator(() => now);
+    indicator.start();
 
-    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
+    expect(stripAnsi(indicator.render(80)[0] ?? "")).toBe("◉ Working (Esc to abort)");
 
     now = 2_000;
-    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
+    expect(stripAnsi(indicator.render(80)[0] ?? "")).toBe("◉ Working · 2s (Esc to abort)");
+
+    indicator.setRetry({
+      attempt: 2,
+      maxRetries: 5,
+      delayMs: 8_000,
+      reason: "Rate limited (429)",
+    });
+    expect(stripAnsi(indicator.render(100)[0] ?? "")).toBe(
+      "◉ Retrying 2/5 in 8s · Rate limited (429) (Esc to abort)",
+    );
+
+    now = 9_600;
+    expect(stripAnsi(indicator.render(100)[0] ?? "")).toBe(
+      "◉ Retrying 2/5 in <1s · Rate limited (429) (Esc to abort)",
+    );
+
+    indicator.clearRetry();
+    expect(stripAnsi(indicator.render(80)[0] ?? "")).toBe("◉ Working · 9s (Esc to abort)");
 
     now = 65_000;
-    group.settleWorked();
+    const elapsedSeconds = indicator.stop();
     now = 90_000;
-    expect(stripAnsi(group.render(80)[0] ?? "")).toBe("Worked for 1m 5s");
-    expect(group.hasActiveWorkingTimer()).toBe(false);
+    expect(elapsedSeconds).toBe(65);
+    expect(formatWorkedSummary(elapsedSeconds!)).toBe("Worked for 1m 5s");
+    expect(indicator.render(80)).toEqual([]);
+    expect(indicator.hasActiveTimer()).toBe(false);
   });
 
   test("tracks tool execution time independently on ToolCallBlock", () => {

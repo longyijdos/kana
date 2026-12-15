@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ActivityBlock, TextBlock, ToolGroupBlock, Transcript } from "../../../src/tui/components";
+import {
+  ActivityBlock,
+  TextBlock,
+  Transcript,
+  WorkingIndicator,
+} from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import { ANIMATION_FRAME_INTERVAL_MS, Tui } from "../../../src/tui/runtime";
 import { VirtualTerminal } from "./virtual-terminal";
@@ -41,13 +46,13 @@ describe("Tui shared animation clock", () => {
     tui.stop();
   });
 
-  test("pauses animation when ToolGroupBlock working timer pauses for tool approval", async () => {
+  test("pauses animation when WorkingIndicator pauses for tool approval", async () => {
     const terminal = new VirtualTerminal({ columns: 80, rows: 12 });
     let now = 1_000;
     const tui = new Tui(terminal, () => now);
-    const group = new ToolGroupBlock([], () => now);
-    group.startWorking();
-    tui.addChild(group);
+    const indicator = new WorkingIndicator(() => now);
+    indicator.start();
+    tui.addChild(indicator);
 
     tui.start();
     await Promise.resolve();
@@ -57,7 +62,7 @@ describe("Tui shared animation clock", () => {
     await wait(ANIMATION_FRAME_INTERVAL_MS + 35);
     expect(terminal.writes.length).toBeGreaterThan(initialWrites);
 
-    group.stopWorkingTimer();
+    indicator.pause();
     tui.requestRender();
     await wait(30);
     const writesAfterPause = terminal.writes.length;

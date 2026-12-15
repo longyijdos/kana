@@ -65,3 +65,4 @@ export {
   type ToolHistoryPickerDecision,
 } from "./tool-history-picker";
 export { UsageSummaryBlock } from "./usage-summary";
+export { formatWorkedSummary, WorkingIndicator } from "./working-indicator";

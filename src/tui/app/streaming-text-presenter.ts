@@ -31,6 +31,10 @@ export class StreamingTextPresenter {
     this.cancel = options.cancel ?? clearTimeout;
   }
 
+  get isUnfolding(): boolean {
+    return this.complete && this.timer !== undefined;
+  }
+
   start(message: AssistantMessage): void {
     this.clearTimer();
     this.target = message;

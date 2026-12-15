@@ -79,11 +79,19 @@ export class ToolCallBlock implements Component {
   }
 
   stopTimer(): void {
+    if (!this.phaseTimer.active) {
+      return;
+    }
     this.phaseTimer.stop();
+    this.invalidate();
   }
 
   resumeTimer(): void {
-    if (!this.options.summaryOnly) this.phaseTimer.resume();
+    if (this.options.summaryOnly || this.phaseTimer.active) {
+      return;
+    }
+    this.phaseTimer.resume();
+    this.invalidate();
   }
 
   markCancelled(): void {

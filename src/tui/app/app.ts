@@ -207,6 +207,7 @@ export class KanaTuiApp {
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
       updateContextUsage: (contextUsage) => this.status.update({ contextUsage }),
     });
+    this.layout.setActivity(this.agentEvents.workingIndicator);
     this.mcpLifecycle = new McpLifecycleController({
       transcript: this.transcript,
       tui: this.tui,
@@ -469,6 +470,9 @@ export class KanaTuiApp {
       },
       clear: () => {
         this.contentViewer.close();
+        if (!this.status.running) {
+          this.agentEvents.resetRun();
+        }
         this.transcript.clear();
         this.mcpOAuthStatus.clear();
         this.editor.clear();
@@ -960,6 +964,7 @@ export class KanaTuiApp {
         break;
 
       case "run_error":
+        this.agentEvents.finishRun(true);
         if (!this.contextCompact.handleError(formatError(event.error))) {
           this.showRunError(event.error);
         }

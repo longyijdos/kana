@@ -13,18 +13,27 @@ export type AppLayoutOptions = {
   main: Component;
   bottom: Component;
   editor?: Component;
+  activity?: Component;
 };
 
 export class AppLayout implements Component {
+  private readonly defaultMain: Component;
   private main: Component;
   private bottom: Component;
   private readonly editor?: Component;
+  private activity?: Component;
   private overlayNotice?: EditorNotice;
 
   constructor(options: AppLayoutOptions) {
+    this.defaultMain = options.main;
     this.main = options.main;
     this.bottom = options.bottom;
     this.editor = options.editor;
+    this.activity = options.activity;
+  }
+
+  setActivity(component: Component | undefined): void {
+    this.activity = component;
   }
 
   setOverlayNotice(notice: EditorNotice | undefined): void {
@@ -55,6 +64,14 @@ export class AppLayout implements Component {
         ? undefined
         : Math.max(0, Math.floor(availableHeight) - bottomHeight);
     const mainLines = this.main.render(width, mainHeight);
+    const activityLines =
+      this.activity && this.isMain(this.defaultMain) ? this.activity.render(width) : [];
+    const mainWithActivity =
+      activityLines.length === 0
+        ? mainLines
+        : mainLines.length > 0
+          ? [...mainLines, "", ...activityLines]
+          : activityLines;
     const showOverlayNotice =
       this.overlayNotice !== undefined &&
       this.editor !== undefined &&
@@ -68,7 +85,7 @@ export class AppLayout implements Component {
 
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
     return [
-      ...mainLines,
+      ...mainWithActivity,
       renderRule(width),
       ...renderedBottom,
       ...Array.from({ length: Math.max(0, bottomContentHeight - renderedBottom.length) }, () => ""),
@@ -77,6 +94,7 @@ export class AppLayout implements Component {
 
   invalidate(): void {
     invalidateComponent(this.main);
+    invalidateComponent(this.activity);
     invalidateComponent(this.bottom);
   }
 }
