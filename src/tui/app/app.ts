@@ -182,6 +182,7 @@ export class KanaTuiApp {
     this.layout = new AppLayout({
       main: this.transcript,
       bottom: this.editor,
+      editor: this.editor,
     });
     this.bottomArea = new BottomAreaController({
       layout: this.layout,
@@ -196,8 +197,8 @@ export class KanaTuiApp {
     this.errors = new InteractionErrorReporter({
       transcript: this.transcript,
       editor: this.editor,
+      layout: this.layout,
       tui: this.tui,
-      isEditorVisible: () => this.bottomArea.isShowing(this.editor),
     });
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
@@ -748,6 +749,7 @@ export class KanaTuiApp {
   }
 
   private handleGlobalInput(data: string): { consume?: boolean } | undefined {
+    this.errors.clearNotice();
     if (this.stopping) {
       if (isCtrlC(data)) {
         this.getLogger().warn("tui.force_stop_requested");

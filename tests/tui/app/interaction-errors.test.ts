@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { MemoryConsolidationEvent } from "@/kana";
 import { KanaTuiApp } from "../../../src/tui/app/app";
+import { AppLayout } from "../../../src/tui/app/app-layout";
 import { InteractionErrorReporter } from "../../../src/tui/app/interaction-error-reporter";
-import { Editor, Transcript } from "../../../src/tui/components";
+import { Editor, TextBlock, Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import type { Tui } from "../../../src/tui/runtime";
 import {
@@ -88,6 +89,29 @@ describe("interaction error reporting", () => {
     expect(renderEditor(internal)).toContain("Usage: /fork <prompt>");
     expect(renderTranscript(internal)).not.toContain("Usage: /fork <prompt>");
     await app.stop();
+  });
+
+  test("renders interaction errors directly below active overlays inside fixed bottom height", () => {
+    const transcript = new Transcript();
+    const editor = new Editor();
+    const overlay = new TextBlock("Sessions · 1\n› demo");
+    const layout = new AppLayout({ main: transcript, bottom: overlay, editor });
+    const reporter = new InteractionErrorReporter({
+      transcript,
+      editor,
+      layout,
+      tui: { requestRender() {} } as unknown as Tui,
+      noticeDurationMs: 0,
+    });
+
+    const baselineHeight = layout.render(80, 24).length;
+    reporter.showInteractionError(new Error("Session is locked."));
+    const withNotice = layout.render(80, 24).map(stripAnsi);
+
+    expect(withNotice).toHaveLength(baselineHeight);
+    expect(withNotice.indexOf("Session is locked.")).toBeGreaterThan(withNotice.indexOf("› demo"));
+    expect(transcript.render(80)).toEqual([]);
+    reporter.dispose();
   });
 });
 

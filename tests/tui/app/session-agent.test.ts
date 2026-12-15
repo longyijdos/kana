@@ -127,6 +127,7 @@ describe("session-scoped agents", () => {
     });
     const internal = app as unknown as {
       tui: { getFocus(): { handleInput?(data: string): void } | undefined };
+      layout: { render(width: number, availableHeight?: number): string[] };
       transcript: { render(width: number): string[] };
     };
 
@@ -134,7 +135,9 @@ describe("session-scoped agents", () => {
     internal.tui.getFocus()?.handleInput?.("\r");
     await waitFor(() => attempts === 1 && internal.tui.getFocus() instanceof SessionPicker);
 
-    expect(renderTranscript(internal.transcript)).toContain("is in use by another Kana");
+    const layoutLines = internal.layout.render(100, 24).map(stripAnsi);
+    expect(layoutLines.join("\n")).toContain("is in use by another Kana");
+    expect(renderTranscript(internal.transcript)).toBe("");
   });
 
   test("keeps customization controls and MCP disabled in clean mode", async () => {

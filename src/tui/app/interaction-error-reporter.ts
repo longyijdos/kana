@@ -2,14 +2,15 @@ import { formatError } from "@/utils";
 import { type Editor, TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
 import { tuiTheme } from "../theme";
+import type { AppLayout } from "./app-layout";
 
 const DEFAULT_NOTICE_DURATION_MS = 4_500;
 
 export type InteractionErrorReporterOptions = {
   transcript: Transcript;
   editor: Editor;
+  layout?: AppLayout;
   tui: Tui;
-  isEditorVisible?: () => boolean;
   noticeDurationMs?: number;
 };
 
@@ -27,17 +28,14 @@ export class InteractionErrorReporter {
   }
 
   showInteractionError(error: unknown): void {
-    if (this.options.isEditorVisible && !this.options.isEditorVisible()) {
-      this.showRunError(error);
-      this.options.tui.requestRender();
-      return;
-    }
     this.showNotice(formatError(error), "error");
   }
 
   showNotice(text: string, tone: "error" | "muted" = "muted"): void {
     this.clearNoticeTimer();
-    this.options.editor.setNotice({ text, tone });
+    const notice = { text, tone } as const;
+    this.options.editor.setNotice(notice);
+    this.options.layout?.setOverlayNotice(notice);
     this.options.tui.requestRender();
 
     const durationMs = this.options.noticeDurationMs ?? DEFAULT_NOTICE_DURATION_MS;
@@ -45,15 +43,21 @@ export class InteractionErrorReporter {
       this.noticeTimer = setTimeout(() => {
         this.noticeTimer = undefined;
         this.options.editor.clearNotice();
+        this.options.layout?.setOverlayNotice(undefined);
         this.options.tui.requestRender();
       }, durationMs);
       this.noticeTimer.unref?.();
     }
   }
 
-  dispose(): void {
+  clearNotice(): void {
     this.clearNoticeTimer();
     this.options.editor.clearNotice();
+    this.options.layout?.setOverlayNotice(undefined);
+  }
+
+  dispose(): void {
+    this.clearNotice();
   }
 
   private clearNoticeTimer(): void {
