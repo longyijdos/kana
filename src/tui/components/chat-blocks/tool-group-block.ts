@@ -42,7 +42,6 @@ const EXPLORATION_TOOLS = new Set([
 
 const MAX_VISIBLE_ENTRIES = 4;
 const HEAD_ANCHOR_COUNT = 1;
-const TAIL_RECENT_COUNT = 2;
 const MAX_DETAIL_PREVIEW_LINES = 3;
 const MAX_CLUSTER_SAMPLES = 3;
 
@@ -343,32 +342,56 @@ function selectVisibleEntryIndices(entries: readonly GroupEntry[]): Set<number> 
 
   const visible = new Set<number>();
   const settledIndices: number[] = [];
-  let activeCount = 0;
 
   for (const [index, entry] of entries.entries()) {
     if (isEntryActive(entry)) {
       visible.add(index);
-      activeCount += 1;
     } else {
       settledIndices.push(index);
     }
   }
 
-  // Keep a single contiguous collapsed window whose tail slots accommodate
-  // active entries in place so running→done transitions do not bounce height.
+  // Account for collapsed summary rows so out-of-order parallel completions stay
+  // within MAX_VISIBLE_ENTRIES instead of bouncing between 5 and 4 rows.
+  const tryAdd = (index: number) => {
+    if (visible.has(index)) {
+      return;
+    }
+    visible.add(index);
+    if (countRenderedGroupRows(entries.length, visible) > MAX_VISIBLE_ENTRIES) {
+      visible.delete(index);
+    }
+  };
+
   if (settledIndices.length > 0 && !visible.has(0)) {
     for (const index of settledIndices.slice(0, HEAD_ANCHOR_COUNT)) {
-      visible.add(index);
+      tryAdd(index);
     }
   }
-  const tailBudget = Math.max(0, TAIL_RECENT_COUNT - activeCount);
-  if (tailBudget > 0) {
-    for (const index of settledIndices.slice(-tailBudget)) {
-      visible.add(index);
+  for (let offset = settledIndices.length - 1; offset >= 0; offset -= 1) {
+    if (countRenderedGroupRows(entries.length, visible) >= MAX_VISIBLE_ENTRIES) {
+      break;
     }
+    tryAdd(settledIndices[offset]!);
   }
 
   return visible;
+}
+
+function countRenderedGroupRows(total: number, visible: ReadonlySet<number>): number {
+  let rows = visible.size;
+  let inHiddenRun = false;
+
+  for (let index = 0; index < total; index += 1) {
+    if (visible.has(index)) {
+      inHiddenRun = false;
+    } else if (!inHiddenRun) {
+      rows += 1;
+      inHiddenRun = true;
+    }
+  }
+
+  return rows;
 }
 
 function isEntryActive(entry: GroupEntry): boolean {

@@ -10,7 +10,6 @@ import {
   type Transcript,
   UserMessageBlock,
 } from "../components";
-import { tuiTheme } from "../theme";
 
 export function addHistoryTimelineToTranscript(
   transcript: Transcript,
@@ -22,21 +21,34 @@ export function addHistoryTimelineToTranscript(
     string,
     Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]
   >();
+  let inAgentRun = false;
+  let hasRunOutput = false;
 
   for (const entry of timeline) {
     switch (entry.type) {
       case "message":
-        addHistoryMessage(transcript, entry.message, toolCalls, todoStates, options);
+        addHistoryMessage(transcript, entry.message, toolCalls, todoStates, options, {
+          inAgentRun,
+          hasRunOutput,
+        });
+        if (inAgentRun && (entry.message.role === "assistant" || entry.message.role === "tool")) {
+          hasRunOutput = true;
+        }
         break;
       case "context_compaction":
         transcript.addChild(
           new TextBlock(formatContextCompaction(entry.beforeTokens, entry.estimatedAfterTokens), {
-            color: tuiTheme.textMuted,
+            color: "textMuted",
           }),
         );
         break;
       case "turn_start":
+        inAgentRun = entry.kind === "agent";
+        hasRunOutput = false;
+        break;
       case "turn_end":
+        inAgentRun = false;
+        hasRunOutput = false;
         break;
       case "todo_state":
         if (entry.toolCallId !== undefined) {
@@ -53,6 +65,7 @@ function addHistoryMessage(
   toolCalls: Map<string, ToolCallContent>,
   todoStates: Map<string, Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]>,
   options: { hyperlinks?: boolean; renderLatex?: boolean; renderMermaid?: boolean },
+  runContext: { readonly inAgentRun: boolean; readonly hasRunOutput: boolean },
 ): void {
   switch (message.role) {
     case "user":
@@ -64,13 +77,15 @@ function addHistoryMessage(
       }
       if (
         isInternalBackgroundNotification(message) &&
-        transcript.children.at(-1) instanceof ToolGroupBlock
+        (runContext.inAgentRun
+          ? runContext.hasRunOutput
+          : transcript.children.at(-1) instanceof ToolGroupBlock)
       ) {
         break;
       }
       transcript.addChild(
         message.provenance.kind !== "user_input"
-          ? new TextBlock(formatUserMessage(message), { color: tuiTheme.textMuted })
+          ? new TextBlock(formatUserMessage(message), { color: "textMuted" })
           : new UserMessageBlock(message),
       );
       break;

@@ -5,7 +5,6 @@ import type {
 } from "@/kana";
 import { type Editor, TextBlock, type Transcript, WelcomeBlock } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import type { BottomAreaController } from "./bottom-area-controller";
 import { addHistoryTimelineToTranscript } from "./history";
 import type { TuiModelSelection } from "./model-selection";
@@ -57,7 +56,7 @@ export class SessionLifecycleController {
     if (timeline.length > 0) {
       this.options.transcript.addChild(
         new TextBlock(`Resumed session ${this.options.conversation.sessionId ?? ""}.`, {
-          color: tuiTheme.textMuted,
+          color: "textMuted",
         }),
       );
       addHistoryTimelineToTranscript(this.options.transcript, timeline, {
@@ -109,7 +108,7 @@ export class SessionLifecycleController {
     this.options.editor.clear();
     this.options.transcript.addChild(
       new TextBlock(`Forked session ${session.id}.`, {
-        color: tuiTheme.textMuted,
+        color: "textMuted",
       }),
     );
     this.options.tui.requestRender();

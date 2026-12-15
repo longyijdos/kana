@@ -168,7 +168,7 @@ export const PROMPT_COMMANDS: PromptCommand[] = [
   },
   {
     name: "theme",
-    availability: "always",
+    availability: "idle",
     description: "Choose a TUI theme.",
   },
   {

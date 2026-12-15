@@ -14,7 +14,6 @@ import {
 } from "../components";
 import { stripTerminalControlSequences } from "../render";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import { type ContextUsageSnapshot, createContextUsageSnapshot } from "../utils/context-usage";
 import {
   formatContextCompaction,
@@ -41,6 +40,8 @@ export class AgentEventRenderer {
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
   private activeWorkGroup?: ToolGroupBlock;
   private compactionBlock?: ActivityBlock;
+  private readonly pendingApprovals = new Set<string>();
+  private readonly pausedTools = new Set<string>();
   private messageStarted = false;
   private activityTimer?: ReturnType<typeof setInterval>;
 
@@ -63,12 +64,20 @@ export class AgentEventRenderer {
     });
   }
 
-  prepareForToolInteraction(): void {
+  prepareForToolInteraction(toolCallId?: string): void {
     this.textPresenter.catchUp();
+    if (toolCallId !== undefined) {
+      this.pendingApprovals.add(toolCallId);
+    }
     // Exclude time spent waiting on user approval from the working duration.
     this.activeWorkGroup?.stopWorkingTimer();
     this.updateActivityTimer();
     this.options.tui.requestRender();
+  }
+
+  finishToolInteraction(toolCallId: string): void {
+    this.pendingApprovals.delete(toolCallId);
+    this.updateActivityTimer();
   }
 
   handleTodoStateChange(change: KanaTodoStateChange): void {
@@ -76,8 +85,12 @@ export class AgentEventRenderer {
     this.options.tui.requestRender();
   }
 
-  finishRun(): void {
-    this.textPresenter.flush();
+  finishRun(flushText = false): void {
+    if (flushText) {
+      this.textPresenter.flush();
+    }
+    this.pendingApprovals.clear();
+    this.pausedTools.clear();
     this.clearCompactionBlock();
     this.settleActiveWorkGroup();
     this.stopActiveTimers();
@@ -85,6 +98,8 @@ export class AgentEventRenderer {
 
   resetRun(): void {
     this.textPresenter.flush();
+    this.pendingApprovals.clear();
+    this.pausedTools.clear();
     this.clearCompactionBlock();
     this.settleActiveWorkGroup();
     this.stopActiveTimers();
@@ -103,7 +118,8 @@ export class AgentEventRenderer {
         break;
       case "turn_start":
         this.textPresenter.flush();
-        this.ensureActiveWorkGroup().resumeWorkingTimer();
+        this.ensureActiveWorkGroup();
+        this.resumeWorkingIfReady();
         break;
       case "turn_end":
         break;
@@ -111,14 +127,16 @@ export class AgentEventRenderer {
         if (isInternalBackgroundNotification(event.message)) {
           break;
         }
+        this.textPresenter.flush();
         this.settleActiveWorkGroup();
         this.options.transcript.addChild(
           event.message.provenance.kind === "user_input"
             ? new UserMessageBlock(event.message)
-            : new TextBlock(formatUserMessage(event.message), { color: tuiTheme.textMuted }),
+            : new TextBlock(formatUserMessage(event.message), { color: "textMuted" }),
         );
         break;
       case "context_compaction_start":
+        this.textPresenter.flush();
         if (event.reason !== "manual") {
           this.settleActiveWorkGroup();
         }
@@ -138,7 +156,7 @@ export class AgentEventRenderer {
           if (event.reason !== "manual") {
             this.settleActiveWorkGroup();
           }
-          this.options.transcript.addChild(new TextBlock(summary, { color: tuiTheme.textMuted }));
+          this.options.transcript.addChild(new TextBlock(summary, { color: "textMuted" }));
         }
         const contextUsage = createContextUsageSnapshot(
           event.estimatedAfterTokens,
@@ -176,17 +194,21 @@ export class AgentEventRenderer {
         this.toolCallBlocks.updatePartialResult(event.toolCallId, event.partialResult);
         break;
       case "tool_execution_pause":
+        this.pausedTools.add(event.toolCallId);
         this.toolCallBlocks.pauseTimer(event.toolCallId);
         this.activeWorkGroup?.stopWorkingTimer();
         break;
       case "tool_execution_resume":
+        this.pausedTools.delete(event.toolCallId);
         this.toolCallBlocks.resumeTimer(event.toolCallId);
-        this.activeWorkGroup?.resumeWorkingTimer();
+        this.resumeWorkingIfReady();
         break;
       case "tool_execution_end":
         if (event.parentToolCallId !== undefined) return;
+        this.pendingApprovals.delete(event.toolCallId);
+        this.pausedTools.delete(event.toolCallId);
         if (!event.cancelled) {
-          this.activeWorkGroup?.resumeWorkingTimer();
+          this.resumeWorkingIfReady();
         }
         this.toolCallBlocks.updateResult(
           event.toolCallId,
@@ -203,7 +225,12 @@ export class AgentEventRenderer {
   }
 
   private handleAgentEnd(event: Extract<AgentEvent, { type: "agent_end" }>): void {
-    this.textPresenter.flush();
+    const needsImmediateFlush = event.reason !== "stop" || event.errorMessage !== undefined;
+    if (needsImmediateFlush) {
+      this.textPresenter.flush();
+    }
+    this.pendingApprovals.clear();
+    this.pausedTools.clear();
     this.clearCompactionBlock();
     if (event.reason === "aborted") {
       this.toolCallBlocks.markPendingCancelled();
@@ -212,23 +239,23 @@ export class AgentEventRenderer {
     this.stopActiveTimers();
 
     if (event.reason === "aborted") {
-      this.options.transcript.addChild(new TextBlock("Aborted.", { color: tuiTheme.error }));
+      this.options.transcript.addChild(new TextBlock("Aborted.", { color: "error" }));
     } else if (event.errorMessage !== undefined) {
       this.options.transcript.addChild(
         new TextBlock(stripTerminalControlSequences(event.errorMessage), {
-          color: tuiTheme.error,
+          color: "error",
         }),
       );
     } else if (event.reason === "length") {
       this.options.transcript.addChild(
         new TextBlock("Stopped · reached output length limit.", {
-          color: tuiTheme.error,
+          color: "error",
         }),
       );
     } else if (event.reason === "turn_limit") {
       this.options.transcript.addChild(
         new TextBlock("Stopped · reached turn limit.", {
-          color: tuiTheme.error,
+          color: "error",
         }),
       );
     }
@@ -246,13 +273,18 @@ export class AgentEventRenderer {
       this.handleAssistantStart(event.message);
     }
 
-    this.textPresenter.update(event.message, event.assistantMessageEvent.type === "text_delta");
-    if (
+    const isToolBoundary =
       event.assistantMessageEvent.type === "toolcall_start" ||
-      event.assistantMessageEvent.type === "hosted_tool_start"
-    ) {
+      event.assistantMessageEvent.type === "hosted_tool_start" ||
+      event.assistantMessageEvent.type === "hosted_tool_end";
+    if (isToolBoundary) {
       this.textPresenter.catchUp();
     }
+    this.textPresenter.update(
+      event.message,
+      event.assistantMessageEvent.type === "text_delta",
+      isToolBoundary,
+    );
     const hasToolCalls = this.toolCallBlocks.createOrUpdateFromMessage(event.message);
     if (hasToolCalls && this.assistantTextBlocks.size > 0) {
       this.ensureActiveWorkGroup();
@@ -372,8 +404,16 @@ export class AgentEventRenderer {
 
   private handleToolStart(toolCallId: string, toolName: string, args: unknown): void {
     this.textPresenter.catchUp();
-    this.ensureActiveWorkGroup().resumeWorkingTimer();
+    this.pendingApprovals.delete(toolCallId);
+    this.ensureActiveWorkGroup();
+    this.resumeWorkingIfReady();
     this.toolCallBlocks.markStarted(toolCallId, toolName, args);
+  }
+
+  private resumeWorkingIfReady(): void {
+    if (this.pendingApprovals.size === 0 && this.pausedTools.size === 0) {
+      this.activeWorkGroup?.resumeWorkingTimer();
+    }
   }
 
   private clearCompactionBlock(): void {

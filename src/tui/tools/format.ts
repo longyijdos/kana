@@ -72,6 +72,15 @@ export function formatToolTranscriptTitle(
     const count = result.calls.length;
     return { activity: `Ran code · ${count} ${count === 1 ? "call" : "calls"}` };
   }
+  if (
+    toolCall.name === "delegate_user_task" &&
+    getStringProperty(result, "status") === "declined"
+  ) {
+    return { activity: target ? "Task declined ·" : "Task declined", target };
+  }
+  if (toolCall.name === "cancel_wake" && getBooleanProperty(result, "cancelled") === false) {
+    return { activity: target ? "Wake not found ·" : "Wake not found", target };
+  }
   return { activity: target ? text.doneTitle.replace(` ${target}`, "") : text.doneTitle, target };
 }
 

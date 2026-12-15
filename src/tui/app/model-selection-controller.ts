@@ -3,7 +3,6 @@ import type { ConversationRuntime } from "@/kana";
 import type { Logger } from "@/logging";
 import { type Editor, TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import type { BottomAreaController } from "./bottom-area-controller";
 import {
   formatTuiReasoningSelection,
@@ -50,7 +49,7 @@ export class ModelSelectionController {
             true,
             true,
           )}.`,
-          { color: tuiTheme.textMuted },
+          { color: "textMuted" },
         ),
       );
       this.options.getLogger().info("tui.model_switch_completed", logMetadata);

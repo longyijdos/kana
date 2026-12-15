@@ -16,6 +16,7 @@ describe("prompt editor status line", () => {
       approvalMode: "unless_trusted",
       goalProgress: { round: 2, maxRounds: 5 },
       gitBranch: "feat/tui",
+      cwd: "/tmp/kana",
     });
 
     const statusLine = editor.render(120).at(-1) ?? "";
@@ -24,7 +25,7 @@ describe("prompt editor status line", () => {
     expect(rendered).toStartWith(
       "deepseek-v4-pro · high │ ctx ━━──────── 180k/1M (18%) │ Ask │ Goal 2/5",
     );
-    expect(rendered).toEndWith("(feat/tui)");
+    expect(rendered).toEndWith("/tmp/kana (feat/tui)");
     expect(rendered).not.toContain("Idle");
     expect(rendered).not.toContain("Ctrl+C exit");
     expect(statusLine).toContain(color("180k/1M (18%)", tuiTheme.info));
@@ -36,6 +37,7 @@ describe("prompt editor status line", () => {
     editor.updateStatus({
       contextUsage: { usedTokens: 152_000, limitTokens: 200_000, usedPercent: 76 },
       approvalMode: "never",
+      cwd: "/tmp/kana",
     });
     const warningLine = editor.render(120).at(-1) ?? "";
     expect(warningLine).toContain(color("152k/200k (76%)", tuiTheme.warning));
@@ -44,6 +46,7 @@ describe("prompt editor status line", () => {
     editor.updateStatus({
       contextUsage: { usedTokens: 886_000, limitTokens: 1_000_000, usedPercent: 89 },
       approvalMode: "always",
+      cwd: "/tmp/kana",
     });
     const errorLine = editor.render(120).at(-1) ?? "";
     expect(stripAnsi(errorLine)).toContain("ctx ━━━━━━━━━─ 886k/1M (89%)");
@@ -51,12 +54,13 @@ describe("prompt editor status line", () => {
     expect(stripAnsi(errorLine)).toContain("Always ask");
   });
 
-  test("drops the context bar and branch gracefully on narrow terminals", () => {
+  test("drops the context bar and branch gracefully on narrow terminals and long paths", () => {
     const editor = new Editor({ model: "deepseek-v4-pro · high" });
     editor.updateStatus({
       contextUsage: { usedTokens: 84_000, limitTokens: 200_000, usedPercent: 42 },
       approvalMode: "never",
       gitBranch: "feature/very-long-branch-name",
+      cwd: "/tmp/kana",
     });
 
     const compact = stripAnsi(editor.render(78).at(-1) ?? "");
@@ -68,6 +72,16 @@ describe("prompt editor status line", () => {
     expect(minimal).toContain("ctx 42%");
     expect(minimal).toContain("Auto-approve");
     expect(minimal).not.toContain("feature/very-long-branch-name");
+
+    editor.updateStatus({
+      contextUsage: { usedTokens: 84_000, limitTokens: 200_000, usedPercent: 42 },
+      approvalMode: "never",
+      gitBranch: "main",
+      cwd: "/Users/example/workspaces/very-deep-nested-directory-for-long-path-check/kana",
+    });
+    const longPath = stripAnsi(editor.render(120).at(-1) ?? "");
+    expect(longPath).toContain("ctx 42%");
+    expect(longPath.length).toBeLessThanOrEqual(120);
   });
 
   test("keeps clean mode visible in the status line", () => {

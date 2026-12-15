@@ -32,13 +32,17 @@ export type ChoicePromptOptions<T extends string> = {
 export class ChoicePrompt<T extends string> implements Component {
   private selectedIndex: number;
   private readonly detailViewport = new ListViewport(1);
+  private readonly optionsViewport = new ListViewport(1);
   private detailLength = 0;
+  private detailPaged = false;
+  private optionsPaged = false;
 
   constructor(private readonly options: ChoicePromptOptions<T>) {
     this.selectedIndex = Math.max(
       0,
       options.options.findIndex((option) => option.value === options.defaultValue),
     );
+    this.optionsViewport.moveTo(this.selectedIndex, options.options.length);
   }
 
   render(width: number, availableHeight?: number): string[] {
@@ -59,31 +63,41 @@ export class ChoicePrompt<T extends string> implements Component {
           highlight(this.options.dimDetail === false ? line : color(line, tuiTheme.textMuted)),
         )
       : [];
-    const optionLines = this.options.options.map((option, index) =>
-      truncateToWidth(this.renderOption(option, index, selectionColor), width),
-    );
+    const totalOptions = this.options.options.length;
+    const minOptionRows = Math.min(totalOptions, 3);
     const showFooter =
       availableHeight === undefined ||
-      availableHeight >= titleLines.length + optionLines.length + (detailLines.length > 0 ? 2 : 1);
+      availableHeight >= titleLines.length + minOptionRows + (detailLines.length > 0 ? 2 : 1);
     const detail = this.renderDetail(
       detailLines,
       availableHeight,
-      titleLines.length + optionLines.length + (showFooter ? 1 : 0),
+      titleLines.length + minOptionRows + (showFooter ? 1 : 0),
     );
-    const footerParts = detail.paged
-      ? [
-          ...(this.options.options.length > 0 ? ["Enter select"] : []),
-          "←/→ page",
-          ...(this.options.onCancel ? ["Esc cancel"] : []),
-        ]
-      : [
-          ...(this.options.options.length > 0 ? ["Enter select", "↑/↓ select"] : []),
-          ...(this.options.onCancel ? ["Esc cancel"] : []),
-        ];
+    this.detailPaged = detail.paged;
+    const optionBudget =
+      availableHeight === undefined
+        ? undefined
+        : Math.max(
+            1,
+            availableHeight - titleLines.length - detail.lines.length - (showFooter ? 1 : 0),
+          );
+    const optionsView = this.renderOptions(width, selectionColor, optionBudget);
+    this.optionsPaged = optionsView.paged;
+    const footerParts =
+      detail.paged || optionsView.paged
+        ? [
+            ...(totalOptions > 0 ? ["Enter select"] : []),
+            "←/→ page",
+            ...(this.options.onCancel ? ["Esc cancel"] : []),
+          ]
+        : [
+            ...(totalOptions > 0 ? ["Enter select", "↑/↓ select"] : []),
+            ...(this.options.onCancel ? ["Esc cancel"] : []),
+          ];
     const lines = [
       ...titleLines,
       ...detail.lines,
-      ...optionLines,
+      ...optionsView.lines,
       ...(showFooter && footerParts.length > 0 ? [renderFooterHint(footerParts, width)] : []),
     ];
 
@@ -97,12 +111,22 @@ export class ChoicePrompt<T extends string> implements Component {
     }
 
     if (isPageUp(data) || isLeft(data)) {
-      this.detailViewport.page(-1, this.detailLength);
+      if (this.detailPaged) {
+        this.detailViewport.page(-1, this.detailLength);
+      } else if (this.optionsPaged) {
+        this.optionsViewport.movePage(-1, this.options.options.length);
+        this.selectedIndex = this.optionsViewport.selectedIndex;
+      }
       return;
     }
 
     if (isPageDown(data) || isRight(data)) {
-      this.detailViewport.page(1, this.detailLength);
+      if (this.detailPaged) {
+        this.detailViewport.page(1, this.detailLength);
+      } else if (this.optionsPaged) {
+        this.optionsViewport.movePage(1, this.options.options.length);
+        this.selectedIndex = this.optionsViewport.selectedIndex;
+      }
       return;
     }
 
@@ -132,6 +156,53 @@ export class ChoicePrompt<T extends string> implements Component {
 
     this.selectedIndex =
       (this.selectedIndex + delta + this.options.options.length) % this.options.options.length;
+    this.optionsViewport.moveTo(this.selectedIndex, this.options.options.length);
+  }
+
+  private renderOptions(
+    width: number,
+    selectionColor: Color,
+    availableRows: number | undefined,
+  ): { lines: string[]; paged: boolean } {
+    const total = this.options.options.length;
+    if (total === 0) {
+      return { lines: [], paged: false };
+    }
+    if (availableRows === undefined || total <= availableRows) {
+      this.optionsViewport.setVisibleLimit(total, total);
+      return {
+        paged: false,
+        lines: this.options.options.map((option, index) =>
+          truncateToWidth(this.renderOption(option, index, selectionColor), width),
+        ),
+      };
+    }
+
+    const showIndicators = availableRows >= 3;
+    const visibleLimit = showIndicators
+      ? Math.max(1, availableRows - 2)
+      : Math.max(1, availableRows);
+    this.optionsViewport.setVisibleLimit(visibleLimit, total);
+    this.optionsViewport.moveTo(this.selectedIndex, total);
+    const viewport = this.optionsViewport.window(total);
+    const renderedRows = this.options.options
+      .slice(viewport.start, viewport.end)
+      .map((option, offset) =>
+        truncateToWidth(this.renderOption(option, viewport.start + offset, selectionColor), width),
+      );
+
+    return {
+      paged: true,
+      lines: [
+        ...(showIndicators && viewport.hiddenBefore > 0
+          ? [renderOverflowIndicator(viewport.hiddenBefore, "above", "options")]
+          : []),
+        ...renderedRows,
+        ...(showIndicators && viewport.hiddenAfter > 0
+          ? [renderOverflowIndicator(viewport.hiddenAfter, "below", "options")]
+          : []),
+      ],
+    };
   }
 
   private renderOption(

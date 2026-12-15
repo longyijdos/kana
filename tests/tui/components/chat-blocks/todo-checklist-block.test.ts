@@ -64,6 +64,10 @@ describe("TodoChecklistBlock", () => {
     expect(block.render(80, 1).map(stripAnsi)).toEqual([
       "Plan · 1/3 completed · ◉ Implement tool grouping",
     ]);
+    const twoRow = block.render(80, 2).map(stripAnsi);
+    expect(twoRow).toHaveLength(2);
+    expect(twoRow[0]).toContain("Plan · 1/3 completed");
+    expect(twoRow[1]).toContain("◉ Implement tool grouping");
     expect(block.render(80, 3).map(stripAnsi)).toEqual([
       "Plan · 1/3 completed · 1 active",
       "  └ ◉ Implement tool grouping",

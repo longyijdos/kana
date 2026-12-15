@@ -427,6 +427,48 @@ describe("ToolGroupBlock", () => {
     const afterChildInvalidate = group.render(60);
     expect(afterChildInvalidate).not.toBe(afterInvalidate);
   });
+
+  test("keeps row count flat at 4 when a middle parallel tool finishes last", () => {
+    const jobs = Array.from({ length: 6 }, (_, index) => {
+      const block = new ToolCallBlock({
+        type: "tool_call",
+        id: `job-${index + 1}`,
+        name: "job_output",
+        args: { jobId: `j${index + 1}` },
+      });
+      if (index === 2) {
+        block.markExecutionStarted();
+      } else {
+        block.updateResult({ stdout: "ok" }, false, 10);
+      }
+      return block;
+    });
+
+    const group = new ToolGroupBlock(jobs);
+    const whileMiddleRunning = group.render(100).map(stripAnsi);
+    expect(whileMiddleRunning).toHaveLength(4);
+    expect(whileMiddleRunning.some((line) => line.includes("Reading job j3"))).toBe(true);
+
+    jobs[2]!.updateResult({ stdout: "ok" }, false, 12);
+    const afterAllDone = group.render(100).map(stripAnsi);
+    expect(afterAllDone).toHaveLength(4);
+  });
+
+  test("reflects declined delegate_user_task and missing cancel_wake outcomes in summaries", () => {
+    const declined = completed(
+      "delegate_user_task",
+      { task: "Do it" },
+      { status: "declined" },
+      false,
+    );
+    const missing = completed("cancel_wake", { id: "missing" }, { cancelled: false }, false);
+    const group = new ToolGroupBlock([declined, missing]);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Task declined · Do it",
+      "◆ Wake not found · missing",
+    ]);
+  });
 });
 
 let counter = 0;

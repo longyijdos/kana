@@ -1020,6 +1020,142 @@ describe("AgentEventRenderer", () => {
 
     renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
   });
+
+  test("preserves text-before-web-search order even when text arrives without text_delta", () => {
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+      smoothTextStreaming: true,
+    });
+    const base = { ...messageIdentityForTest("assistant"), role: "assistant" as const };
+    const textOnly: AssistantMessage = {
+      ...base,
+      content: [{ type: "text", text: "Checking the docs now." }],
+    };
+    const textAndSearch: AssistantMessage = {
+      ...base,
+      content: [
+        { type: "text", text: "Checking the docs now." },
+        {
+          type: "hosted_tool",
+          id: "ws-1",
+          name: "web_search",
+          status: "completed",
+          action: { type: "search", query: "docs" },
+        },
+      ],
+    };
+
+    renderer.handle({ type: "message_start", message: { ...base, content: [] } });
+    renderer.handle({
+      type: "message_update",
+      message: textOnly,
+      assistantMessageEvent: {
+        type: "text_end",
+        contentIndex: 0,
+        content: "Checking the docs now.",
+        snapshot: textOnly,
+      },
+    });
+    renderer.handle({
+      type: "message_update",
+      message: textAndSearch,
+      assistantMessageEvent: {
+        type: "hosted_tool_start",
+        contentIndex: 1,
+        snapshot: textAndSearch,
+      },
+    });
+    renderer.handle({ type: "message_end", message: { ...textAndSearch, stopReason: "stop" } });
+    renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+
+    const lines = transcript.render(80).map(stripAnsi);
+    expect(lines.indexOf("Checking the docs now.")).toBeGreaterThan(-1);
+    expect(lines.indexOf("◆ Searched the web · docs")).toBeGreaterThan(
+      lines.indexOf("Checking the docs now."),
+    );
+  });
+
+  test("keeps Working paused while a sibling parallel tool is still waiting for approval", () => {
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
+
+    try {
+      renderer.handle({ type: "turn_start", turn: 1 });
+      renderer.prepareForToolInteraction("call-1");
+      renderer.prepareForToolInteraction("call-2");
+
+      // Approving call-1 starts and finishes it while call-2 is still awaiting approval.
+      renderer.finishToolInteraction("call-1");
+      renderer.handle(toolStart("call-1", "read", { path: "src/a.ts" }));
+      renderer.handle(toolEnd("call-1", "read", false));
+
+      now = 5_000;
+      expect(transcript.render(80).map(stripAnsi).at(-1)).toBe("◉ Working");
+
+      // Approving call-2 clears the last pending approval and resumes Working.
+      renderer.finishToolInteraction("call-2");
+      renderer.handle(toolStart("call-2", "read", { path: "src/b.ts" }));
+      renderer.handle(toolEnd("call-2", "read", false));
+      now = 5_200;
+      renderer.handle({ type: "agent_end", reason: "stop", messages: [] });
+
+      expect(transcript.render(80).map(stripAnsi).at(-1)).toBe("Worked for <1s");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("allows smooth text streaming to unfold after normal stop without flushing immediately", async () => {
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+      smoothTextStreaming: true,
+    });
+    const fullText = "A".repeat(120);
+    const message: AssistantMessage = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "text", text: fullText }],
+    };
+
+    renderer.handle({ type: "message_start", message: { ...message, content: [] } });
+    renderer.handle({
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "text_delta",
+        contentIndex: 0,
+        delta: fullText,
+        snapshot: message,
+      },
+    });
+    renderer.handle({ type: "message_end", message: { ...message, stopReason: "stop" } });
+    renderer.handle({ type: "agent_end", reason: "stop", messages: [message] });
+    renderer.finishRun(false);
+
+    const immediate = stripAnsi(transcript.render(200).join("\n"));
+    expect(immediate).not.toContain(fullText);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const mid = stripAnsi(transcript.render(200).join("\n"));
+    expect(mid.length).toBeGreaterThan(immediate.length);
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (stripAnsi(transcript.render(200).join("\n")).includes(fullText)) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(stripAnsi(transcript.render(200).join("\n"))).toContain(fullText);
+  });
 });
 
 function toolStart(toolCallId: string, toolName: string, args: unknown = {}) {

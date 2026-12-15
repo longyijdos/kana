@@ -1,7 +1,6 @@
 import { formatError } from "@/utils";
 import { ActivityBlock, TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 
 export type McpLoadResult = {
   status?: string;
@@ -212,7 +211,7 @@ export class McpLifecycleController {
       this.options.transcript.removeChild(block);
     }
     for (const warning of result.warnings ?? []) {
-      this.options.transcript.addChild(new TextBlock(warning, { color: tuiTheme.error }));
+      this.options.transcript.addChild(new TextBlock(warning, { color: "error" }));
     }
   }
 }

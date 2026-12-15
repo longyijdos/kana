@@ -44,9 +44,10 @@ export class StreamingTextPresenter {
     this.publish(false);
   }
 
-  update(message: AssistantMessage, animateText: boolean): void {
+  update(message: AssistantMessage, animateText: boolean, immediate = false): void {
     this.setTarget(message);
-    if (this.options.smoothTextStreaming === false) {
+    if (immediate || this.options.smoothTextStreaming === false) {
+      this.clearTimer();
       this.revealAllText();
       this.publish(false);
       return;

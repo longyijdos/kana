@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ActivityBlock, ToolGroupBlock } from "../../../src/tui/components";
+import { ActivityBlock, TextBlock, ToolGroupBlock, Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import { ANIMATION_FRAME_INTERVAL_MS, Tui } from "../../../src/tui/runtime";
 import { VirtualTerminal } from "./virtual-terminal";
@@ -66,6 +66,42 @@ describe("Tui shared animation clock", () => {
     now += 350;
     await wait(ANIMATION_FRAME_INTERVAL_MS + 35);
     expect(terminal.writes.length).toBe(writesAfterPause);
+
+    tui.stop();
+  });
+
+  test("freezes off-screen animated rows so animation frames never trigger full redraws or clear scrollback", async () => {
+    const terminal = new VirtualTerminal({ columns: 80, rows: 12 });
+    let now = 1_000;
+    const tui = new Tui(terminal, () => now);
+    const transcript = new Transcript();
+    const offscreenActivity = new ActivityBlock("Authorizing MCP server docs…", {
+      bodyLines: ["Open https://example.com/oauth/authorize?code=very-long-token"],
+    });
+    transcript.addChild(offscreenActivity);
+    for (let index = 0; index < 15; index += 1) {
+      transcript.addChild(new TextBlock(`History line ${index + 1}`));
+    }
+    tui.addChild(transcript);
+
+    tui.start();
+    await Promise.resolve();
+    const writesAfterFirstPaint = terminal.writes.length;
+
+    for (let frame = 0; frame < 4; frame += 1) {
+      now += 200;
+      await wait(ANIMATION_FRAME_INTERVAL_MS + 25);
+    }
+
+    const animationWrites = terminal.writes.slice(writesAfterFirstPaint);
+    expect(animationWrites.some((write) => write.includes("\x1b[2J"))).toBe(false);
+    expect(animationWrites.some((write) => write.includes("\x1b[3J"))).toBe(false);
+
+    // Real off-screen state changes still redraw when settled.
+    offscreenActivity.setSettled("Authorized MCP server docs.");
+    tui.requestRender();
+    await wait(30);
+    expect(terminal.writes.length).toBeGreaterThan(writesAfterFirstPaint);
 
     tui.stop();
   });

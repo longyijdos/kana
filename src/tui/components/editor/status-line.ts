@@ -17,6 +17,7 @@ export type StatusLineState = {
   approvalMode?: KanaToolApprovalMode;
   goalProgress?: StatusLineGoalProgress;
   gitBranch?: string;
+  cwd?: string;
 };
 
 export function renderStatusLine(
@@ -28,7 +29,7 @@ export function renderStatusLine(
   const fullLeft = buildLeftSegment(model, state, separator, "full");
   const compactLeft = buildLeftSegment(model, state, separator, "compact");
   const minimalLeft = buildLeftSegment(model, state, separator, "minimal");
-  const cwdRight = color(formatCwd(process.cwd()), tuiTheme.textMuted);
+  const cwdRight = color(formatCwd(state.cwd ?? process.cwd()), tuiTheme.textMuted);
   const branchText = sanitizeBranch(state.gitBranch);
   const fullRight = branchText
     ? `${cwdRight} ${color(`(${branchText})`, tuiTheme.textSecondary)}`

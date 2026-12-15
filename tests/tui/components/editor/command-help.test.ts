@@ -22,7 +22,6 @@ describe("prompt command help", () => {
       "task",
       "tools",
       "image",
-      "theme",
       "usage",
     ]);
 
@@ -40,6 +39,7 @@ describe("prompt command help", () => {
       "goal",
       "approval",
       "model",
+      "theme",
       "memory",
       "compact",
     ]);

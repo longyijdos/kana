@@ -1,7 +1,6 @@
 import { formatError } from "@/utils";
 import { type Editor, TextBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
-import { tuiTheme } from "../theme";
 import type { AppLayout } from "./app-layout";
 
 const DEFAULT_NOTICE_DURATION_MS = 4_500;
@@ -22,7 +21,7 @@ export class InteractionErrorReporter {
   showRunError(error: unknown): void {
     this.options.transcript.addChild(
       new TextBlock(formatError(error), {
-        color: tuiTheme.error,
+        color: "error",
       }),
     );
   }

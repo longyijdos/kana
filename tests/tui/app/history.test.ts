@@ -550,6 +550,118 @@ describe("tui history transcript", () => {
       "◆ Read job job-1",
     ]);
   });
+
+  test("uses turn_start and turn_end boundaries to distinguish idle wakeups from mid-run background completions", () => {
+    const transcript = new Transcript();
+    const toolCallMsg: Message = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "tool_call", id: "call-1", name: "read", args: { path: "src/a.ts" } }],
+    };
+    const toolResultMsg: Message = {
+      ...messageIdentityForTest("tool"),
+      role: "tool",
+      toolCallId: "call-1",
+      toolName: "read",
+      content: "a",
+      result: { path: "src/a.ts", content: "a" },
+      isError: false,
+    };
+    const wakeMsg: Message = {
+      ...createMessageIdentity({ kind: "job_completion", jobId: "job-wake" }),
+      role: "user",
+      content: "[Background Job completion]\nJob job-wake reached exited.\nUse job_output to read.",
+    };
+    const replyBeforeMidNotice: Message = {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      content: [{ type: "text", text: "Checking result." }],
+    };
+    const midRunSubagent: Message = {
+      ...createMessageIdentity({ kind: "subagent_completion", agentId: "sub-mid" }),
+      role: "user",
+      content: "[Subagent completion]\nSubagent sub-mid reached completed.",
+    };
+
+    const timeline: KanaSessionTimelineEntry[] = [
+      {
+        type: "turn_start",
+        id: "t1-start",
+        parentId: null,
+        timestamp: "2026-07-24T00:00:00.000Z",
+        turnId: "t1",
+        kind: "agent",
+      },
+      {
+        type: "message",
+        id: "m1",
+        parentId: "t1-start",
+        timestamp: "2026-07-24T00:00:00.000Z",
+        message: toolCallMsg,
+      },
+      {
+        type: "message",
+        id: "m2",
+        parentId: "m1",
+        timestamp: "2026-07-24T00:00:00.000Z",
+        message: toolResultMsg,
+      },
+      {
+        type: "turn_end",
+        id: "t1-end",
+        parentId: "m2",
+        timestamp: "2026-07-24T00:00:01.000Z",
+        turnId: "t1",
+        outcome: "stop",
+      },
+      {
+        type: "turn_start",
+        id: "t2-start",
+        parentId: "t1-end",
+        timestamp: "2026-07-24T00:00:02.000Z",
+        turnId: "t2",
+        kind: "agent",
+      },
+      {
+        type: "message",
+        id: "m3",
+        parentId: "t2-start",
+        timestamp: "2026-07-24T00:00:02.000Z",
+        message: wakeMsg,
+      },
+      {
+        type: "message",
+        id: "m4",
+        parentId: "m3",
+        timestamp: "2026-07-24T00:00:03.000Z",
+        message: replyBeforeMidNotice,
+      },
+      {
+        type: "message",
+        id: "m5",
+        parentId: "m4",
+        timestamp: "2026-07-24T00:00:04.000Z",
+        message: midRunSubagent,
+      },
+      {
+        type: "turn_end",
+        id: "t2-end",
+        parentId: "m5",
+        timestamp: "2026-07-24T00:00:05.000Z",
+        turnId: "t2",
+        outcome: "stop",
+      },
+    ];
+
+    addHistoryTimelineToTranscript(transcript, timeline);
+    expect(transcript.render(100).map(stripAnsi)).toEqual([
+      "◆ Read src/a.ts",
+      "",
+      "Job job-wake reached exited.",
+      "",
+      "Checking result.",
+    ]);
+  });
 });
 
 function timelineFromMessages(messages: Message[]): KanaSessionTimelineEntry[] {

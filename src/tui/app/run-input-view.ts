@@ -2,7 +2,6 @@ import type { UserMessage } from "@/core";
 import type { ConversationRunSource } from "@/kana";
 import { TextBlock, UserMessageBlock } from "../components";
 import type { Component } from "../runtime";
-import { tuiTheme } from "../theme";
 import { formatUserMessage } from "./history";
 
 // The transcript entry that announces a run, or undefined when the source has
@@ -30,5 +29,5 @@ export function createRunInputView(
 }
 
 function muted(text: string): TextBlock {
-  return new TextBlock(text, { color: tuiTheme.textMuted });
+  return new TextBlock(text, { color: "textMuted" });
 }

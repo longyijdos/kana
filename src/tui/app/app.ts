@@ -25,7 +25,7 @@ import {
 } from "../components";
 import type { Terminal } from "../runtime";
 import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
-import { activeTuiThemeName, applyTuiTheme, tuiTheme } from "../theme";
+import { activeTuiThemeName, applyTuiTheme } from "../theme";
 import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
 import { renderTodoState } from "../tools";
 import { createContextUsageSnapshot } from "../utils/context-usage";
@@ -74,7 +74,7 @@ export class KanaTuiApp {
   private readonly tui: Tui;
   private readonly transcript = new Transcript();
   private readonly editor: Editor;
-  private readonly shutdownStatus = new TextBlock("", { color: tuiTheme.textMuted });
+  private readonly shutdownStatus = new TextBlock("", { color: "textMuted" });
   private readonly layout: AppLayout;
   private readonly bottomArea: BottomAreaController;
   private readonly agentEvents: AgentEventRenderer;
@@ -563,7 +563,7 @@ export class KanaTuiApp {
     if (this.options.launch.mode === "clean") {
       this.transcript.addChild(
         new TextBlock("Clean mode · temporary session; customizations and saving are disabled.", {
-          color: tuiTheme.textMuted,
+          color: "textMuted",
         }),
       );
     }
@@ -963,7 +963,7 @@ export class KanaTuiApp {
         if (!this.contextCompact.handleError(formatError(event.error))) {
           this.showRunError(event.error);
         }
-        this.finishConversationRun();
+        this.finishConversationRun(true);
         break;
 
       case "session_changed":
@@ -995,7 +995,7 @@ export class KanaTuiApp {
         if (event.change === "round_limit") {
           this.transcript.addChild(
             new TextBlock(`Goal stopped · reached the ${event.goal.maxRounds}-round limit.`, {
-              color: tuiTheme.textMuted,
+              color: "textMuted",
             }),
           );
         }
@@ -1004,8 +1004,8 @@ export class KanaTuiApp {
     }
   }
 
-  private finishConversationRun(): void {
-    this.agentEvents.finishRun();
+  private finishConversationRun(flushText = false): void {
+    this.agentEvents.finishRun(flushText);
     this.status.finishRun(true);
     this.syncGoalStatus();
     this.refreshWorkspaceStatus();
@@ -1133,13 +1133,21 @@ export class KanaTuiApp {
     this.conversation.notifyCanStartQueuedRun();
   }
 
-  private showToolApprovalPrompt(
+  private async showToolApprovalPrompt(
     toolCall: ToolCallContent,
     signal: AbortSignal | undefined,
     agent: ConversationAgentIdentity,
   ): Promise<BeforeToolExecutionResult> {
-    if (agent.kind === "main") this.agentEvents.prepareForToolInteraction();
-    return this.toolApproval.request(toolCall, signal, agent);
+    if (agent.kind === "main") {
+      this.agentEvents.prepareForToolInteraction(toolCall.id);
+    }
+    try {
+      return await this.toolApproval.request(toolCall, signal, agent);
+    } finally {
+      if (agent.kind === "main") {
+        this.agentEvents.finishToolInteraction(toolCall.id);
+      }
+    }
   }
 
   private forActiveSession<T>(

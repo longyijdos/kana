@@ -7,7 +7,6 @@ import {
   TextBlock,
   type Transcript,
 } from "../../components";
-import { tuiTheme } from "../../theme";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type SessionOverlayControllerOptions = {
@@ -117,7 +116,7 @@ export class SessionOverlayController {
           ? `Deleted session ${session.title || session.id}.`
           : `Session not found: ${session.id}`,
         {
-          color: deleted ? tuiTheme.textMuted : tuiTheme.error,
+          color: deleted ? "textMuted" : "error",
         },
       ),
     );

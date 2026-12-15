@@ -151,4 +151,29 @@ describe("choice prompt", () => {
 
     expect(cancelled).toBe(true);
   });
+
+  test("pages long option lists within availableHeight while keeping the selected option visible", () => {
+    const options = Array.from({ length: 13 }, (_, index) => ({
+      value: `theme-${index + 1}`,
+      label: `theme-${index + 1}`,
+    }));
+    const prompt = new ChoicePrompt({
+      title: "Select theme",
+      options,
+      defaultValue: "theme-1",
+      onSelect: () => {},
+      onCancel: () => {},
+    });
+
+    const firstPage = prompt.render(40, 6).map(stripAnsi);
+    expect(firstPage.length).toBeLessThanOrEqual(6);
+    expect(firstPage).toContain("› theme-1");
+    expect(firstPage.some((line) => line.includes("options below"))).toBe(true);
+
+    prompt.handleInput("\x1b[C");
+    const nextPage = prompt.render(40, 6).map(stripAnsi);
+    expect(nextPage.length).toBeLessThanOrEqual(6);
+    expect(nextPage.some((line) => line.startsWith("› "))).toBe(true);
+    expect(nextPage).not.toContain("› theme-1");
+  });
 });

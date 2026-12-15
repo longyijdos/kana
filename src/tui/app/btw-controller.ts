@@ -103,11 +103,7 @@ export class BtwController {
                 : color("No answer.", tuiTheme.textMuted),
             ];
         if (slot.error) {
-          return [
-            ...lines,
-            "",
-            ...new TextBlock(slot.error, { color: tuiTheme.error }).render(width),
-          ];
+          return [...lines, "", ...new TextBlock(slot.error, { color: "error" }).render(width)];
         }
         return lines;
       },

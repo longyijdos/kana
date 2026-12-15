@@ -390,10 +390,8 @@ describe("session-scoped agents", () => {
       estimatedContextTokens: 25_000,
     });
 
-    await waitFor(() =>
-      stripAnsi(internal.layout.render(100).join("\n")).includes("25k/100k (25%)"),
-    );
-    expect(stripAnsi(internal.layout.render(100).join("\n"))).not.toContain("90k/100k (90%)");
+    await waitFor(() => stripAnsi(internal.layout.render(100).join("\n")).includes("25%"));
+    expect(stripAnsi(internal.layout.render(100).join("\n"))).not.toContain("90%");
 
     calls[0]?.end({ type: "agent_end", reason: "stop", messages: [message] });
     await prompt;

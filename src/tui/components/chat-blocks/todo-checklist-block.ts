@@ -68,9 +68,23 @@ function renderChecklist(
     return [renderSingleLineSummary(items, counts.completed, width)];
   }
 
+  const bodyBudget = availableHeight === undefined ? undefined : Math.max(1, availableHeight - 1);
+  const needsOverflowRow =
+    bodyBudget === undefined
+      ? items.length > MAX_VISIBLE_ITEMS
+      : bodyBudget >= 2 && items.length > Math.min(MAX_VISIBLE_ITEMS, bodyBudget);
+  const maxRows =
+    bodyBudget === undefined
+      ? MAX_VISIBLE_ITEMS
+      : needsOverflowRow
+        ? Math.min(MAX_VISIBLE_ITEMS, Math.max(1, bodyBudget - 1))
+        : Math.min(MAX_VISIBLE_ITEMS, bodyBudget);
+  const { visible, hiddenCount } = selectVisibleWindow(items, maxRows);
+  const showOverflowRow = hiddenCount > 0 && (bodyBudget === undefined || bodyBudget >= 2);
   const metaParts = [
     `${counts.completed}/${items.length} completed`,
     counts.in_progress > 0 ? `${counts.in_progress} active` : undefined,
+    hiddenCount > 0 && !showOverflowRow ? `+${hiddenCount} more · /todo` : undefined,
   ].filter((part): part is string => part !== undefined);
 
   const lines = [
@@ -79,12 +93,6 @@ function renderChecklist(
       width,
     ),
   ];
-
-  const maxRows =
-    availableHeight === undefined
-      ? MAX_VISIBLE_ITEMS
-      : Math.min(MAX_VISIBLE_ITEMS, Math.max(1, availableHeight - 1));
-  const { visible, hiddenCount } = selectVisibleWindow(items, maxRows);
   const firstGutter = "  └ ";
   const nextGutter = "    ";
   const textBudget = Math.max(1, width - visibleWidth(firstGutter) - 2);
@@ -95,7 +103,7 @@ function renderChecklist(
     lines.push(truncateToWidth(`${gutter}${renderItem(item.status, label)}`, width));
   }
 
-  if (hiddenCount > 0) {
+  if (showOverflowRow) {
     lines.push(
       truncateToWidth(
         `${nextGutter}${color(`… ${hiddenCount} more${META_SEPARATOR}/todo`, tuiTheme.textMuted)}`,
