@@ -1,5 +1,5 @@
 import type { MemoryConsolidationActivity } from "@/kana";
-import { color, stripTerminalControlSequences, truncateToWidth } from "../../render";
+import { color, singleLine, stripTerminalControlSequences, truncateToWidth } from "../../render";
 import { tuiTheme } from "../../theme";
 import type { TodoChecklistBlock } from "../chat-blocks/todo-checklist-block";
 import { META_SEPARATOR, renderStripHeader } from "../chrome";
@@ -25,6 +25,11 @@ export type EditorBackgroundActivityItem = {
 export type EditorUserTaskItem = {
   id: string;
   label: string;
+};
+
+export type EditorNotice = {
+  readonly text: string;
+  readonly tone: "error" | "muted";
 };
 
 export type EditorInputPreviews = {
@@ -127,6 +132,12 @@ export function renderInputPreviews(
     ),
   );
   return lines;
+}
+
+export function renderEditorNotice(notice: EditorNotice, width: number): string {
+  const safe = singleLine(stripTerminalControlSequences(notice.text));
+  const tone = notice.tone === "error" ? tuiTheme.error : tuiTheme.textMuted;
+  return truncateToWidth(color(safe, tone), width);
 }
 
 export function renderMemoryActivity(activity: readonly MemoryConsolidationActivity[]): string {

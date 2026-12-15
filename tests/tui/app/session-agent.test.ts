@@ -169,12 +169,20 @@ describe("session-scoped agents", () => {
     };
 
     app.start();
+    const renderLayout = () => stripAnsi(internal.layout.render(120).join("\n"));
+
     internal.handleCommand({ name: "skills", arguments: "", raw: "/skills" });
+    expect(renderLayout()).toContain("Skills are unavailable in clean mode.");
     internal.handleCommand({ name: "mcp", arguments: "", raw: "/mcp" });
+    expect(renderLayout()).toContain("MCP management is unavailable in clean mode.");
     internal.handleCommand({ name: "memory", arguments: "", raw: "/memory" });
+    expect(renderLayout()).toContain("Memory is unavailable in clean mode.");
     internal.handleCommand({ name: "agents", arguments: "", raw: "/agents" });
+    expect(renderLayout()).toContain("Subagents are unavailable in clean mode.");
     internal.handleCommand({ name: "fork", arguments: "Try another path.", raw: "/fork" });
+    expect(renderLayout()).toContain("Forking sessions is unavailable in clean mode.");
     internal.handleCommand({ name: "resume", arguments: "saved-session", raw: "/resume" });
+    expect(renderLayout().match(/Saved sessions are unavailable in clean mode\./g)).toHaveLength(1);
 
     const transcript = renderTranscript(internal.transcript);
     expect(mcpStartCount).toBe(0);
@@ -182,13 +190,7 @@ describe("session-scoped agents", () => {
     expect(transcript).toContain(
       "Clean mode · temporary session; customizations and saving are disabled.",
     );
-    expect(transcript).toContain("Skills are unavailable in clean mode.");
-    expect(transcript).toContain("MCP management is unavailable in clean mode.");
-    expect(transcript).toContain("Memory is unavailable in clean mode.");
-    expect(transcript).toContain("Subagents are unavailable in clean mode.");
-    expect(transcript).toContain("Forking sessions is unavailable in clean mode.");
-    expect(transcript.match(/Saved sessions are unavailable in clean mode\./g)).toHaveLength(1);
-    expect(stripAnsi(internal.layout.render(120).join("\n"))).toContain("clean");
+    expect(renderLayout()).toContain("clean");
   });
 
   test("holds due wakes while the schedule manager is open and drains them on close", async () => {

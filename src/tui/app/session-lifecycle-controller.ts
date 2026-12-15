@@ -140,15 +140,16 @@ export class SessionLifecycleController {
     try {
       session = await this.options.conversation.resumeSession(sessionId);
     } catch (error) {
-      this.options.showError(error);
       // Without a current session the editor would chat in an unsaved runtime;
       // keep the user choosing until a resume succeeds or the picker exits.
       if (this.options.conversation.sessionId === undefined) {
         this.overlay.openResume();
+        this.options.showError(error);
         return;
       }
       this.overlay.close();
       this.options.bottomArea.showFallback();
+      this.options.showError(error);
       return;
     }
 

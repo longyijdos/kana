@@ -195,6 +195,9 @@ export class KanaTuiApp {
     });
     this.errors = new InteractionErrorReporter({
       transcript: this.transcript,
+      editor: this.editor,
+      tui: this.tui,
+      isEditorVisible: () => this.bottomArea.isShowing(this.editor),
     });
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
@@ -700,6 +703,7 @@ export class KanaTuiApp {
     this.mcpServerManager?.close();
     this.backgroundActivity.unbind();
     this.memoryActivity.unbind();
+    this.errors.dispose();
     this.unsubscribeConversationEvents();
     this.showShutdownStatus("Shutting down Kana...");
     const resumeSessionId = this.options.conversation.getResumeSessionId();
@@ -1011,20 +1015,14 @@ export class KanaTuiApp {
     this.toolApproval.setTemporaryMode(mode);
     const currentMode = this.toolApproval.mode;
 
-    this.transcript.addChild(
-      new TextBlock(
-        `Tool approval mode for this session: ${formatToolApprovalMode(currentMode)}.`,
-        {
-          color: tuiTheme.textMuted,
-        },
-      ),
+    this.errors.showNotice(
+      `Tool approval mode for this session: ${formatToolApprovalMode(currentMode)}.`,
     );
     this.getLogger().info("tui.tool_approval_mode_changed", {
       previousMode,
       mode: currentMode,
       scope: "session",
     });
-    this.tui.requestRender();
   }
 
   private showRunError(error: unknown): void {
@@ -1156,11 +1154,8 @@ export class KanaTuiApp {
       const theme = (this.options.ui.theme?.load ?? loadTuiTheme)(name);
       this.options.ui.theme?.save?.(theme.name);
       applyTuiTheme(theme);
-      this.transcript.addChild(
-        new TextBlock(`Switched theme to ${theme.name}.`, { color: tuiTheme.textMuted }),
-      );
       this.layout.invalidate();
-      this.tui.requestRender();
+      this.errors.showNotice(`Switched theme to ${theme.name}.`);
       this.getLogger().info("tui.theme_switched", {
         name: theme.name,
         source: theme.source,

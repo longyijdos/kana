@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { MemoryConsolidationEvent } from "@/kana";
 import { KanaTuiApp } from "../../../src/tui/app/app";
 import { InteractionErrorReporter } from "../../../src/tui/app/interaction-error-reporter";
-import { Transcript } from "../../../src/tui/components";
+import { Editor, Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
+import type { Tui } from "../../../src/tui/runtime";
 import {
   createTerminalStub as createTerminal,
   createTuiAgentStub,
@@ -11,19 +12,43 @@ import {
 } from "./app-fixture";
 
 describe("interaction error reporting", () => {
-  test("appends interaction and run errors directly to the transcript", () => {
+  test("routes interaction errors to the ephemeral editor notice and run errors to the transcript", async () => {
     const transcript = new Transcript();
-    const reporter = new InteractionErrorReporter({ transcript });
+    const editor = new Editor();
+    let renderCount = 0;
+    const reporter = new InteractionErrorReporter({
+      transcript,
+      editor,
+      tui: {
+        requestRender: () => {
+          renderCount += 1;
+        },
+      } as unknown as Tui,
+      noticeDurationMs: 20,
+    });
 
     reporter.showInteractionError(new Error("Usage: /fork <prompt>"));
     reporter.showRunError(new Error("runtime failure"));
 
-    const rendered = stripAnsi(transcript.render(120).join("\n"));
-    expect(rendered).toContain("Usage: /fork <prompt>");
-    expect(rendered).toContain("runtime failure");
+    const renderedTranscript = stripAnsi(transcript.render(120).join("\n"));
+    const renderedEditor = stripAnsi(editor.render(120).join("\n"));
+    expect(renderedTranscript).not.toContain("Usage: /fork <prompt>");
+    expect(renderedTranscript).toContain("runtime failure");
+    expect(renderedEditor).toContain("Usage: /fork <prompt>");
+    expect(renderCount).toBe(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stripAnsi(editor.render(120).join("\n"))).not.toContain("Usage: /fork <prompt>");
+    expect(renderCount).toBe(2);
+
+    reporter.showNotice("Switched theme to kana-moss.");
+    expect(stripAnsi(editor.render(120).join("\n"))).toContain("Switched theme to kana-moss.");
+    editor.handleInput("a");
+    expect(stripAnsi(editor.render(120).join("\n"))).not.toContain("Switched theme to kana-moss.");
+    reporter.dispose();
   });
 
-  test("adds background memory failures through the interaction error path", async () => {
+  test("shows background memory failures in the editor notice without polluting the transcript", async () => {
     let publish!: (event: MemoryConsolidationEvent) => void;
     const options = createTuiAppOptions();
     options.memory.activity = {
@@ -38,35 +63,44 @@ describe("interaction error reporting", () => {
     app.start();
     publish({ type: "failed", scope: "global", error: "Provider unavailable" });
 
-    expect(renderTranscript(internal)).toContain(
+    expect(renderEditor(internal)).toContain(
       "Memory consolidation failed · global · Provider unavailable",
     );
+    expect(renderTranscript(internal)).not.toContain("Memory consolidation failed");
     await app.stop();
   });
 
-  test("reports clean-mode command unavailability in the transcript", () => {
-    const internal = createStartedApp({ mode: "clean" });
+  test("reports clean-mode command unavailability in the editor notice", async () => {
+    const { app, internal } = createStartedApp({ mode: "clean" });
 
     internal.handleCommand({ name: "skills", arguments: "", raw: "/skills" });
 
-    expect(renderTranscript(internal)).toContain("Skills are unavailable in clean mode.");
+    expect(renderEditor(internal)).toContain("Skills are unavailable in clean mode.");
+    expect(renderTranscript(internal)).not.toContain("Skills are unavailable in clean mode.");
+    await app.stop();
   });
 
-  test("reports slash command usage errors in the transcript", () => {
-    const internal = createStartedApp();
+  test("reports slash command usage errors in the editor notice", async () => {
+    const { app, internal } = createStartedApp();
 
     internal.handleCommand({ name: "fork", arguments: "", raw: "/fork" });
 
-    expect(renderTranscript(internal)).toContain("Usage: /fork <prompt>");
+    expect(renderEditor(internal)).toContain("Usage: /fork <prompt>");
+    expect(renderTranscript(internal)).not.toContain("Usage: /fork <prompt>");
+    await app.stop();
   });
 });
 
 type AppInternals = {
   transcript: { render: (width: number) => string[] };
+  editor: { render: (width: number) => string[] };
   handleCommand: (command: { name: "skills" | "fork"; arguments: string; raw: string }) => void;
 };
 
-function createStartedApp(launch: { mode?: "clean" } = {}): AppInternals {
+function createStartedApp(launch: { mode?: "clean" } = {}): {
+  app: KanaTuiApp;
+  internal: AppInternals;
+} {
   const options = createTuiAppOptions();
   const app = new KanaTuiApp(() => createTuiAgentStub(), createTerminal(), {
     ...options,
@@ -75,9 +109,13 @@ function createStartedApp(launch: { mode?: "clean" } = {}): AppInternals {
 
   app.start();
 
-  return app as unknown as AppInternals;
+  return { app, internal: app as unknown as AppInternals };
 }
 
 function renderTranscript(internal: AppInternals): string {
   return stripAnsi(internal.transcript.render(120).join("\n"));
+}
+
+function renderEditor(internal: AppInternals): string {
+  return stripAnsi(internal.editor.render(120).join("\n"));
 }

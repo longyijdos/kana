@@ -2,15 +2,9 @@ import type { Component } from "../../runtime";
 
 export class Transcript implements Component {
   readonly children: Component[] = [];
-  private onChildAdded?: (child: Component) => void;
-
-  setOnChildAdded(listener: ((child: Component) => void) | undefined): void {
-    this.onChildAdded = listener;
-  }
 
   addChild(component: Component): void {
     this.children.push(component);
-    this.onChildAdded?.(component);
   }
 
   removeChild(component: Component): void {

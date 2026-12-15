@@ -63,10 +63,12 @@ import { createInputLayout, findInputCursorLine } from "./input-layout";
 import {
   type EditorBackgroundActivityItem,
   type EditorInputPreviews,
+  type EditorNotice,
   type EditorQueuedInput,
   type EditorScheduledInputSummary,
   type EditorUserTaskItem,
   hasInputPreviews,
+  renderEditorNotice,
   renderInputPreviews,
   renderMemoryActivity,
 } from "./previews";
@@ -147,6 +149,7 @@ export class Editor implements Component {
     pendingUserTasks: [],
   };
   private memoryActivity: MemoryConsolidationActivity[] = [];
+  private notice?: EditorNotice;
   private images: UserImage[] = [];
   // Keep the selected tip stable between submissions so terminal redraws do not make it flicker.
   private placeholder = createRandomPromptPlaceholder();
@@ -257,6 +260,14 @@ export class Editor implements Component {
     this.hasTodoItems = items.some((item) => item.status !== "completed");
   }
 
+  setNotice(notice: EditorNotice | undefined): void {
+    this.notice = notice;
+  }
+
+  clearNotice(): void {
+    this.notice = undefined;
+  }
+
   invalidate(): void {
     this.todoChecklist.invalidate();
   }
@@ -269,12 +280,21 @@ export class Editor implements Component {
     const showPalette = !this.loading && paletteState.showPalette;
     const showStatus = !showPalette && (availableHeight === undefined || availableHeight >= 4);
     const imageRows = this.images.length > 0 ? 1 : 0;
+    const showNotice =
+      showStatus &&
+      this.notice !== undefined &&
+      (availableHeight === undefined || availableHeight >= 4 + imageRows);
     const showMemory =
       showStatus &&
       this.memoryActivity.length > 0 &&
-      (availableHeight === undefined || availableHeight >= 4 + imageRows);
+      (availableHeight === undefined || availableHeight >= 4 + imageRows + (showNotice ? 1 : 0));
     const inputReservedRows =
-      1 + imageRows + (showStatus ? 1 : 0) + (showPalette ? 3 : 0) + (showMemory ? 1 : 0);
+      1 +
+      imageRows +
+      (showStatus ? 1 : 0) +
+      (showPalette ? 3 : 0) +
+      (showNotice ? 1 : 0) +
+      (showMemory ? 1 : 0);
     const maximumInputLines = visibleLimitForHeight(
       MAX_INPUT_LINES,
       availableHeight,
@@ -331,6 +351,10 @@ export class Editor implements Component {
       lines.push(renderStatusLine(width, this.model, this.statusState));
     }
 
+    if (showNotice && this.notice) {
+      lines.push(renderEditorNotice(this.notice, width));
+    }
+
     if (showMemory) {
       lines.push(renderMemoryActivity(this.memoryActivity));
     }
@@ -347,6 +371,7 @@ export class Editor implements Component {
   }
 
   handleInput(data: string): void {
+    this.notice = undefined;
     const paste = this.bracketedPaste.consume(data);
 
     if (paste !== undefined) {
