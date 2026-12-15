@@ -38,6 +38,8 @@ export function isRetryableResponsesStreamError(error: unknown): error is Respon
 export type ResponsesStreamProcessorOptions = {
   provider: string;
   providerLabel: string;
+  // Called once when the first output item or terminal completion begins.
+  onOutputStarted?: () => void;
   // Provider adapters may remove transport-only metadata from the semantic
   // action while the processor still preserves the raw item for replay.
   normalizeHostedToolAction?: (
@@ -152,7 +154,7 @@ export class ResponsesStreamProcessor {
     ) {
       return;
     }
-    this.outputStarted = true;
+    this.markOutputStarted();
     const contentIndex = this.message.add(this.createContent(type, item));
     const pending: PendingItem = { kind: type, contentIndex, item };
     this.stream.push({
@@ -297,8 +299,14 @@ export class ResponsesStreamProcessor {
   }
 
   private finishPending(pending: PendingItem, item: Record<string, unknown>): void {
-    const itemId = readString(item.id);
-    const providerState = { provider: this.options.provider, value: item };
+    const itemId = readString(item.id) ?? readString(pending.item.id);
+    const storedItem =
+      pending.kind === "web_search_call" &&
+      readString(item.id) === undefined &&
+      itemId !== undefined
+        ? { ...item, id: itemId }
+        : item;
+    const providerState = { provider: this.options.provider, value: storedItem };
     const { contentIndex } = pending;
 
     if (pending.kind === "reasoning") {
@@ -416,6 +424,7 @@ export class ResponsesStreamProcessor {
       );
     }
 
+    this.markOutputStarted();
     this.state.usage = readUsage(response.usage);
     this.state.stopReason =
       eventType === "response.incomplete" || status === "incomplete"
@@ -423,6 +432,14 @@ export class ResponsesStreamProcessor {
         : this.message.content.some((content) => content.type === "tool_call")
           ? "toolUse"
           : "stop";
+  }
+
+  private markOutputStarted(): void {
+    if (this.outputStarted) {
+      return;
+    }
+    this.outputStarted = true;
+    this.options.onOutputStarted?.();
   }
 
   private textAt(pending: PendingItem): string {

@@ -34,7 +34,7 @@ export function buildOpenAIResponsesRequest(
     model: config.model,
     ...(context.system ? { instructions: context.system } : {}),
     // Compatible endpoints are not assumed to retain server-side items, so
-    // history replays stored items without IDs and with encrypted reasoning.
+    // history replays stored items statelessly with encrypted reasoning.
     input: toResponsesInput(context.messages, {
       provider: getOpenAIResponsesReplayOwner(config),
       imageInput: context.imageInput === true,

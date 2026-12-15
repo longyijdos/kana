@@ -214,6 +214,7 @@ describe("buildOpenAICodexRequest", () => {
         summary: [{ type: "summary_text", text: "summary" }],
       },
       {
+        id: "web-search-id",
         type: "web_search_call",
         status: "completed",
         action: {

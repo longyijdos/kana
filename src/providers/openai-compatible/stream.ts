@@ -51,6 +51,7 @@ export function applyOpenAICompatibleChunk(
         );
       }
       state.finishReason = choice.finish_reason;
+      settleAssistantReplay(state);
     }
   }
 }
@@ -58,13 +59,22 @@ export function applyOpenAICompatibleChunk(
 export function finishOpenAICompatibleAssistantReplay(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
+  options?: { settledOnly?: boolean },
 ): void {
   const replay = state.assistantReplay;
-  if (!replay || replay.values.size === 0 || message.content.length === 0) {
+  const values = options?.settledOnly ? replay?.settledValues : replay?.values;
+  if (!replay || !values || values.size === 0 || message.content.length === 0) {
     return;
   }
 
-  message.update(0, (carrier) => ({
+  const carrierIndex = options?.settledOnly
+    ? message.content.findIndex((block) => block.type === "text")
+    : 0;
+  if (carrierIndex === -1) {
+    return;
+  }
+
+  message.update(carrierIndex, (carrier) => ({
     ...carrier,
     providerState: {
       provider: replay.provider,
@@ -72,7 +82,7 @@ export function finishOpenAICompatibleAssistantReplay(
         type: OPENAI_COMPATIBLE_ASSISTANT_REPLAY_TYPE,
         model: replay.model,
         baseUrl: replay.baseUrl,
-        fields: Object.fromEntries(replay.values),
+        fields: Object.fromEntries(values),
       },
     },
   }));
@@ -116,6 +126,13 @@ export function getOpenAICompatibleDoneReason(
     case "stop":
     case undefined:
       return "stop";
+  }
+}
+
+function settleAssistantReplay(state: OpenAICompatibleStreamState): void {
+  const replay = state.assistantReplay;
+  if (replay && replay.values.size > 0) {
+    replay.settledValues = new Map(replay.values);
   }
 }
 
@@ -214,6 +231,7 @@ function applyTextDelta(
 
   let contentIndex = findOpenContentIndex(message, state, "text");
   if (contentIndex === -1) {
+    settleAssistantReplay(state);
     contentIndex = message.add({ type: "text", text: "" });
     stream.push({ type: "text_start", contentIndex, snapshot: message.snapshot() });
   }
@@ -234,14 +252,13 @@ function applyToolCallDelta(
 ): void {
   finishOpenAICompatibleContent(stream, message, state);
   const toolCallIndex = delta.index ?? 0;
-  const pending = getPendingToolCall(message, toolCallIndex);
+  const pending = getPendingToolCall(message, state, toolCallIndex);
   message.update<ToolCallContent>(pending.contentIndex, (call) => ({
     ...call,
     id: delta.id || call.id,
     name: call.name + (delta.function?.name ?? ""),
   }));
   if (pending.isNew) {
-    finishToolCallsBeforeIndex(stream, message, state, toolCallIndex);
     stream.push({
       type: "toolcall_start",
       contentIndex: pending.contentIndex,
@@ -317,27 +334,6 @@ function finishContentAtIndex(
   state.endedContentIndexes.add(contentIndex);
 }
 
-function finishToolCallsBeforeIndex(
-  stream: AssistantEventStream,
-  message: AssistantMessageBuilder,
-  state: OpenAICompatibleStreamState,
-  toolCallIndex: number,
-): void {
-  let currentIndex = 0;
-  for (const [contentIndex, content] of message.content.entries()) {
-    if (content.type !== "tool_call") {
-      continue;
-    }
-    if (currentIndex >= toolCallIndex) {
-      return;
-    }
-    if (!state.endedContentIndexes.has(contentIndex)) {
-      finishToolCall(stream, message, state, contentIndex, content);
-    }
-    currentIndex += 1;
-  }
-}
-
 function finishToolCall(
   stream: AssistantEventStream,
   message: AssistantMessageBuilder,
@@ -363,11 +359,12 @@ function finishToolCall(
 
 function getPendingToolCall(
   message: AssistantMessageBuilder,
+  state: OpenAICompatibleStreamState,
   toolCallIndex: number,
 ): PendingOpenAICompatibleToolCall {
-  const existing = message.content.filter((content) => content.type === "tool_call")[toolCallIndex];
-  if (existing !== undefined) {
-    return { contentIndex: message.content.indexOf(existing), isNew: false };
+  const existingContentIndex = state.toolCallContentIndexes.get(toolCallIndex);
+  if (existingContentIndex !== undefined) {
+    return { contentIndex: existingContentIndex, isNew: false };
   }
   const contentIndex = message.add({
     type: "tool_call",
@@ -376,6 +373,7 @@ function getPendingToolCall(
     args: undefined,
     rawArgs: "",
   });
+  state.toolCallContentIndexes.set(toolCallIndex, contentIndex);
   return { contentIndex, isNew: true };
 }
 

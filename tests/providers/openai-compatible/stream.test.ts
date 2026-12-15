@@ -144,6 +144,7 @@ describe("OpenAI-compatible stream parsing", () => {
     const message = createMessage();
     const state: OpenAICompatibleStreamState = {
       endedContentIndexes: new Set<number>(),
+      toolCallContentIndexes: new Map<number, number>(),
       assistantReplay: {
         provider: "custom",
         model: "reasoning-model",
@@ -233,7 +234,95 @@ describe("OpenAI-compatible stream parsing", () => {
     });
   });
 
-  test("ends each ordered tool call when the next one starts", async () => {
+  test("tracks tool calls by provider index including non-zero starting indexes", async () => {
+    const stream = new AssistantEventStream();
+    const eventsPromise = collectEvents(stream);
+    const message = createMessage();
+    const state = createState();
+
+    applyOpenAICompatibleChunk(stream, message, state, {
+      choices: [{ delta: { reasoning_content: "checking files" } }],
+    });
+    applyOpenAICompatibleChunk(stream, message, state, {
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 2,
+                id: "call_2",
+                function: { name: "read", arguments: '{"path":"a' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    applyOpenAICompatibleChunk(stream, message, state, {
+      choices: [
+        {
+          delta: { tool_calls: [{ index: 2, function: { arguments: '.ts"}' } }] },
+        },
+      ],
+    });
+    applyOpenAICompatibleChunk(stream, message, state, {
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 5,
+                id: "call_5",
+                function: { name: "write", arguments: '{"path":"b.ts"}' },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
+        },
+      ],
+    });
+    finishOpenAICompatibleContent(stream, message, state);
+    finishOpenAICompatibleToolCalls(stream, message, state);
+    stream.end({
+      type: "done",
+      reason: getOpenAICompatibleDoneReason(state.finishReason),
+      message: message.snapshot(),
+    });
+
+    const events = await eventsPromise;
+    expect(events.map((event) => event.type)).toEqual([
+      "thinking_start",
+      "thinking_delta",
+      "thinking_end",
+      "toolcall_start",
+      "toolcall_delta",
+      "toolcall_delta",
+      "toolcall_start",
+      "toolcall_delta",
+      "toolcall_end",
+      "toolcall_end",
+      "done",
+    ]);
+    expect(message.content).toEqual([
+      { type: "thinking", text: "checking files" },
+      {
+        type: "tool_call",
+        id: "call_2",
+        name: "read",
+        rawArgs: '{"path":"a.ts"}',
+        args: { path: "a.ts" },
+      },
+      {
+        type: "tool_call",
+        id: "call_5",
+        name: "write",
+        rawArgs: '{"path":"b.ts"}',
+        args: { path: "b.ts" },
+      },
+    ]);
+  });
+
+  test("accumulates interleaved tool call fragments and parses each call once at stream end", async () => {
     const stream = new AssistantEventStream();
     const eventsPromise = collectEvents(stream);
     const message = createMessage();
@@ -247,7 +336,7 @@ describe("OpenAI-compatible stream parsing", () => {
               {
                 index: 0,
                 id: "call_1",
-                function: { name: "write", arguments: '{"path":"one"}' },
+                function: { name: "read", arguments: '{"path":"a' },
               },
             ],
           },
@@ -262,10 +351,17 @@ describe("OpenAI-compatible stream parsing", () => {
               {
                 index: 1,
                 id: "call_2",
-                function: { name: "write", arguments: '{"path":"two"}' },
+                function: { name: "read", arguments: '{"path":"b"}' },
               },
             ],
           },
+        },
+      ],
+    });
+    applyOpenAICompatibleChunk(stream, message, state, {
+      choices: [
+        {
+          delta: { tool_calls: [{ index: 0, function: { arguments: '.ts"}' } }] },
           finish_reason: "tool_calls",
         },
       ],
@@ -281,16 +377,33 @@ describe("OpenAI-compatible stream parsing", () => {
     expect(events.map((event) => event.type)).toEqual([
       "toolcall_start",
       "toolcall_delta",
-      "toolcall_end",
       "toolcall_start",
       "toolcall_delta",
+      "toolcall_delta",
+      "toolcall_end",
       "toolcall_end",
       "done",
     ]);
-    expect(events[2]).toMatchObject({
-      type: "toolcall_end",
-      toolCall: { id: "call_1", args: { path: "one" } },
-    });
+    expect(events.filter((event) => event.type === "toolcall_end")).toEqual([
+      expect.objectContaining({
+        type: "toolcall_end",
+        contentIndex: 0,
+        toolCall: expect.objectContaining({
+          id: "call_1",
+          rawArgs: '{"path":"a.ts"}',
+          args: { path: "a.ts" },
+        }),
+      }),
+      expect.objectContaining({
+        type: "toolcall_end",
+        contentIndex: 1,
+        toolCall: expect.objectContaining({
+          id: "call_2",
+          rawArgs: '{"path":"b"}',
+          args: { path: "b" },
+        }),
+      }),
+    ]);
   });
 
   test("rejects unsupported finish reasons and incomplete tool calls", () => {
@@ -318,7 +431,10 @@ function createMessage(): AssistantMessageBuilder {
 }
 
 function createState(): OpenAICompatibleStreamState {
-  return { endedContentIndexes: new Set<number>() };
+  return {
+    endedContentIndexes: new Set<number>(),
+    toolCallContentIndexes: new Map<number, number>(),
+  };
 }
 
 async function collectEventTypes(stream: AssistantEventStream): Promise<string[]> {

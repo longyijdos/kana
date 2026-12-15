@@ -54,6 +54,8 @@ type OpenAICompatibleAssistantReplayState = {
   baseUrl: string;
   fields: ReadonlySet<string>;
   values: Map<string, unknown>;
+  // Snapshot of replay fields settled when visible text starts or the choice finishes.
+  settledValues?: Map<string, unknown>;
 };
 
 export type OpenAICompatibleToolCallDelta = {
@@ -69,6 +71,7 @@ export type OpenAICompatibleToolCallDelta = {
 export type OpenAICompatibleStreamState = {
   finishReason?: OpenAICompatibleFinishReason;
   endedContentIndexes: Set<number>;
+  toolCallContentIndexes: Map<number, number>;
   assistantReplay?: OpenAICompatibleAssistantReplayState;
   usage?: ModelUsage;
 };

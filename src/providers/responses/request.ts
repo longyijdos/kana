@@ -8,7 +8,8 @@ export type ResponsesInputOptions = {
   // Rebuild reasoning items from visible text when no opaque item exists.
   // Providers that only expose a summary must not receive it as reasoning.
   replayReasoningText: boolean;
-  // With server-side storage disabled, replayed items cannot reference IDs.
+  // With server-side storage disabled, replayed items omit server IDs except
+  // web_search_call, whose Responses schema requires id.
   stateless?: boolean;
   namespace?: string;
 };
@@ -84,11 +85,19 @@ function toAssistantItems(
     isRecord(stored.value) &&
     REPLAYABLE_ITEM_TYPES.has(String(stored.value.type))
   ) {
-    const { id: _id, ...item } = stored.value;
+    const itemType = String(stored.value.type);
+    const { id: _id, ...withoutId } = stored.value;
+    const item = options.stateless && itemType !== "web_search_call" ? withoutId : stored.value;
     return [
       {
-        ...(options.stateless ? item : stored.value),
-        ...(item.type === "function_call" && options.namespace
+        ...item,
+        ...(itemType === "web_search_call" &&
+        typeof item.id !== "string" &&
+        content.type === "hosted_tool" &&
+        content.id
+          ? { id: content.id }
+          : {}),
+        ...(itemType === "function_call" && options.namespace
           ? { namespace: options.namespace }
           : {}),
       },
