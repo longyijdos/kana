@@ -301,6 +301,92 @@ describe("buildOpenAICompatibleRequest", () => {
     expect(unsupported.messages).toHaveLength(3);
     expect(JSON.stringify(unsupported)).not.toContain("tool-image-bytes");
   });
+
+  test("skips aborted assistant turns with no replayable content while preserving partial text and replay fields", () => {
+    const config = createConfig();
+    config.metadata.assistantReplayFields = ["reasoning_details"];
+    const request = buildOpenAICompatibleRequest(
+      {
+        messages: [
+          { ...messageIdentityForTest("user"), role: "user", content: "first" },
+          {
+            ...messageIdentityForTest("assistant"),
+            role: "assistant",
+            stopReason: "aborted",
+            content: [{ type: "thinking", text: "interrupted reasoning" }],
+          },
+          { ...messageIdentityForTest("user"), role: "user", content: "second" },
+          {
+            ...messageIdentityForTest("assistant"),
+            role: "assistant",
+            stopReason: "aborted",
+            content: [
+              { type: "thinking", text: "interrupted reasoning" },
+              { type: "text", text: "partial answer" },
+            ],
+          },
+          { ...messageIdentityForTest("user"), role: "user", content: "third" },
+          {
+            ...messageIdentityForTest("assistant"),
+            role: "assistant",
+            stopReason: "aborted",
+            content: [
+              {
+                type: "thinking",
+                text: "reasoning with replay state",
+                providerState: {
+                  provider: "compatible",
+                  value: {
+                    type: "chat_completions_assistant_replay",
+                    model: "compatible-model",
+                    baseUrl: "https://example.com/v1",
+                    fields: {
+                      reasoning_details: [{ index: 0, type: "reasoning.text", text: "step" }],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          {
+            ...messageIdentityForTest("assistant"),
+            role: "assistant",
+            stopReason: "aborted",
+            content: [
+              {
+                type: "thinking",
+                text: "foreign replay state",
+                providerState: {
+                  provider: "compatible",
+                  value: {
+                    type: "chat_completions_assistant_replay",
+                    model: "other-model",
+                    baseUrl: "https://example.com/v1",
+                    fields: {
+                      reasoning_details: [{ index: 0, type: "reasoning.text", text: "ignored" }],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      config,
+    );
+
+    expect(request.messages).toEqual([
+      { role: "user", content: "first" },
+      { role: "user", content: "second" },
+      { role: "assistant", content: "partial answer" },
+      { role: "user", content: "third" },
+      {
+        role: "assistant",
+        content: null,
+        reasoning_details: [{ index: 0, type: "reasoning.text", text: "step" }],
+      },
+    ]);
+  });
 });
 
 function createConfig(

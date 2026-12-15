@@ -2,14 +2,8 @@ import { BaseModel, type ModelContext } from "@/core";
 import { isContextWindowFailure, readOpenAIErrorSignals } from "../context-window";
 import { createProviderRequestSignal, fetchWithRetries, joinUrl } from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
-import { ResponsesStreamProcessor, type ResponsesStreamState } from "../responses";
-import {
-  assertOutputLimit,
-  createProviderRetryHooks,
-  streamProviderRequest,
-  toContextWindowError,
-} from "../run";
-import { readSseJson } from "../sse";
+import { streamResponsesWithRetries } from "../responses";
+import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
 import { buildOpenAIResponsesRequest, getOpenAIResponsesReplayOwner } from "./request";
 import type { OpenAIResponsesModelConfig } from "./types";
 
@@ -63,48 +57,38 @@ export class OpenAIResponsesModel extends BaseModel {
         try {
           setPhase("request_build");
           const body = JSON.stringify(buildOpenAIResponsesRequest(context, config));
-          setPhase("http_request");
-          const response = await fetchWithRetries(
-            joinUrl(config.baseUrl, "/responses"),
-            {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                accept: "text/event-stream",
-                ...config.headers,
-                ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
-              },
-              body,
-              signal: requestSignal.signal,
-              // Redirects can forward authorization headers to a different
-              // origin, so compatible endpoints must expose their final URL.
-              redirect: "error",
+          const requestInit: RequestInit = {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "text/event-stream",
+              ...config.headers,
+              ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
             },
-            {
-              label: LABEL,
-              maxRetries: config.maxRetries ?? 0,
-              ...createProviderRetryHooks(stream, this.diagnostics, config.maxRetries ?? 0),
+            body,
+            signal: requestSignal.signal,
+            // Redirects can forward authorization headers to a different
+            // origin, so compatible endpoints must expose their final URL.
+            redirect: "error",
+          };
+          return await streamResponsesWithRetries({
+            stream,
+            message,
+            setPhase,
+            diagnostics: this.diagnostics,
+            requestSignal,
+            maxRetries: config.maxRetries ?? 0,
+            label: LABEL,
+            processorOptions: {
+              provider: getOpenAIResponsesReplayOwner(config),
+              providerLabel: LABEL,
             },
-          );
-          requestSignal.refresh();
-          stream.push({ type: "start", snapshot: message.snapshot() });
-
-          setPhase("response_stream");
-          const state: ResponsesStreamState = {};
-          const processor = new ResponsesStreamProcessor(stream, message, state, {
-            provider: getOpenAIResponsesReplayOwner(config),
-            providerLabel: LABEL,
+            sendRequest: (retryOptions) =>
+              fetchWithRetries(joinUrl(config.baseUrl, "/responses"), requestInit, {
+                label: LABEL,
+                ...retryOptions,
+              }),
           });
-          await readSseJson(
-            response,
-            LABEL,
-            (event) => processor.apply(event),
-            requestSignal.refresh,
-          );
-          if (state.stopReason === undefined) {
-            throw new Error(`${LABEL} stream ended before a terminal response event.`);
-          }
-          return { stopReason: state.stopReason, usage: state.usage };
         } finally {
           requestSignal.dispose();
         }

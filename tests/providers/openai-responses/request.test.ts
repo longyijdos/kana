@@ -106,7 +106,37 @@ describe("buildOpenAIResponsesRequest", () => {
           },
         },
       },
-      { type: "text", text: "answer" },
+      {
+        type: "tool_call",
+        id: "call-1",
+        name: "read",
+        args: { path: "a.ts" },
+        rawArgs: '{"path":"a.ts"}',
+        providerState: {
+          provider,
+          value: {
+            id: "fc-1",
+            type: "function_call",
+            call_id: "call-1",
+            name: "read",
+            arguments: '{"path":"a.ts"}',
+          },
+        },
+      },
+      {
+        type: "text",
+        text: "answer",
+        providerState: {
+          provider,
+          value: {
+            id: "msg-1",
+            type: "message",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text: "answer", annotations: [] }],
+          },
+        },
+      },
     ];
     const buildInput = (provider: string) =>
       buildOpenAIResponsesRequest(
@@ -121,6 +151,12 @@ describe("buildOpenAIResponsesRequest", () => {
         },
         CONFIG,
       ).input;
+    const functionCall = {
+      type: "function_call",
+      call_id: "call-1",
+      name: "read",
+      arguments: '{"path":"a.ts"}',
+    };
     const visibleAnswer = {
       type: "message",
       role: "assistant",
@@ -134,10 +170,17 @@ describe("buildOpenAIResponsesRequest", () => {
         summary: [{ type: "summary_text", text: "summary" }],
         encrypted_content: "opaque",
       },
-      { type: "web_search_call", status: "completed", action: { type: "search", query: "news" } },
+      {
+        id: "ws-1",
+        type: "web_search_call",
+        status: "completed",
+        action: { type: "search", query: "news" },
+      },
+      functionCall,
       visibleAnswer,
     ]);
     expect(buildInput("custom:responses:https://models.example.com/v1#other-model")).toEqual([
+      functionCall,
       visibleAnswer,
     ]);
   });

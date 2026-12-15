@@ -69,6 +69,7 @@ export type OpenAICompatibleToolCallDelta = {
 export type OpenAICompatibleStreamState = {
   finishReason?: OpenAICompatibleFinishReason;
   endedContentIndexes: Set<number>;
+  toolCallContentIndexes: Map<number, number>;
   assistantReplay?: OpenAICompatibleAssistantReplayState;
   usage?: ModelUsage;
 };

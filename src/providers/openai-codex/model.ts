@@ -3,26 +3,12 @@ import { isContextWindowFailure } from "../context-window";
 import {
   createProviderRequestSignal,
   fetchWithRetries,
-  getExponentialBackoffDelayMs,
-  getRetryAfterDelayMs,
   MAX_PROVIDER_HTTP_ERROR_BODY_LENGTH,
   type ProviderHttpError,
-  waitForProviderRetry,
 } from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
-import {
-  isRetryableResponsesStreamError,
-  ResponsesStreamError,
-  ResponsesStreamProcessor,
-  type ResponsesStreamState,
-} from "../responses";
-import {
-  assertOutputLimit,
-  emitProviderRetryStart,
-  streamProviderRequest,
-  toContextWindowError,
-} from "../run";
-import { readSseJson } from "../sse";
+import { ResponsesStreamError, streamResponsesWithRetries } from "../responses";
+import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
 import { isOpenAICodexRetryable, recoveryHint, resolveOpenAICodexUrl } from "./http";
 import { getOpenAICodexModelMetadata } from "./metadata";
 import { buildOpenAICodexRequest } from "./request";
@@ -59,12 +45,13 @@ export class OpenAICodexModel extends BaseModel {
         );
 
         setPhase("authentication");
-        let credentials = await config.credentialProvider.getCredentials();
-        if (credentials === undefined) {
+        const initialCredentials = await config.credentialProvider.getCredentials();
+        if (initialCredentials === undefined) {
           throw new Error(
             "OpenAI Codex is not authorized. Run `kana auth login openai-codex` first.",
           );
         }
+        let credentials = initialCredentials;
 
         setPhase("request_build");
         const body = JSON.stringify(buildOpenAICodexRequest(context, config));
@@ -89,114 +76,42 @@ export class OpenAICodexModel extends BaseModel {
           body,
           signal: requestSignal.signal,
         });
-        const maxRetries = config.maxRetries ?? 0;
-
         try {
-          // A transient stream failure before any output is visible replays the
-          // whole request; once output has started the failure is final. HTTP
-          // retries and stream recoveries share one retry budget.
-          let retriesUsed = 0;
-          for (let recoveries = 0; ; ) {
-            setPhase("http_request");
-            const response = await fetchWithRetries(
-              resolveOpenAICodexUrl(config.baseUrl),
-              createRequest(credentials.accessToken),
-              {
-                label: "OpenAI Codex",
-                maxRetries: maxRetries - retriesUsed,
-                fetch: config.fetch,
-                onRetry: (details) => {
-                  retriesUsed += 1;
-                  diagnostics.retrying({ ...details, attempt: retriesUsed });
-                  emitProviderRetryStart(stream, {
-                    attempt: retriesUsed,
-                    maxRetries,
-                    delayMs: details.delayMs,
-                    errorCode: details.errorCode,
-                    httpStatus: details.httpStatus,
-                    error: details.error,
-                  });
-                },
-                onRetryEnd: () => {
-                  stream.push({ type: "retry_end", attempt: retriesUsed });
-                },
-                isRetryable: isOpenAICodexRetryable,
-                describeCode: recoveryHint,
-                refreshOn401: async () => {
-                  setPhase("authentication");
-                  diagnostics.authenticationRefreshStarted("http_401");
-                  const refreshed = await this.refreshCredentials();
-                  setPhase("http_request");
-                  if (refreshed === undefined) return undefined;
-                  credentials = refreshed;
-                  return createRequest(refreshed.accessToken);
-                },
-              },
-            );
-            requestSignal.refresh();
-            if (recoveries > 0) {
-              diagnostics.streamRecoveryEnded(retriesUsed);
-            }
-            if (recoveries === 0) {
-              stream.push({ type: "start", snapshot: message.snapshot() });
-            }
-
-            setPhase("response_stream");
-            const state: ResponsesStreamState = {};
-            const processor = new ResponsesStreamProcessor(stream, message, state, {
+          return await streamResponsesWithRetries({
+            stream,
+            message,
+            setPhase,
+            diagnostics,
+            requestSignal,
+            maxRetries: config.maxRetries ?? 0,
+            label: "OpenAI Codex",
+            processorOptions: {
               provider: "openai-codex",
               providerLabel: "OpenAI Codex",
               ignoredEventTypes: ["response.done"],
-            });
-            try {
-              await readSseJson(
-                response,
-                "OpenAI Codex",
-                (event) => processor.apply(event),
-                requestSignal.refresh,
-              );
-              if (state.stopReason === undefined) {
-                throw new Error("OpenAI Codex stream ended before a terminal response event.");
-              }
-              return { stopReason: state.stopReason, usage: state.usage };
-            } catch (error) {
-              if (error instanceof ResponsesStreamError) {
-                error.requestId =
-                  response.headers.get("x-request-id") ??
-                  response.headers.get("openai-request-id") ??
-                  undefined;
-              }
-              if (
-                !isRetryableResponsesStreamError(error) ||
-                processor.hasStartedOutput ||
-                retriesUsed >= maxRetries
-              ) {
-                throw error;
-              }
-              const delayMs =
-                getRetryAfterDelayMs(response) ?? getExponentialBackoffDelayMs(retriesUsed);
-              recoveries += 1;
-              retriesUsed += 1;
-              diagnostics.streamRecoveryStarted({
-                attempt: retriesUsed,
-                delayMs,
-                error,
-                errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
-
-                eventType: error.eventType,
-                ...(error.providerCode === undefined ? {} : { providerCode: error.providerCode }),
-              });
-              emitProviderRetryStart(stream, {
-                attempt: retriesUsed,
-                maxRetries,
-                delayMs,
-                errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
-                error,
-              });
-              await waitForProviderRetry(delayMs, requestSignal.signal);
-              stream.push({ type: "retry_end", attempt: retriesUsed });
-            }
-          }
+            },
+            sendRequest: (retryOptions) =>
+              fetchWithRetries(
+                resolveOpenAICodexUrl(config.baseUrl),
+                createRequest(credentials.accessToken),
+                {
+                  label: "OpenAI Codex",
+                  fetch: config.fetch,
+                  isRetryable: isOpenAICodexRetryable,
+                  describeCode: recoveryHint,
+                  refreshOn401: async () => {
+                    setPhase("authentication");
+                    diagnostics.authenticationRefreshStarted("http_401");
+                    const refreshed = await this.refreshCredentials();
+                    setPhase("http_request");
+                    if (refreshed === undefined) return undefined;
+                    credentials = refreshed;
+                    return createRequest(refreshed.accessToken);
+                  },
+                  ...retryOptions,
+                },
+              ),
+          });
         } finally {
           requestSignal.dispose();
         }

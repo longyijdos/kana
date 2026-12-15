@@ -96,7 +96,7 @@ The reader retains incomplete SSE frames across network chunks and parses every 
 
 Output items use `output_index` as their primary address and item ID as a fallback. Argument deltas for multiple function calls may interleave and still update their respective content blocks. A `web_search_call.action` preserves normalized `search`, `open_page`, or `find_in_page` details, including queries, URLs, and page patterns. Final item content corrects accumulated deltas, and duplicate completed items are not emitted twice. `response.incomplete` maps to `length`; a completed response containing local function calls maps to `toolUse`, while a response containing only hosted searches still maps to `stop`.
 
-Every completed item is attached to its assistant content as opaque `providerState`. A later turn removes the server item ID and replays reasoning encrypted content, messages, function calls, or `web_search_call` items, adding the `kana` namespace to local function calls. This preserves reasoning and search continuity with `store = false`. Summary text without a provider item is never reconstructed as reasoning input.
+Every completed item is attached to its assistant content as opaque `providerState`. A later turn replays reasoning encrypted content, messages, function calls (with the `kana` namespace added to local calls), and `web_search_call` items, omitting server item IDs except on `web_search_call`. This preserves reasoning and search continuity with `store = false`. Summary text without a provider item is never reconstructed as reasoning input.
 
 ## Search presentation and citations
 

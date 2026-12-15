@@ -96,7 +96,7 @@ reader 会保留跨网络分片的不完整 SSE 帧，并在一个 body chunk �
 
 输出 item 以 `output_index` 为首选地址，并用 item ID 作为回退；多个函数调用的参数 delta 可以交错到达，仍会回填各自的内容块。`web_search_call.action` 会规范化保留 `search`、`open_page` 或 `find_in_page` 及其查询、URL 和页内模式。完成事件中的最终内容会校正累计 delta；重复完成的 item 不会再次发出。`response.incomplete` 映射为 `length`，存在本地函数调用的完成响应映射为 `toolUse`，只有托管搜索的响应仍映射为 `stop`。
 
-每个完成 item 都以不透明 `providerState` 附加到对应助手内容。后续回合会移除 server item ID，再回传 reasoning encrypted content、message、function call 或 `web_search_call`，其中本地函数调用会补充 `kana` namespace；这样 `store = false` 仍能延续推理和搜索上下文。只有 summary 文本而没有供应商 item 时不会重建 reasoning input。
+每个完成 item 都以不透明 `providerState` 附加到对应助手内容。后续回合会回传 reasoning encrypted content、message、function call（本地函数调用补充 `kana` namespace）以及 `web_search_call`，除 `web_search_call` 保留其 `id` 外其余 item 移除 server item ID；这样 `store = false` 仍能延续推理和搜索上下文。只有 summary 文本而没有供应商 item 时不会重建 reasoning input。
 
 ## 搜索展示与引用
 

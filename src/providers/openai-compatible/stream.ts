@@ -234,14 +234,13 @@ function applyToolCallDelta(
 ): void {
   finishOpenAICompatibleContent(stream, message, state);
   const toolCallIndex = delta.index ?? 0;
-  const pending = getPendingToolCall(message, toolCallIndex);
+  const pending = getPendingToolCall(message, state, toolCallIndex);
   message.update<ToolCallContent>(pending.contentIndex, (call) => ({
     ...call,
     id: delta.id || call.id,
     name: call.name + (delta.function?.name ?? ""),
   }));
   if (pending.isNew) {
-    finishToolCallsBeforeIndex(stream, message, state, toolCallIndex);
     stream.push({
       type: "toolcall_start",
       contentIndex: pending.contentIndex,
@@ -317,27 +316,6 @@ function finishContentAtIndex(
   state.endedContentIndexes.add(contentIndex);
 }
 
-function finishToolCallsBeforeIndex(
-  stream: AssistantEventStream,
-  message: AssistantMessageBuilder,
-  state: OpenAICompatibleStreamState,
-  toolCallIndex: number,
-): void {
-  let currentIndex = 0;
-  for (const [contentIndex, content] of message.content.entries()) {
-    if (content.type !== "tool_call") {
-      continue;
-    }
-    if (currentIndex >= toolCallIndex) {
-      return;
-    }
-    if (!state.endedContentIndexes.has(contentIndex)) {
-      finishToolCall(stream, message, state, contentIndex, content);
-    }
-    currentIndex += 1;
-  }
-}
-
 function finishToolCall(
   stream: AssistantEventStream,
   message: AssistantMessageBuilder,
@@ -363,11 +341,12 @@ function finishToolCall(
 
 function getPendingToolCall(
   message: AssistantMessageBuilder,
+  state: OpenAICompatibleStreamState,
   toolCallIndex: number,
 ): PendingOpenAICompatibleToolCall {
-  const existing = message.content.filter((content) => content.type === "tool_call")[toolCallIndex];
-  if (existing !== undefined) {
-    return { contentIndex: message.content.indexOf(existing), isNew: false };
+  const existingContentIndex = state.toolCallContentIndexes.get(toolCallIndex);
+  if (existingContentIndex !== undefined) {
+    return { contentIndex: existingContentIndex, isNew: false };
   }
   const contentIndex = message.add({
     type: "tool_call",
@@ -376,6 +355,7 @@ function getPendingToolCall(
     args: undefined,
     rawArgs: "",
   });
+  state.toolCallContentIndexes.set(toolCallIndex, contentIndex);
   return { contentIndex, isNew: true };
 }
 

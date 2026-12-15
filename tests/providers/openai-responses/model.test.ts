@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { ContextWindowExceededError } from "@/core";
+import { type AssistantMessageEvent, ContextWindowExceededError } from "@/core";
 import { OpenAIResponsesModel, type OpenAIResponsesModelConfig } from "../../../src/providers";
+import { createRecordingLogger, type RecordedLog } from "../../helpers/logging";
 import { messageIdentityForTest } from "../../helpers/messages";
 
 describe("OpenAIResponsesModel", () => {
@@ -122,6 +123,205 @@ describe("OpenAIResponsesModel", () => {
       server.stop(true);
     }
   });
+
+  test("retries a transient SSE error before model output and surfaces retry progress", async () => {
+    let requestCount = 0;
+    const logs: RecordedLog[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        requestCount += 1;
+        return requestCount === 1
+          ? responsesSse([rateLimitEvent()], { "retry-after": "0" })
+          : responsesSse(completedTextEvents("recovered"));
+      },
+    });
+
+    try {
+      const model = createModel(server, {
+        maxRetries: 2,
+        logger: createRecordingLogger(logs),
+      });
+      const events: AssistantMessageEvent[] = [];
+      for await (const event of model.stream({ messages: [] })) {
+        events.push(event);
+      }
+
+      expect(requestCount).toBe(2);
+      expect(events.map((event) => event.type)).toEqual([
+        "start",
+        "retry_start",
+        "retry_end",
+        "text_start",
+        "text_delta",
+        "text_end",
+        "done",
+      ]);
+      expect(events[1]).toEqual({
+        type: "retry_start",
+        retry: {
+          attempt: 1,
+          maxRetries: 2,
+          delayMs: 0,
+          reason: "Stream interrupted",
+        },
+      });
+      expect(events[2]).toEqual({ type: "retry_end", attempt: 1 });
+      expect(events.at(-1)).toMatchObject({
+        type: "done",
+        reason: "stop",
+        message: { content: [{ type: "text", text: "recovered" }] },
+      });
+      expect(logs.map((record) => record.event)).toEqual([
+        "provider.request_started",
+        "provider.stream_recovery_started",
+        "provider.stream_recovery_ended",
+        "provider.request_completed",
+      ]);
+      expect(logs[1]?.metadata).toMatchObject({
+        provider: "custom",
+        model: "responses-model",
+        protocol: "responses",
+        phase: "response_stream",
+        outcome: "retrying",
+        attempt: 1,
+        delayMs: 0,
+        errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
+        eventType: "error",
+        providerCode: "rate_limit_exceeded",
+      });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("does not replay a transient SSE error after partial output", async () => {
+    let requestCount = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        requestCount += 1;
+        return requestCount === 1
+          ? responsesSse(
+              [
+                assistantMessageItem(),
+                { type: "response.output_text.delta", output_index: 0, delta: "partial" },
+                rateLimitEvent(),
+              ],
+              { "retry-after": "0" },
+            )
+          : responsesSse(completedTextEvents("duplicate"));
+      },
+    });
+
+    try {
+      const model = createModel(server, { maxRetries: 2 });
+      await expect(model.generate({ messages: [] })).rejects.toThrow("Rate limit reached");
+      expect(requestCount).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("stops after exhausting the shared HTTP and SSE retry budget", async () => {
+    let requestCount = 0;
+    const logs: RecordedLog[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        requestCount += 1;
+        if (requestCount === 1) {
+          return new Response("temporarily unavailable", {
+            status: 503,
+            headers: { "retry-after": "0" },
+          });
+        }
+        return responsesSse([rateLimitEvent()], { "retry-after": "0" });
+      },
+    });
+
+    try {
+      const model = createModel(server, {
+        maxRetries: 1,
+        logger: createRecordingLogger(logs),
+      });
+      await expect(model.generate({ messages: [] })).rejects.toThrow("Rate limit reached");
+      expect(requestCount).toBe(2);
+      expect(logs.at(-1)?.metadata).toMatchObject({
+        phase: "response_stream",
+        outcome: "failed",
+        errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
+        eventType: "error",
+        providerCode: "rate_limit_exceeded",
+      });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("respects cancellation while waiting to retry a transient SSE error", async () => {
+    let requestCount = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        requestCount += 1;
+        return responsesSse([rateLimitEvent()], { "retry-after": "10" });
+      },
+    });
+
+    try {
+      const controller = new AbortController();
+      const model = createModel(server, { maxRetries: 2 });
+      const events: AssistantMessageEvent[] = [];
+      for await (const event of model.stream({ messages: [], signal: controller.signal })) {
+        events.push(event);
+        if (event.type === "retry_start") {
+          controller.abort(new DOMException("Cancelled", "AbortError"));
+        }
+      }
+
+      expect(requestCount).toBe(1);
+      expect(events.map((event) => event.type)).toEqual(["start", "retry_start", "error"]);
+      expect(events.at(-1)).toMatchObject({ type: "error", reason: "aborted" });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("fails immediately for non-retryable SSE errors", async () => {
+    let requestCount = 0;
+    const logs: RecordedLog[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        requestCount += 1;
+        return responsesSse([
+          {
+            type: "error",
+            error: { code: "invalid_request_error", message: "Invalid input payload." },
+          },
+        ]);
+      },
+    });
+
+    try {
+      const model = createModel(server, {
+        maxRetries: 2,
+        logger: createRecordingLogger(logs),
+      });
+      await expect(model.generate({ messages: [] })).rejects.toThrow("Invalid input payload.");
+      expect(requestCount).toBe(1);
+      expect(logs.at(-1)?.metadata).toMatchObject({
+        phase: "response_stream",
+        outcome: "failed",
+        errorCode: "PROVIDER_STREAM_ERROR",
+        eventType: "error",
+        providerCode: "invalid_request_error",
+      });
+    } finally {
+      server.stop(true);
+    }
+  });
 });
 
 function createModel(
@@ -144,8 +344,55 @@ function createModel(
   });
 }
 
-function responsesSse(events: Record<string, unknown>[]): Response {
+function responsesSse(
+  events: Record<string, unknown>[],
+  extraHeaders: Record<string, string> = {},
+): Response {
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
-    headers: { "content-type": "text/event-stream" },
+    headers: { "content-type": "text/event-stream", ...extraHeaders },
   });
+}
+
+function rateLimitEvent(): Record<string, unknown> {
+  return {
+    type: "error",
+    error: {
+      code: "rate_limit_exceeded",
+      message: "Rate limit reached. Please try again in 50ms.",
+    },
+  };
+}
+
+function assistantMessageItem(): Record<string, unknown> {
+  return {
+    type: "response.output_item.added",
+    output_index: 0,
+    item: { id: "msg-1", type: "message", role: "assistant", content: [] },
+  };
+}
+
+function completedTextEvents(text: string): Record<string, unknown>[] {
+  return [
+    assistantMessageItem(),
+    { type: "response.output_text.delta", output_index: 0, delta: text },
+    {
+      type: "response.output_item.done",
+      output_index: 0,
+      item: {
+        id: "msg-1",
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        content: [{ type: "output_text", text, annotations: [] }],
+      },
+    },
+    {
+      type: "response.completed",
+      response: {
+        status: "completed",
+        output: [],
+        usage: { input_tokens: 4, output_tokens: 2, total_tokens: 6 },
+      },
+    },
+  ];
 }

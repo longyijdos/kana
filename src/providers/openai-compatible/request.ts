@@ -64,7 +64,10 @@ function toMessages(
     if (message.role !== "tool") {
       appendToolImageObservation(messages, pendingToolImageMessages);
     }
-    messages.push(toMessage(message, supportsImageInput, config));
+    const serialized = toMessage(message, supportsImageInput, config);
+    if (serialized !== undefined) {
+      messages.push(serialized);
+    }
     if (message.role === "tool" && supportsImageInput && message.images?.length) {
       pendingToolImageMessages.push(message);
     }
@@ -77,7 +80,7 @@ function toMessage(
   message: Message,
   supportsImageInput: boolean,
   config: OpenAICompatibleModelConfig,
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
   switch (message.role) {
     case "user":
       return {
@@ -163,13 +166,16 @@ function toUserContent(
 function toAssistantMessage(
   content: readonly AssistantContent[],
   config: OpenAICompatibleModelConfig,
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
   const text = content
     .filter((block) => block.type === "text")
     .map((block) => block.text)
     .join("");
   const toolCalls = content.filter((block) => block.type === "tool_call").map(toToolCall);
   const replayFields = readAssistantReplayFields(content, config);
+  if (!text && toolCalls.length === 0 && Object.keys(replayFields).length === 0) {
+    return undefined;
+  }
 
   return {
     role: "assistant",

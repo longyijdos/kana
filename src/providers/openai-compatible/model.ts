@@ -103,6 +103,7 @@ export class OpenAICompatibleModel extends BaseModel {
           const replayFields = config.metadata.assistantReplayFields;
           const state: OpenAICompatibleStreamState = {
             endedContentIndexes: new Set<number>(),
+            toolCallContentIndexes: new Map<number, number>(),
             ...(replayFields?.length
               ? {
                   assistantReplay: {

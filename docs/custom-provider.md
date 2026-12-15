@@ -39,7 +39,7 @@ The command validates the candidate Agent and persists the main Agent's `provide
 | `api_key_env` | No | Unset | Environment-variable name containing a Bearer token. Omission sends no Authorization header. |
 | `[headers]` | No | Empty | Extra HTTP headers sent with every request. `Accept` and `Content-Type` are reserved, and `Authorization` is reserved when `api_key_env` is set. |
 | `timeout_ms` | No | `60000` | Inactivity timeout while waiting for headers or consecutive response bytes. |
-| `max_retries` | No | `1` | Retry count for HTTP 408, 429, 5xx, and retryable transport failures. |
+| `max_retries` | No | `1` | Retry count for HTTP 408, 429, 5xx, retryable transport failures, and transient Responses SSE errors before output starts. |
 | `[[models]]` | Yes | — | One or more model metadata tables with unique names. |
 
 For authenticated endpoints, store the secret in the process environment or `<KANA_HOME>/.env`, not in TOML:
@@ -108,7 +108,7 @@ Header values are stored in plain TOML, so keep Bearer credentials in `api_key_e
 
 Chat Completions models use the shared OpenAI-compatible path documented in [Providers](providers.md), including streaming text, reasoning deltas, configured assistant replay fields, local tool calls, usage, image observations, cancellation, inactivity, retries, and safe diagnostics. Hosted web search is unavailable on this protocol.
 
-Responses models use the same transport, authentication, and diagnostics with the shared semantic Responses processor, so reasoning, text, function calls, and hosted `web_search_call` items stream as ordinary Kana content. Requests set `store: false` and send function tools with `strict: false`. Completed output items are replayed without item IDs and only for the same Custom endpoint and model; other history falls back to visible text and local function calls. When reasoning controls are configured, Kana also requests `reasoning.encrypted_content` so reasoning can be replayed statelessly, so configure them for reasoning models. Kana adds `web_search` only when the model sets `supports_hosted_web_search` and the Agent's `web_search` policy allows it.
+Responses models use the same transport, authentication, and diagnostics with the shared semantic Responses processor, so reasoning, text, function calls, and hosted `web_search_call` items stream as ordinary Kana content. Requests set `store: false` and send function tools with `strict: false`. Completed output items are replayed only for the same Custom endpoint and model, omitting server item IDs except on `web_search_call` items whose Responses schema requires `id`; other history falls back to visible text and local function calls. HTTP failures and recognized transient Responses SSE errors before output starts share the `max_retries` budget. When reasoning controls are configured, Kana also requests `reasoning.encrypted_content` so reasoning can be replayed statelessly, so configure them for reasoning models. Kana adds `web_search` only when the model sets `supports_hosted_web_search` and the Agent's `web_search` policy allows it.
 
 Both adapters reject redirects so a Bearer credential cannot be forwarded to another origin.
 
