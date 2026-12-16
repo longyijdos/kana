@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { BackgroundJobManager } from "../../src/jobs";
 import { createShellTool } from "../../src/tools/shell";
 import { validateToolArguments } from "../../src/tools/validation";
 import {
@@ -519,6 +520,152 @@ describe("shell tool", () => {
       timedOut: true,
     });
     expect(result.isError).toBe(true);
+  });
+
+  test("moves a timed-out foreground command to a background Job and preserves output boundaries", async () => {
+    const root = await createTempRoot();
+    const manager = new BackgroundJobManager();
+    const jobs = manager.bind(manager.createOwner("session-a"), { maxConcurrent: 2 });
+    const shell = createShellTool({ root, backgroundJobs: jobs });
+    const foregroundController = new AbortController();
+
+    try {
+      const result = await shell.execute(
+        {
+          command: "printf before; sleep 0.25; printf after",
+          timeoutMs: 80,
+        },
+        {
+          ...createToolContext(),
+          signal: foregroundController.signal,
+        },
+      );
+
+      expectToolResult(result);
+      const jobId = result.result.backgroundJobId;
+      expect(jobId).toBeDefined();
+      expect(jobId).toStartWith("job_");
+      expect(result.result).toEqual({
+        exitCode: null,
+        stdout: "before",
+        stderr: "",
+        timedOut: false,
+        backgroundJobId: jobId,
+      });
+      expect(result.isError).toBe(false);
+      expect(result.content).toStartWith(`status: backgrounded\nbackgroundJobId: ${jobId}\n`);
+      expect(result.content).not.toContain("timedOut:");
+      expect(result.content).not.toContain("job_output");
+      expect(result.content).not.toContain("job_kill");
+
+      // Aborting the finished foreground turn must not cancel the handed-off Job.
+      foregroundController.abort();
+
+      let unreadOutput = "";
+      for (;;) {
+        const snapshot = await jobs.read(jobId!, { waitMs: 1_000 });
+        expect(snapshot).toBeDefined();
+        unreadOutput += snapshot!.chunks.map((chunk) => chunk.text).join("");
+        if (snapshot!.status !== "running" && snapshot!.status !== "stopping") {
+          break;
+        }
+      }
+
+      expect(unreadOutput).toBe("after");
+      expect(
+        jobs
+          .peek(jobId!)
+          .chunks.map((chunk) => chunk.text)
+          .join(""),
+      ).toBe("beforeafter");
+      expect(jobs.list()[0]).toMatchObject({ id: jobId, status: "completed", exitCode: 0 });
+    } finally {
+      await manager.close();
+    }
+  });
+
+  test("falls back to stopping on timeout for nested codemode calls and full Job capacity", async () => {
+    const root = await createTempRoot();
+    const manager = new BackgroundJobManager();
+    const jobs = manager.bind(manager.createOwner("session-a"), { maxConcurrent: 1 });
+    const shell = createShellTool({ root, backgroundJobs: jobs });
+
+    try {
+      const nestedPidPath = path.join(root, "nested.pid");
+      const nestedResult = await shell.execute(
+        {
+          command: `sleep 30 & printf %s "$!" > ${shellQuote(nestedPidPath)}; wait`,
+          timeoutMs: 80,
+        },
+        {
+          ...createToolContext(),
+          parentToolCallId: "run_code_1",
+        },
+      );
+      expectToolResult(nestedResult);
+      expect(nestedResult.result).toMatchObject({ exitCode: null, timedOut: true });
+      expect(nestedResult.result.backgroundJobId).toBeUndefined();
+      expect(nestedResult.isError).toBe(true);
+      expect(jobs.list()).toEqual([]);
+      const nestedPid = Number(await readFile(nestedPidPath, "utf8"));
+      await waitForCondition(() => !isProcessRunning(nestedPid));
+
+      // Fill the single concurrent Job slot, then verify timeout falls back to stopping.
+      const firstResult = await shell.execute(
+        { command: "sleep 30", timeoutMs: 40 },
+        createToolContext(),
+      );
+      expectToolResult(firstResult);
+      expect(firstResult.result.backgroundJobId).toBeDefined();
+
+      const fullPidPath = path.join(root, "full.pid");
+      const fullResult = await shell.execute(
+        {
+          command: `sleep 30 & printf %s "$!" > ${shellQuote(fullPidPath)}; wait`,
+          timeoutMs: 80,
+        },
+        createToolContext(),
+      );
+      expectToolResult(fullResult);
+      expect(fullResult.result).toMatchObject({ exitCode: null, timedOut: true });
+      expect(fullResult.result.backgroundJobId).toBeUndefined();
+      expect(fullResult.isError).toBe(true);
+      const fullPid = Number(await readFile(fullPidPath, "utf8"));
+      await waitForCondition(() => !isProcessRunning(fullPid));
+    } finally {
+      await manager.close();
+    }
+  });
+
+  test("cancellation still aborts instead of moving to a background Job", async () => {
+    const root = await createTempRoot();
+    const pidPath = path.join(root, "aborted.pid");
+    const manager = new BackgroundJobManager();
+    const jobs = manager.bind(manager.createOwner("session-a"), { maxConcurrent: 1 });
+    const shell = createShellTool({ root, backgroundJobs: jobs });
+    const controller = new AbortController();
+
+    try {
+      const execution = shell.execute(
+        {
+          command: `sleep 30 & printf %s "$!" > ${shellQuote(pidPath)}; wait`,
+          timeoutMs: 5_000,
+        },
+        {
+          ...createToolContext(),
+          signal: controller.signal,
+        },
+      );
+      await waitForCondition(() => existsSync(pidPath));
+      controller.abort();
+
+      await expect(execution).rejects.toThrow("Command aborted.");
+      expect(jobs.list()).toEqual([]);
+      const pid = Number(await readFile(pidPath, "utf8"));
+      await waitForCondition(() => !isProcessRunning(pid));
+    } finally {
+      await manager.close();
+    }
   });
 });
 

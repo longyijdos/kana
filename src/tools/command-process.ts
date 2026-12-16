@@ -22,19 +22,30 @@ export type CommandProcessResult = {
   aborted: boolean;
 };
 
-export type RunCommandProcessOptions = {
+type CommandOutputSink = (stream: BackgroundJobOutputStream, text: string) => void;
+
+export type StartCommandProcessOptions = {
   command: string;
   cwd: string;
   shell: string;
   prefix?: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  onOutput(stream: BackgroundJobOutputStream, text: string): void;
+  onOutput: CommandOutputSink;
 };
 
-export async function runCommandProcess(
-  options: RunCommandProcessOptions,
-): Promise<CommandProcessResult> {
+export type RunningCommandProcess = {
+  readonly done: Promise<CommandProcessResult>;
+  isStopping(): boolean;
+  stop(reason: "timeout" | "abort"): void;
+  setOutputSink(sink: CommandOutputSink): void;
+  attachSignal(signal: AbortSignal | undefined): () => void;
+};
+
+export type RunCommandProcessOptions = StartCommandProcessOptions & {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+};
+
+export function startCommandProcess(options: StartCommandProcessOptions): RunningCommandProcess {
   const proc = Bun.spawn([options.shell, "-c", `${options.prefix ?? ""}${options.command}`], {
     cwd: options.cwd,
     env: process.env,
@@ -43,78 +54,128 @@ export async function runCommandProcess(
     stderr: "pipe",
     detached: true,
   });
+  let onOutput = options.onOutput;
+  let exited = false;
   let stopReason: "timeout" | "abort" | "failure" | undefined;
   let stopPromise: Promise<boolean> | undefined;
+  let detachCurrentSignal = (): void => undefined;
+
   const requestStop = (reason: "timeout" | "abort" | "failure"): void => {
-    if (stopReason) {
+    if (exited || stopReason) {
       return;
     }
     stopReason = reason;
     stopPromise = terminateProcessGroup(proc);
   };
+
   const outputController = new AbortController();
   let outputFailure: { reason: unknown } | undefined;
+  const emitOutput: CommandOutputSink = (stream, text) => {
+    onOutput(stream, text);
+  };
   const outputPromises = [
-    readCommandOutput(proc.stdout, "stdout", options.onOutput, outputController.signal),
-    readCommandOutput(proc.stderr, "stderr", options.onOutput, outputController.signal),
+    readCommandOutput(proc.stdout, "stdout", emitOutput, outputController.signal),
+    readCommandOutput(proc.stderr, "stderr", emitOutput, outputController.signal),
   ].map((output) =>
     output.catch((error) => {
       outputFailure ??= { reason: error };
       requestStop("failure");
     }),
   );
-  const onAbort = (): void => requestStop("abort");
+
+  const attachSignal = (signal: AbortSignal | undefined): (() => void) => {
+    detachCurrentSignal();
+    if (!signal) {
+      detachCurrentSignal = (): void => undefined;
+      return detachCurrentSignal;
+    }
+    const onAbort = (): void => requestStop("abort");
+    const detach = (): void => {
+      signal.removeEventListener("abort", onAbort);
+      if (detachCurrentSignal === detach) {
+        detachCurrentSignal = (): void => undefined;
+      }
+    };
+    detachCurrentSignal = detach;
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    return detach;
+  };
+
+  const done = (async (): Promise<CommandProcessResult> => {
+    let exitCode: number | null = null;
+    let exitKnown = true;
+    try {
+      exitCode = await proc.exited;
+    } catch {
+      exitKnown = false;
+      requestStop("failure");
+    }
+    exited = true;
+
+    const quiescent = stopPromise ? await stopPromise : true;
+    detachCurrentSignal();
+
+    await Promise.race([Promise.allSettled(outputPromises), delay(OUTPUT_DRAIN_MS)]);
+    outputController.abort();
+    await Promise.all(outputPromises);
+    if (outputFailure) {
+      throw outputFailure.reason;
+    }
+
+    if (!exitKnown || !quiescent) {
+      return {
+        status: "unknown",
+        exitCode,
+        timedOut: stopReason === "timeout",
+        aborted: stopReason === "abort",
+      };
+    }
+    if (stopReason === "abort") {
+      return { status: "cancelled", exitCode, timedOut: false, aborted: true };
+    }
+    if (stopReason === "timeout") {
+      return { status: "failed", exitCode: null, timedOut: true, aborted: false };
+    }
+    return {
+      status: exitCode === 0 ? "completed" : "failed",
+      exitCode,
+      timedOut: false,
+      aborted: false,
+    };
+  })();
+
+  return {
+    done,
+    isStopping: () => stopReason !== undefined,
+    stop: (reason) => requestStop(reason),
+    setOutputSink: (sink) => {
+      onOutput = sink;
+    },
+    attachSignal,
+  };
+}
+
+export async function runCommandProcess(
+  options: RunCommandProcessOptions,
+): Promise<CommandProcessResult> {
+  const handle = startCommandProcess(options);
+  const detachSignal = handle.attachSignal(options.signal);
   const timeout =
     options.timeoutMs === undefined
       ? undefined
-      : setTimeout(() => requestStop("timeout"), options.timeoutMs);
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-  if (options.signal?.aborted) {
-    onAbort();
-  }
-
-  let exitCode: number | null = null;
-  let exitKnown = true;
+      : setTimeout(() => handle.stop("timeout"), options.timeoutMs);
   try {
-    exitCode = await proc.exited;
-  } catch {
-    exitKnown = false;
-    requestStop("failure");
+    return await handle.done;
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+    detachSignal();
   }
-
-  const quiescent = stopPromise ? await stopPromise : true;
-  if (timeout) {
-    clearTimeout(timeout);
-  }
-  options.signal?.removeEventListener("abort", onAbort);
-
-  await Promise.race([Promise.allSettled(outputPromises), delay(OUTPUT_DRAIN_MS)]);
-  outputController.abort();
-  await Promise.all(outputPromises);
-  if (outputFailure) {
-    throw outputFailure.reason;
-  }
-
-  if (!exitKnown || !quiescent) {
-    return {
-      status: "unknown",
-      exitCode,
-      timedOut: stopReason === "timeout",
-      aborted: stopReason === "abort",
-    };
-  }
-  if (stopReason === "abort") {
-    return { status: "cancelled", exitCode, timedOut: false, aborted: true };
-  }
-  if (stopReason === "timeout") {
-    return { status: "failed", exitCode: null, timedOut: true, aborted: false };
-  }
-  return {
-    status: exitCode === 0 ? "completed" : "failed",
-    exitCode,
-    timedOut: false,
-    aborted: false,
-  };
 }
 
 async function readCommandOutput(

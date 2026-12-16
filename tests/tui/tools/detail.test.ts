@@ -8,6 +8,7 @@ import {
   type ToolDetail,
   type ToolDetailSection,
 } from "../../../src/tui/tools";
+import { formatShellOutput } from "../../../src/tui/tools/renderers/shell";
 
 // Long values must clearly exceed summarizeText()'s 80-char threshold so the
 // tests would fail if the detail layer ever summarized material data.
@@ -59,6 +60,26 @@ describe("full-fidelity tool detail", () => {
       content: "packages/cli",
     });
     expect(explicit.sections).toContainEqual({ label: "Timeout", content: "60000 ms" });
+
+    const backgroundedResult = {
+      exitCode: null,
+      stdout: "building...",
+      stderr: "",
+      timedOut: false,
+      backgroundJobId: "job_auto123",
+    };
+    const inspectorLines = formatToolInspector(
+      toolCall("shell", { command: "bun test" }),
+      backgroundedResult,
+      false,
+      "done",
+      80,
+    ).map(stripTerminalControlSequences);
+    expect(inspectorLines).toContain("Background Job ID");
+    expect(inspectorLines).toContain("  job_auto123");
+    expect(formatShellOutput(backgroundedResult)).toBe(
+      "building...\nMoved to background Job job_auto123.",
+    );
   });
 
   test("shows effective job_start parameters and launch result in the inspector", () => {

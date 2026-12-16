@@ -165,7 +165,7 @@ Factory 直接返回包提供的沙箱，不改变结果格式。成功时返回
 | `view_image` | `{ path, mimeType, width, height, byteSize }`；规范化后的图片通过独立的 `images` 返回。 |
 | `write` | `{ path, bytesWritten }` |
 | `edit` | `{ path, replacements, bytesWritten }` |
-| `shell` | `{ exitCode, stdout, stderr, timedOut }`；实时更新只包含有界 `stdout` 和 `stderr`。 |
+| `shell` | `{ exitCode, stdout, stderr, timedOut, backgroundJobId? }`；实时更新只包含有界 `stdout` 和 `stderr`。 |
 | `job_start` | `{ jobId, status }` |
 | `job_list` | `BackgroundJobSummary[]`；每个 summary 包含 `{ id, kind, label, cwd?, status, startedAt, finishedAt?, exitCode }`。 |
 | `job_output` | `{ status, chunks, droppedBytes, waitTimedOut, exitCode }` |
@@ -201,7 +201,7 @@ Factory 直接返回包提供的沙箱，不改变结果格式。成功时返回
 
 主 Agent 和 Subagent 显式传入的 `timeoutMs` 受 [`agent.shell_max_timeout_ms`](configuration.zh-CN.md#其他配置表) 限制。例如，配置为 `3600000` 后，直接调用时可以传入 `timeoutMs: 1800000`。通过 `run_code` 调用还受它独立的 deadline 限制；设置 `agent.run_code_deadline_ms` 时要给整个脚本留足时间，而不是只考虑一条命令。
 
-每条命令在独立进程组中运行。正常完成只等待顶层 shell 退出，并在短暂有界宽限期内排空 stdout/stderr，不再等待整个进程组清空；取消与 timeout 仍会终止整个进程组。通过裸 `command &` 拉起的残留进程不受托管（无 Job ID、输出回收、完成投递或 session 关闭清理），若需在调用返回后继续运行应重定向 stdio。非 0 exit code 是已完成命令结果，不是工具基础设施错误；timeout 使用 `null` exit code 与 `isError: true`。
+每条命令在独立进程组中运行。正常完成只等待顶层 shell 退出，并在短暂有界宽限期内排空 stdout/stderr，不再等待整个进程组清空；取消始终终止整个进程组。通过裸 `command &` 拉起的残留进程不受托管（无 Job ID、输出回收、完成投递或 session 关闭清理），若需在调用返回后继续运行应重定向 stdio。当启用了 `job_output` 与 `job_kill` 的会话中直接调用 `shell` 达到 `timeoutMs` 时，它会把仍在运行的进程转交给 `BackgroundJobManager` 并返回 `backgroundJobId`（`exitCode: null`、`timedOut: false`、`isError: false`），同时为 TUI `peek` 保留前台已有输出、让 Agent 读游标从转后台后的新输出开始。在 Subagent、嵌套 `run_code` 调用、本地 shell、相关 Job 工具关闭或达到并发上限时，timeout 回退为终止整个进程组（`exitCode: null`、`timedOut: true`、`isError: true`）。非 0 exit code 是已完成命令结果，不是工具基础设施错误。
 
 ## 后台 Jobs
 

@@ -167,6 +167,7 @@ function buildToolSections(
         "Timeout",
         formatNumber(getNumberProperty(args, "timeoutMs") ?? DEFAULT_TIMEOUT_MS, " ms"),
       );
+      pushSection(sections, "Background Job ID", getStringProperty(result, "backgroundJobId"));
       break;
     }
 

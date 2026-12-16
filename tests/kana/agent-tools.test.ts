@@ -346,6 +346,69 @@ describe("Kana Agent tools", () => {
     }
   });
 
+  test("enables shell timeout auto-backgrounding only when Job inspection and kill tools are enabled", async () => {
+    const manager = new BackgroundJobManager();
+    const backgroundJobs = manager.bind(manager.createOwner("session-1"), { maxConcurrent: 2 });
+    const context = { toolCallId: "shell-1", update: () => {} };
+    try {
+      const enabledAgent = withKanaAgentEnvironment(() =>
+        createAgentForTest(
+          {
+            ...testConfig(),
+            agent: { ...testConfig().agent, tools: ["shell", "job_output", "job_kill"] },
+          },
+          { backgroundJobs },
+        ),
+      );
+      const enabledShell = enabledAgent.state.tools.find((tool) => tool.name === "shell");
+      const enabledOutcome = await enabledShell?.execute(
+        { command: "sleep 30", timeoutMs: 40 },
+        context,
+      );
+      expect(enabledOutcome).toMatchObject({
+        isError: false,
+        result: { timedOut: false, backgroundJobId: expect.stringMatching(/^job_/) },
+      });
+
+      const withoutKillAgent = withKanaAgentEnvironment(() =>
+        createAgentForTest(
+          {
+            ...testConfig(),
+            agent: { ...testConfig().agent, tools: ["shell", "job_output"] },
+          },
+          { backgroundJobs },
+        ),
+      );
+      const withoutKillShell = withoutKillAgent.state.tools.find((tool) => tool.name === "shell");
+      const withoutKillOutcome = await withoutKillShell?.execute(
+        { command: "sleep 30", timeoutMs: 40 },
+        context,
+      );
+      expect(withoutKillOutcome).toMatchObject({
+        isError: true,
+        result: { exitCode: null, timedOut: true },
+      });
+
+      const childAgent = withKanaAgentEnvironment(() =>
+        createAgentForTest(testConfig(), {
+          backgroundJobs,
+          subagentProfile: { ...subagentProfile(), tools: ["shell"] },
+        }),
+      );
+      const childShell = childAgent.state.tools.find((tool) => tool.name === "shell");
+      const childOutcome = await childShell?.execute(
+        { command: "sleep 30", timeoutMs: 40 },
+        context,
+      );
+      expect(childOutcome).toMatchObject({
+        isError: true,
+        result: { exitCode: null, timedOut: true },
+      });
+    } finally {
+      await manager.close();
+    }
+  });
+
   test("restricts a child to its role-card tools and excludes orchestration tools", () => {
     const profile: KanaSubagentProfile = {
       ...subagentProfile(),
