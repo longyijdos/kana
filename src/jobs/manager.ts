@@ -77,6 +77,7 @@ type StartBackgroundJobOptions = {
   readonly kind: string;
   readonly label: string;
   readonly cwd?: string;
+  readonly initialOutput?: readonly BackgroundJobOutputChunk[];
   run(context: BackgroundJobProducerContext): Promise<BackgroundJobProducerResult>;
 };
 
@@ -201,6 +202,14 @@ export class BackgroundJobManager {
       },
       logger,
     );
+    if (options.initialOutput?.length) {
+      for (const chunk of options.initialOutput) {
+        this.appendOutput(job, chunk.stream, chunk.text);
+      }
+      // Foreground output was already returned to the Agent; retain it for TUI peek only.
+      job.state.readSequence = job.state.nextSequence;
+      job.state.unreadDroppedBytes = 0;
+    }
     logger.info("background_job.started", { jobId: summary.id, producer: options.kind });
 
     let producer: Promise<BackgroundJobProducerResult>;

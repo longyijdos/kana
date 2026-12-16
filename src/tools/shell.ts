@@ -1,6 +1,12 @@
 import path from "node:path";
 import { Type } from "typebox";
-import { NON_INTERACTIVE_COMMAND_PREFIX, resolveShell, runCommandProcess } from "./command-process";
+import type { BackgroundJobClient, BackgroundJobOutputChunk } from "@/jobs";
+import {
+  type CommandProcessResult,
+  NON_INTERACTIVE_COMMAND_PREFIX,
+  resolveShell,
+  startCommandProcess,
+} from "./command-process";
 import { strictObject } from "./strict-object";
 import type { Tool } from "./tool";
 import { resolveWorkspaceDirectory } from "./workspace-path";
@@ -42,12 +48,14 @@ export type ShellToolResult = {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  backgroundJobId?: string;
 };
 
 export type ShellToolOptions = {
   root?: string;
   shell?: string;
   maxTimeoutMs?: number;
+  backgroundJobs?: BackgroundJobClient;
 };
 
 export function createShellTool(
@@ -56,17 +64,19 @@ export function createShellTool(
   const root = path.resolve(options.root ?? process.cwd());
   const shell = resolveShell(options.shell);
   const maxTimeoutMs = options.maxTimeoutMs ?? DEFAULT_SHELL_MAX_TIMEOUT_MS;
+  const backgroundJobs = options.backgroundJobs;
 
   return {
     name: "shell",
     description:
-      "Run a foreground command with the current shell. Waits for the complete process group and returns stdout, stderr, and exit status.",
+      "Run a foreground command with the current shell and return stdout, stderr, and exit status once the command exits. Processes started with raw `&` are unmanaged and should redirect stdio if they must outlive the call.",
     parameters: createShellParameters(maxTimeoutMs),
     outputSchema: Type.Object({
       exitCode: Type.Union([Type.Number(), Type.Null()]),
       stdout: Type.String(),
       stderr: Type.String(),
       timedOut: Type.Boolean(),
+      ...(backgroundJobs ? { backgroundJobId: Type.Optional(Type.String()) } : {}),
     }),
     // Give shell time to clean up the process group and report its own timeout.
     execution: { deadlineMs: maxTimeoutMs + 1_000 },
@@ -91,25 +101,105 @@ export function createShellTool(
         context.update(createShellPartialResult(output));
       });
       const output: ShellOutputSnapshot = { stdout: "", stderr: "" };
-      let result: Awaited<ReturnType<typeof runCommandProcess>>;
+      // Nested codemode calls expect a synchronous terminal result.
+      const autoBackgroundTarget =
+        context.parentToolCallId === undefined ? backgroundJobs : undefined;
+      const handle = startCommandProcess({
+        command,
+        cwd: cwd.absolutePath,
+        shell,
+        prefix: NON_INTERACTIVE_COMMAND_PREFIX,
+        onOutput: (stream, text) => {
+          output[stream] += text;
+          partialEmitter.update(output);
+        },
+      });
+      const detachForegroundSignal = handle.attachSignal(context.signal);
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      let outcome:
+        | { readonly kind: "settled"; readonly result: CommandProcessResult }
+        | { readonly kind: "backgrounded"; readonly jobId: string };
 
       try {
-        result = await runCommandProcess({
-          command,
-          cwd: cwd.absolutePath,
-          shell,
-          prefix: NON_INTERACTIVE_COMMAND_PREFIX,
-          timeoutMs,
-          signal: context.signal,
-          onOutput: (stream, text) => {
-            output[stream] += text;
-            partialEmitter.update(output);
-          },
+        outcome = await new Promise((resolve, reject) => {
+          let resolved = false;
+          handle.done.then(
+            (result) => {
+              if (resolved) {
+                return;
+              }
+              resolved = true;
+              resolve({ kind: "settled", result });
+            },
+            (error) => {
+              if (resolved) {
+                return;
+              }
+              resolved = true;
+              reject(error);
+            },
+          );
+          timeout = setTimeout(() => {
+            if (resolved || context.signal?.aborted || handle.isStopping()) {
+              return;
+            }
+            if (autoBackgroundTarget) {
+              const initialOutput: BackgroundJobOutputChunk[] = [];
+              if (output.stdout) {
+                initialOutput.push({ stream: "stdout", text: output.stdout });
+              }
+              if (output.stderr) {
+                initialOutput.push({ stream: "stderr", text: output.stderr });
+              }
+              try {
+                const job = autoBackgroundTarget.start({
+                  kind: "shell",
+                  label: command,
+                  cwd: cwd.relativePath,
+                  initialOutput,
+                  run: ({ signal, write }) => {
+                    handle.setOutputSink(write);
+                    handle.attachSignal(signal);
+                    return handle.done.then((doneResult) => ({
+                      status: doneResult.status,
+                      exitCode: doneResult.exitCode,
+                    }));
+                  },
+                });
+                resolved = true;
+                resolve({ kind: "backgrounded", jobId: job.id });
+                return;
+              } catch {
+                // Concurrency limit or closed owner falls back to stopping on timeout.
+              }
+            }
+            handle.stop("timeout");
+          }, timeoutMs);
         });
       } finally {
+        if (timeout) {
+          clearTimeout(timeout);
+        }
+        detachForegroundSignal();
         partialEmitter.flush();
       }
 
+      if (outcome.kind === "backgrounded") {
+        const toolResult: ShellToolResult = {
+          exitCode: null,
+          stdout: output.stdout,
+          stderr: output.stderr,
+          timedOut: false,
+          backgroundJobId: outcome.jobId,
+        };
+        return {
+          content: formatShellContent(toolResult, timeoutMs),
+          result: toolResult,
+          isError: false,
+        };
+      }
+
+      const { result } = outcome;
       if (result.aborted) {
         throw new Error("Command aborted.");
       }
@@ -208,15 +298,13 @@ function createShellPartialEmitter(onOutput: (output: ShellOutputSnapshot) => vo
   };
 }
 
-function formatShellContent(result: ShellToolResult): string {
-  return [
-    `exitCode: ${result.exitCode}`,
-    `timedOut: ${result.timedOut}`,
-    "",
-    "stdout:",
-    result.stdout,
-    "",
-    "stderr:",
-    result.stderr,
-  ].join("\n");
+function formatShellContent(result: ShellToolResult, timeoutMs?: number): string {
+  const header = result.backgroundJobId
+    ? [
+        "status: backgrounded",
+        `backgroundJobId: ${result.backgroundJobId}`,
+        `note: Command did not finish within ${timeoutMs}ms and was moved to a background Job. Do not start another copy while it is running; completion will be delivered automatically when it finishes.`,
+      ]
+    : [`exitCode: ${result.exitCode}`, `timedOut: ${result.timedOut}`];
+  return [...header, "", "stdout:", result.stdout, "", "stderr:", result.stderr].join("\n");
 }

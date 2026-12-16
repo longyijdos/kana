@@ -165,7 +165,7 @@ The following table describes the successful public result contracts of all buil
 | `view_image` | `{ path, mimeType, width, height, byteSize }`; the normalized image is returned separately in `images`. |
 | `write` | `{ path, bytesWritten }` |
 | `edit` | `{ path, replacements, bytesWritten }` |
-| `shell` | `{ exitCode, stdout, stderr, timedOut }`; live updates contain only bounded `stdout` and `stderr`. |
+| `shell` | `{ exitCode, stdout, stderr, timedOut, backgroundJobId? }`; live updates contain only bounded `stdout` and `stderr`. |
 | `job_start` | `{ jobId, status }` |
 | `job_list` | `BackgroundJobSummary[]`; each summary contains `{ id, kind, label, cwd?, status, startedAt, finishedAt?, exitCode }`. |
 | `job_output` | `{ status, chunks, droppedBytes, waitTimedOut, exitCode }` |
@@ -201,11 +201,11 @@ File tools and `shell` resolve relative paths against their configured root, whi
 
 For the main Agent and subagents, the upper bound for an explicit `timeoutMs` is [`agent.shell_max_timeout_ms`](configuration.md#other-tables). For example, setting it to `3600000` permits a direct call with `timeoutMs: 1800000`. Calls through `run_code` are also subject to its separate deadline. Set `agent.run_code_deadline_ms` high enough to cover the entire script, not just one command.
 
-Each command runs in its own process group. Foreground execution waits for the group rather than only the top-level shell, so raw `command &` does not escape normal cancellation or timeout. Explicit daemonization into another process session may leave that boundary. A non-zero exit code is a completed command result, not a tool infrastructure error; timeout records a `null` exit code and `isError: true`.
+Each command runs in its own process group. Normal completion waits for the top-level shell to exit and drains stdout/stderr with a short bounded grace period rather than waiting for the entire process group to empty; cancellation always terminates the whole process group. Leftover processes started with raw `command &` are unmanaged (no Job ID, output capture, completion delivery, or session-close cleanup) and should redirect stdio if they must outlive the call. When a direct `shell` call reaches `timeoutMs` on a session with `job_output` and `job_kill` enabled, it hands the live process off to `BackgroundJobManager` and returns its `backgroundJobId` (`exitCode: null`, `timedOut: false`, `isError: false`) while preserving prior foreground output for TUI peek and starting the Agent read cursor at subsequent output. In subagents, nested `run_code` calls, local shell runs, when those Job tools are disabled, or when the concurrent-Job limit is full, timeout falls back to terminating the process group (`exitCode: null`, `timedOut: true`, `isError: true`). A non-zero exit code is a completed command result, not a tool infrastructure error.
 
 ## Background Jobs
 
-`job_start` launches the same Shell execution under `BackgroundJobManager`, returns a session-owned Job ID immediately, and has no default command timeout. Use it when work must outlive one tool call; raw shell background syntax does not provide the same ownership and cleanup.
+`job_start` launches the same Shell execution under `BackgroundJobManager`, returns a session-owned Job ID immediately, and has no default command timeout. Pass a foreground command without a trailing `&` so the Job stays active until it finishes. Use it when long-running work needs session ownership, output capture, completion delivery, and cleanup; raw shell background syntax does not provide those guarantees.
 
 The generic manager is independent of Kana Agent construction. An owner binds Jobs to one session instance, enforces its concurrent-Job limit, and stops all owned process groups during disposal. Each Job retains at most the latest 1 MiB of combined stdout/stderr in memory. Metadata stores only a whitespace-normalized command label bounded to 512 UTF-8 bytes; the original command stays in the tool call.
 

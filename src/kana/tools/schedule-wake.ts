@@ -78,7 +78,7 @@ const listWakesParameters = strictObject({});
 const cancelWakeParameters = strictObject({
   id: Type.String({
     minLength: 1,
-    description: "The schedule ID returned by schedule_wake or list_wakes.",
+    description: "Stable wake schedule ID to cancel.",
   }),
 });
 

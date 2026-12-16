@@ -7,8 +7,13 @@ import { getStringProperty } from "../properties";
 export function formatShellOutput(result: object): string {
   const stdout = getStringProperty(result, "stdout");
   const stderr = getStringProperty(result, "stderr");
-
-  return joinOutputStreams(stdout, stderr).trimEnd();
+  const backgroundJobId = getStringProperty(result, "backgroundJobId");
+  const output = joinOutputStreams(stdout, stderr).trimEnd();
+  if (!backgroundJobId) {
+    return output;
+  }
+  const notice = `Moved to background Job ${backgroundJobId}.`;
+  return output ? `${output}\n${notice}` : notice;
 }
 
 function joinOutputStreams(stdout: string | undefined, stderr: string | undefined): string {

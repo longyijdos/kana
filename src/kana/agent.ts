@@ -154,6 +154,12 @@ export function createKanaAgent(
     createShellTool({
       root: cwd,
       maxTimeoutMs: config.shellMaxTimeoutMs,
+      ...(backgroundJobs &&
+      !subagentProfile &&
+      enabledTools.has("job_output") &&
+      enabledTools.has("job_kill")
+        ? { backgroundJobs }
+        : {}),
     }),
   ]);
   const subagentProfiles = options.subagentProfiles ?? [];

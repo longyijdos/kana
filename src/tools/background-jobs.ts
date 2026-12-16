@@ -101,7 +101,7 @@ export function createJobStartTool(
   return {
     name: "job_start",
     description:
-      "Start a session-owned background shell command and return immediately with its Job ID and launch status. The command continues running after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools—do not poll job_output solely to detect completion.",
+      "Start a session-owned background shell command and return immediately with its Job ID and launch status. Pass a foreground command without a trailing `&`; the command continues running after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools—do not poll for status or output solely to detect completion.",
     parameters: jobStartParameters,
     outputSchema: Type.Object({
       jobId: Type.String(),
