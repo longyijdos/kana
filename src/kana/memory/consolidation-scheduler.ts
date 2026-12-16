@@ -77,9 +77,10 @@ export function createMemoryConsolidationQueue(): MemoryConsolidationQueue {
 }
 
 export function createMemoryConsolidationScheduler(
-  config: KanaConfig,
+  config: KanaConfig | (() => KanaConfig),
   options: CreateMemoryConsolidationSchedulerOptions = {},
 ): MemoryConsolidationScheduler {
+  const getConfig = typeof config === "function" ? config : () => config;
   const defaultLogger = options.logger ?? createNoopLogger();
   const queue = options.queue ?? createMemoryConsolidationQueue();
   const shutdown = new AbortController();
@@ -106,7 +107,7 @@ export function createMemoryConsolidationScheduler(
   ) =>
     options.runIncremental
       ? options.runIncremental(scope, batch, logger, signal)
-      : runIncrementalMemoryConsolidation(config, {
+      : runIncrementalMemoryConsolidation(getConfig(), {
           scope,
           batch,
           cwd: options.cwd,

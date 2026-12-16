@@ -138,7 +138,7 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 
 编辑先在内存 transaction 中检查大小。只有 Agent 为本批每个 ID 都确认处理结论、并以 `stop` 结束时，Host 才提交正文和 checkpoint。已确认的批次可以在正文不变时推进 checkpoint。中止、出错、长度截断、`turn_limit` 或未确认都会保留原正文和进度。
 
-自动记忆合并属于进程持有的后台工作。TUI 或 headless 关闭时，host 会停止新的自动调度，取消并等待其创建过的全部 scheduler 中正在运行或排队的合并 Agent（包括模型重配后被替换的 scheduler），然后才关闭外部资源。`remember` 已写入 daily 暂存的条目会完整保留；被中止的内存 transaction 不会修改长期 `memory.md`。
+自动记忆合并属于进程持有的后台工作。TUI 或 headless 关闭时，host 会停止新的自动调度，取消并等待其 scheduler 中正在运行或排队的合并 Agent，然后才关闭外部资源。`remember` 已写入 daily 暂存的条目会完整保留；被中止的内存 transaction 不会修改长期 `memory.md`。
 
 ## 全量压缩与保留
 

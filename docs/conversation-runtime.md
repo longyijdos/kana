@@ -118,7 +118,7 @@ Normal and clean launch modes use the same runtime types. In clean mode the host
 
 `ConversationRuntime.close()` is idempotent. It prevents new work, discards Goal state, stops wake/inbox/Job observation, clears pending input, aborts the Agent, and asks the host to settle the foreground Agent together with the active session's background Jobs and subagents. It then disposes the wake scheduler and listeners.
 
-The frontend closes the runtime before closing the host. Host shutdown stops new memory scheduling and waits for every memory scheduler, lets the registry finish background-job and artifact cleanup, and finally closes MCP. A session replacement cleans that session's artifact store immediately after its foreground and Job barrier; shutdown retains artifact cleanup until the broader host barrier so memory work cannot lose resources it still owns.
+The frontend closes the runtime before closing the host. Host shutdown stops new memory scheduling and waits for its memory scheduler, lets the registry finish background-job and artifact cleanup, and finally closes MCP. A session replacement cleans that session's artifact store immediately after its foreground and Job barrier; shutdown retains artifact cleanup until the broader host barrier so memory work cannot lose resources it still owns.
 
 ## Frontend responsibilities
 

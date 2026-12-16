@@ -118,7 +118,7 @@ Normal 与 clean 启动模式使用同一套 runtime 类型。Clean 模式下，
 
 `ConversationRuntime.close()` 是幂等的。它阻止新工作、丢弃 Goal 状态、停止 wake/inbox/Job 观察、清空 pending input、中止 Agent，并请求 Host 一并等待前台 Agent、活动 session 的后台 Job 与 subagent。之后再释放 wake scheduler 和 listener。
 
-前端先关闭 runtime，再关闭 Host。Host shutdown 会停止新的记忆调度并等待所有 memory scheduler，让 registry 完成 background-job 与 artifact 清理，最后关闭 MCP。Session 替换会在前台与 Job barrier 结束后立即清理该 session 的 artifact store；shutdown 则把 artifact 清理留到更宽的 Host barrier，以免仍持有资源的记忆任务提前失去依赖。
+前端先关闭 runtime，再关闭 Host。Host shutdown 会停止新的记忆调度并等待其 memory scheduler，让 registry 完成 background-job 与 artifact 清理，最后关闭 MCP。Session 替换会在前台与 Job barrier 结束后立即清理该 session 的 artifact store；shutdown 则把 artifact 清理留到更宽的 Host barrier，以免仍持有资源的记忆任务提前失去依赖。
 
 ## 前端职责
 

@@ -145,7 +145,6 @@ export class KanaConversationHost<TConfiguration = never> {
   ) => void;
   private readonly sessionRegistry: HostedSessionRegistry;
   private readonly memoryConsolidationQueue: MemoryConsolidationQueue;
-  private readonly memoryConsolidationSchedulers = new Set<MemoryConsolidationScheduler>();
   private readonly memoryActivityListeners = new Set<(event: MemoryConsolidationEvent) => void>();
   private readonly oauthTokenStore;
   private readonly customProviderSnapshot: KanaCustomProviderSnapshot;
@@ -195,7 +194,7 @@ export class KanaConversationHost<TConfiguration = never> {
       getSubagentMaxLive: () => this.configData.agent.subagents.maxLive,
     });
     this.memoryConsolidationQueue = createMemoryConsolidationQueue();
-    this.memoryConsolidation = this.createMemoryConsolidation(this.configData);
+    this.memoryConsolidation = this.createMemoryConsolidation();
     this.wakeScheduler = createWakeScheduler();
 
     this.initialSession = this.sessionRegistry.initialize(options.session ?? { type: "new" });
@@ -396,7 +395,7 @@ export class KanaConversationHost<TConfiguration = never> {
   }
 
   getMemoryActivity(): MemoryConsolidationActivity[] {
-    return [...this.memoryConsolidationSchedulers].flatMap((scheduler) => scheduler.getActivity());
+    return this.memoryConsolidation?.getActivity() ?? [];
   }
 
   subscribeMemoryActivity(listener: (event: MemoryConsolidationEvent) => void): () => void {
@@ -405,16 +404,13 @@ export class KanaConversationHost<TConfiguration = never> {
   }
 
   async close(): Promise<void> {
-    const schedulers = [...this.memoryConsolidationSchedulers];
+    const scheduler = this.memoryConsolidation;
     this.memoryConsolidation = undefined;
-    const schedulersSettled = Promise.all(schedulers.map((scheduler) => scheduler.close())).then(
-      () => undefined,
-    );
+    const schedulerSettled = scheduler?.close() ?? Promise.resolve();
 
     try {
-      await this.sessionRegistry.close(schedulersSettled);
+      await this.sessionRegistry.close(schedulerSettled);
     } finally {
-      this.memoryConsolidationSchedulers.clear();
       this.memoryActivityListeners.clear();
       await this.mcpRuntime.close();
     }
@@ -781,23 +777,18 @@ export class KanaConversationHost<TConfiguration = never> {
     });
   }
 
-  private createMemoryConsolidation(config: KanaConfig): MemoryConsolidationScheduler | undefined {
-    const scheduler =
-      this.customizations && config.memory.enabled
-        ? createMemoryConsolidationScheduler(config, {
-            env: this.env,
-            customProviderSnapshot: this.customProviderSnapshot,
-            queue: this.memoryConsolidationQueue,
-          })
-        : undefined;
-    if (scheduler) {
-      // Model reconfiguration can replace the active scheduler while an older
-      // one still owns work, so the host retains every instance for shutdown.
-      this.memoryConsolidationSchedulers.add(scheduler);
-      scheduler.subscribe((event) => {
-        for (const listener of this.memoryActivityListeners) listener(event);
-      });
+  private createMemoryConsolidation(): MemoryConsolidationScheduler | undefined {
+    if (!this.customizations || !this.configData.memory.enabled) {
+      return undefined;
     }
+    const scheduler = createMemoryConsolidationScheduler(() => this.configData, {
+      env: this.env,
+      customProviderSnapshot: this.customProviderSnapshot,
+      queue: this.memoryConsolidationQueue,
+    });
+    scheduler.subscribe((event) => {
+      for (const listener of this.memoryActivityListeners) listener(event);
+    });
     return scheduler;
   }
 

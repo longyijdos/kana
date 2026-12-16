@@ -138,7 +138,7 @@ The consolidation Agent uses its own `[memory.agent]` policy and no shell, file,
 
 Edits are size-checked in an in-memory transaction. The Agent must confirm a disposition for every supplied ID and end with `stop` before the Host commits both the body and the checkpoint. A confirmed batch can advance the checkpoint without changing the body. Abort, error, length truncation, `turn_limit`, and an unconfirmed batch leave both unchanged.
 
-Automatic consolidation is process-owned background work. During TUI or headless shutdown, the host stops new automatic scheduling, aborts running or queued consolidation Agents from every scheduler it created (including schedulers replaced by model reconfiguration), and awaits their settlement before closing external resources. The `remember` entry already stored in daily staging remains intact, while an aborted in-memory transaction does not modify durable `memory.md`.
+Automatic consolidation is process-owned background work. During TUI or headless shutdown, the host stops new automatic scheduling, aborts running or queued consolidation Agents in its scheduler, and awaits their settlement before closing external resources. The `remember` entry already stored in daily staging remains intact, while an aborted in-memory transaction does not modify durable `memory.md`.
 
 ## Full compaction and retention
 

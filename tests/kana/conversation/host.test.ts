@@ -399,6 +399,101 @@ describe("Kana conversation host", () => {
     }
   });
 
+  test("automatic memory consolidation follows inherited main model changes after reconfigure", async () => {
+    const env = createTempEnv();
+    process.env.KANA_HOME = env.KANA_HOME;
+    const requestedModels: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as { model?: string };
+        if (typeof body.model === "string") requestedModels.push(body.model);
+        return new Response(
+          [
+            'data: {"choices":[{"index":0,"delta":{"content":"Partial"}}]}',
+            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}',
+            'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}',
+            "data: [DONE]",
+            "",
+          ].join("\n\n"),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    });
+    const { providersDirectory } = getKanaConfigPaths(env);
+    mkdirSync(providersDirectory, { recursive: true });
+    writeFileSync(
+      path.join(providersDirectory, "memory-reconfigure.toml"),
+      [
+        `base_url = "http://127.0.0.1:${server.port}/v1"`,
+        "max_retries = 0",
+        "[[models]]",
+        'name = "initial-model"',
+        "context_window = 32768",
+        "max_output_tokens = 4096",
+        "[[models]]",
+        'name = "updated-model"',
+        "context_window = 32768",
+        "max_output_tokens = 4096",
+      ].join("\n"),
+    );
+    const model = new ControlledModel();
+    const host = createKanaConversationHost<string>({
+      env,
+      configOverrides: [
+        'agent.model.provider="custom:memory-reconfigure"',
+        'agent.model.name="initial-model"',
+      ],
+      applyAgentConfiguration: (draft, nextModel) => {
+        draft.agent.model.name = nextModel;
+      },
+      createAgent: (_config, options = {}) =>
+        new Agent({
+          model,
+          tools: [createRememberTool({ env, onRecorded: options.onMemoryRecorded })],
+          messages: options.messages,
+          beforeToolExecution: options.beforeToolExecution,
+          journal: options.journal,
+          logger: options.logger,
+          onRunCommitted: options.onRunCommitted,
+        }),
+    });
+    const runtime = createRuntime(host);
+    runtime.setBeforeToolExecution(() => ({ type: "continue" }));
+    try {
+      runtime.reconfigure("updated-model");
+
+      const run = runtime.submit({
+        ...messageIdentityForTest("user"),
+        role: "user",
+        content: "Remember after switching models.",
+      });
+      await waitFor(() => model.requests.length === 1);
+      model.requests[0]!.complete(
+        [
+          {
+            type: "tool_call",
+            id: "remember-after-switch",
+            name: "remember",
+            args: { scope: "project", content: "Switched model preference." },
+          },
+        ],
+        "toolUse",
+      );
+      await waitFor(() => model.requests.length === 2);
+      model.requests[1]!.complete("Saved.");
+      await run;
+
+      await waitFor(() => requestedModels.length === 1 && host.getMemoryActivity().length === 0);
+      expect(requestedModels).toEqual(["updated-model"]);
+    } finally {
+      await runtime.close();
+      await host.close();
+      server.stop(true);
+    }
+  });
+
   test.each([
     ["off", false],
     ["only", false],
