@@ -377,26 +377,106 @@ describe("shell tool", () => {
     });
   });
 
-  test("keeps raw shell backgrounding inside the foreground process lifetime", async () => {
+  test("allows redirected raw background processes to outlive shell exit", async () => {
     const root = await createTempRoot();
-    const sideEffectPath = path.join(root, "escaped.txt");
-    const sideEffectDelaySeconds = 1;
+    const shell = createShellTool({ root });
+    const pids: number[] = [];
+
+    try {
+      const okPidPath = path.join(root, "ok.pid");
+      const okResult = await shell.execute(
+        {
+          command: `sleep 30 >/dev/null 2>&1 & printf %s "$!" > ${shellQuote(okPidPath)}; printf foreground`,
+          timeoutMs: 5_000,
+        },
+        createToolContext(),
+      );
+      expectToolResult(okResult);
+      expect(okResult.result).toMatchObject({
+        exitCode: 0,
+        stdout: "foreground",
+        timedOut: false,
+      });
+      const okPid = Number(await readFile(okPidPath, "utf8"));
+      pids.push(okPid);
+      expect(isProcessRunning(okPid)).toBe(true);
+
+      const nonZeroPidPath = path.join(root, "nonzero.pid");
+      const nonZeroResult = await shell.execute(
+        {
+          command: `sleep 30 >/dev/null 2>&1 & printf %s "$!" > ${shellQuote(nonZeroPidPath)}; exit 7`,
+          timeoutMs: 5_000,
+        },
+        createToolContext(),
+      );
+      expectToolResult(nonZeroResult);
+      expect(nonZeroResult.result).toMatchObject({
+        exitCode: 7,
+        timedOut: false,
+      });
+      const nonZeroPid = Number(await readFile(nonZeroPidPath, "utf8"));
+      pids.push(nonZeroPid);
+      expect(isProcessRunning(nonZeroPid)).toBe(true);
+    } finally {
+      for (const pid of pids) {
+        terminateTestProcess(pid);
+      }
+    }
+  });
+
+  test("returns after the drain window when a background child keeps pipes open", async () => {
+    const root = await createTempRoot();
+    const pidPath = path.join(root, "pipe.pid");
+    const shell = createShellTool({ root });
+    let pid: number | undefined;
+
+    try {
+      const startedAt = Date.now();
+      const result = await shell.execute(
+        {
+          command: `sleep 30 & printf %s "$!" > ${shellQuote(pidPath)}; printf foreground`,
+          timeoutMs: 5_000,
+        },
+        createToolContext(),
+      );
+      const elapsedMs = Date.now() - startedAt;
+
+      expectToolResult(result);
+      expect(result.result).toMatchObject({
+        exitCode: 0,
+        stdout: "foreground",
+        timedOut: false,
+      });
+      expect(elapsedMs).toBeLessThan(2_000);
+      pid = Number(await readFile(pidPath, "utf8"));
+      expect(isProcessRunning(pid)).toBe(true);
+    } finally {
+      if (pid !== undefined) {
+        terminateTestProcess(pid);
+      }
+    }
+  });
+
+  test("timeout terminates background children in the command process group", async () => {
+    const root = await createTempRoot();
+    const pidPath = path.join(root, "timeout.pid");
     const shell = createShellTool({ root });
     const result = await shell.execute(
       {
-        command: `(sleep ${sideEffectDelaySeconds}; printf escaped > ${shellQuote(sideEffectPath)}) & printf foreground`,
+        command: `sleep 30 & printf %s "$!" > ${shellQuote(pidPath)}; wait`,
         timeoutMs: 100,
       },
       createToolContext(),
     );
-    expectToolResult(result);
 
+    expectToolResult(result);
     expect(result.result).toMatchObject({
       exitCode: null,
       timedOut: true,
     });
-    await new Promise((resolve) => setTimeout(resolve, sideEffectDelaySeconds * 1_000 + 100));
-    expect(existsSync(sideEffectPath)).toBe(false);
+    expect(result.isError).toBe(true);
+    const pid = Number(await readFile(pidPath, "utf8"));
+    await waitForCondition(() => !isProcessRunning(pid));
   });
 
   test("cancellation terminates background children in the command process group", async () => {
@@ -462,6 +542,14 @@ function isProcessRunning(pid: number): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+function terminateTestProcess(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Process already exited.
   }
 }
 

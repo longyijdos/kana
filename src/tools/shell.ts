@@ -60,7 +60,7 @@ export function createShellTool(
   return {
     name: "shell",
     description:
-      "Run a foreground command with the current shell. Waits for the complete process group and returns stdout, stderr, and exit status.",
+      "Run a foreground command with the current shell and return stdout, stderr, and exit status once the command exits. Processes started with raw `&` are unmanaged and should redirect stdio if they must outlive the call.",
     parameters: createShellParameters(maxTimeoutMs),
     outputSchema: Type.Object({
       exitCode: Type.Union([Type.Number(), Type.Null()]),

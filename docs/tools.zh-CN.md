@@ -201,11 +201,11 @@ Factory 直接返回包提供的沙箱，不改变结果格式。成功时返回
 
 主 Agent 和 Subagent 显式传入的 `timeoutMs` 受 [`agent.shell_max_timeout_ms`](configuration.zh-CN.md#其他配置表) 限制。例如，配置为 `3600000` 后，直接调用时可以传入 `timeoutMs: 1800000`。通过 `run_code` 调用还受它独立的 deadline 限制；设置 `agent.run_code_deadline_ms` 时要给整个脚本留足时间，而不是只考虑一条命令。
 
-每条命令在独立进程组中运行。前台执行等待整个进程组，而不只是顶层 shell，因此裸 `command &` 不会逃过正常取消或 timeout；显式 daemonize 到另一个 process session 仍可能离开该边界。非 0 exit code 是已完成命令结果，不是工具基础设施错误；timeout 使用 `null` exit code 与 `isError: true`。
+每条命令在独立进程组中运行。正常完成只等待顶层 shell 退出，并在短暂有界宽限期内排空 stdout/stderr，不再等待整个进程组清空；取消与 timeout 仍会终止整个进程组。通过裸 `command &` 拉起的残留进程不受托管（无 Job ID、输出回收、完成投递或 session 关闭清理），若需在调用返回后继续运行应重定向 stdio。非 0 exit code 是已完成命令结果，不是工具基础设施错误；timeout 使用 `null` exit code 与 `isError: true`。
 
 ## 后台 Jobs
 
-`job_start` 在 `BackgroundJobManager` 下启动同一 Shell 执行，立即返回 session-owned Job ID，并且默认没有 command timeout。需要工作跨越一次工具调用时应使用它；裸 shell 后台语法不提供相同的 owner 与清理语义。
+`job_start` 在 `BackgroundJobManager` 下启动同一 Shell 执行，立即返回 session-owned Job ID，并且默认没有 command timeout。应传入不带尾随 `&` 的前台命令，以保证 Job 在任务结束前保持运行。需要 session 所有权、输出回收、完成投递与清理语义的长任务应使用它；裸 shell 后台语法不提供这些保证。
 
 通用 manager 不依赖 Kana Agent 构造。Owner 把 Job 绑定到一个 session 实例，执行并发上限，并在 dispose 时停止全部所属进程组。每个 Job 在内存中最多保留最新 1 MiB stdout/stderr。Metadata 只保存空白规范化且不超过 512 UTF-8 字节的命令 label；原始命令仍在 tool call 中。
 

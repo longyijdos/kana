@@ -82,9 +82,6 @@ export async function runCommandProcess(
     requestStop("failure");
   }
 
-  while (!stopPromise && isProcessGroupRunning(proc.pid)) {
-    await delay(PROCESS_GROUP_POLL_MS);
-  }
   const quiescent = stopPromise ? await stopPromise : true;
   if (timeout) {
     clearTimeout(timeout);

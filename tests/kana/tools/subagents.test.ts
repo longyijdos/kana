@@ -28,7 +28,7 @@ describe("subagent tools", () => {
     });
     const wait = createWaitSubagentTool(client);
     expect(spawn.description.toLowerCase()).toContain("completion is delivered");
-    expect(spawn.description.toLowerCase()).toContain("do not poll wait_subagent solely");
+    expect(spawn.description.toLowerCase()).toContain("do not poll solely");
     expect(wait.description.toLowerCase()).toContain("notify the parent agent automatically");
     expect(wait.description.toLowerCase()).toContain("instead of repeatedly polling");
     const invocation = new AbortController();

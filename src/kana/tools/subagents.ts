@@ -110,7 +110,7 @@ export function createSpawnSubagentTool(
     name: "spawn_subagent",
     description: [
       "Start a new configured, session-owned subagent and return immediately with its stable ID.",
-      "The child continues independently after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools; do not poll wait_subagent solely to detect completion.",
+      "The child continues independently after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools; do not poll solely to detect completion.",
       "The child receives only its profile instructions and the task argument, so make the task self-contained.",
       "Choose only from these profiles:",
       ...options.profiles.map((profile) => {
@@ -193,7 +193,7 @@ export function createContinueSubagentTool(
     name: "continue_subagent",
     description: [
       "Start another run of a retained subagent in this session after its prior run has completed, errored, or been cancelled. The new run uses the same ID and committed history; it does not replay tool calls.",
-      "Read the prior result with wait_subagent before continuing. After an interruption, tell the child to check what was already done before repeating work that may have side effects.",
+      "Read the prior result before continuing. After an interruption, tell the child to check what was already done before repeating work that may have side effects.",
       "This does not send a message to a running subagent or restore one after a restart. It returns immediately, and the new run reports completion separately.",
     ].join(" "),
     parameters: continueParameters,
