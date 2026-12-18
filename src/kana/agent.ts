@@ -30,7 +30,7 @@ import type { KanaGoalSnapshot, KanaGoalUpdate } from "./conversation/goal-contr
 import type { WakeScheduler } from "./conversation/wake-scheduler";
 import type { KanaCustomProviderSnapshot } from "./custom-provider";
 import type { KanaMemoryEntry } from "./memory";
-import { createKanaAgentModelRuntime } from "./model";
+import { createKanaAgentModelRuntime, resolveKanaModelMetadata } from "./model";
 import { buildKanaPromptAssembly } from "./prompt";
 import type { KanaSkill } from "./skills/types";
 import type {
@@ -180,27 +180,11 @@ export function createKanaAgent(
       if (!profile.model) return runtime.imageInput;
       const cached = subagentImageInput.get(profile.digest);
       if (cached !== undefined) return cached;
-      let supported = false;
-      try {
-        supported = createKanaAgentModelRuntime(
-          {
-            ...config,
-            model: {
-              provider: profile.model.provider,
-              name: profile.model.name,
-              reasoningEffort: profile.model.reasoningEffort,
-            },
-          },
-          dependencies.providers,
-          {
-            env: options.env,
-            logger: options.logger,
-            customProviderSnapshot: options.customProviderSnapshot,
-          },
-        ).imageInput;
-      } catch {
-        supported = false;
-      }
+      const metadata = resolveKanaModelMetadata(profile.model.provider, profile.model.name, {
+        env: options.env,
+        customProviderSnapshot: options.customProviderSnapshot,
+      });
+      const supported = config.imageInput && metadata?.supportsImageInput === true;
       subagentImageInput.set(profile.digest, supported);
       return supported;
     };

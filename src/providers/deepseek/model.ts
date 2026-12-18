@@ -1,15 +1,9 @@
 import { BaseModel, type HostedToolAction, type ModelContext } from "@/core";
-import { isContextWindowFailure, readOpenAIErrorSignals } from "../context-window";
+import { normalizeOpenAIContextWindowError } from "../context-window";
 import { createProviderRequestSignal, fetchWithRetries, joinUrl } from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
-import { ResponsesStreamProcessor, type ResponsesStreamState } from "../responses";
-import {
-  assertOutputLimit,
-  createProviderRetryHooks,
-  streamProviderRequest,
-  toContextWindowError,
-} from "../run";
-import { readSseJson } from "../sse";
+import { streamResponsesWithRetries } from "../responses";
+import { assertOutputLimit, streamProviderRequest } from "../run";
 import { type DeepSeekModelMetadata, getDeepSeekModelMetadata } from "./metadata";
 import { buildDeepSeekRequest } from "./request";
 import type { DeepSeekModelConfig } from "./types";
@@ -36,13 +30,7 @@ export class DeepSeekModel extends BaseModel {
       context,
       {
         diagnostics: this.diagnostics,
-        normalizeError: (error) =>
-          toContextWindowError(error, "DeepSeek", (httpError) =>
-            isContextWindowFailure({
-              status: httpError.status,
-              ...readOpenAIErrorSignals(httpError.body),
-            }),
-          ),
+        normalizeError: (error) => normalizeOpenAIContextWindowError(error, "DeepSeek"),
       },
       async ({ stream, message, setPhase }) => {
         assertOutputLimit(
@@ -52,51 +40,45 @@ export class DeepSeekModel extends BaseModel {
         );
         setPhase("request_build");
         const body = JSON.stringify(buildDeepSeekRequest(context, config));
-        setPhase("http_request");
         const requestSignal = createProviderRequestSignal({
           timeoutMs: config.timeoutMs,
           signal: context.signal,
           timeoutMessage: `DeepSeek request timed out after ${config.timeoutMs}ms.`,
         });
+        const requestInit: RequestInit = {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "text/event-stream",
+            authorization: `Bearer ${config.apiKey}`,
+          },
+          body,
+          signal: requestSignal.signal,
+        };
         try {
-          const response = await fetchWithRetries(
-            joinUrl(config.baseUrl ?? DEFAULT_BASE_URL, "/responses"),
-            {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                accept: "text/event-stream",
-                authorization: `Bearer ${config.apiKey}`,
-              },
-              body,
-              signal: requestSignal.signal,
+          return await streamResponsesWithRetries({
+            stream,
+            message,
+            setPhase,
+            diagnostics: this.diagnostics,
+            requestSignal,
+            maxRetries: config.maxRetries ?? 0,
+            label: "DeepSeek",
+            processorOptions: {
+              provider: "deepseek",
+              providerLabel: "DeepSeek",
+              normalizeHostedToolAction: normalizeDeepSeekHostedToolAction,
             },
-            {
-              label: "DeepSeek API",
-              maxRetries: config.maxRetries ?? 0,
-              ...createProviderRetryHooks(stream, this.diagnostics, config.maxRetries ?? 0),
-            },
-          );
-          requestSignal.refresh();
-          stream.push({ type: "start", snapshot: message.snapshot() });
-
-          setPhase("response_stream");
-          const state: ResponsesStreamState = {};
-          const processor = new ResponsesStreamProcessor(stream, message, state, {
-            provider: "deepseek",
-            providerLabel: "DeepSeek",
-            normalizeHostedToolAction: normalizeDeepSeekHostedToolAction,
+            sendRequest: (retryOptions) =>
+              fetchWithRetries(
+                joinUrl(config.baseUrl ?? DEFAULT_BASE_URL, "/responses"),
+                requestInit,
+                {
+                  label: "DeepSeek API",
+                  ...retryOptions,
+                },
+              ),
           });
-          await readSseJson(
-            response,
-            "DeepSeek",
-            (event) => processor.apply(event),
-            requestSignal.refresh,
-          );
-          if (state.stopReason === undefined) {
-            throw new Error("DeepSeek stream ended before a terminal response event.");
-          }
-          return { stopReason: state.stopReason, usage: state.usage };
         } finally {
           requestSignal.dispose();
         }

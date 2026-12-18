@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { Tool } from "@/tools";
-import { strictObject } from "@/tools";
+import { strictObject } from "@/utils";
 import {
   assertKanaMemoryContentSize,
   type KanaMemoryCheckpoint,

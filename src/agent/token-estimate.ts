@@ -29,7 +29,7 @@ export function estimateMessagesTokens(messages: readonly Message[]): number {
   return messages.reduce((total, message) => total + estimateMessageTokens(message), 0);
 }
 
-function estimateMessageTokens(message: Message): number {
+export function estimateMessageTokens(message: Message): number {
   switch (message.role) {
     case "user":
       return 6 + estimateTextTokens(message.content) + estimateImageTokens(message.images);
@@ -41,22 +41,24 @@ function estimateMessageTokens(message: Message): number {
         estimateTextTokens(message.content) +
         estimateImageTokens(message.images)
       );
-    case "assistant":
-      return (
-        8 +
-        message.content.reduce((total, content) => {
-          switch (content.type) {
-            case "text":
-            case "thinking":
-              return total + 4 + estimateTextTokens(content.text);
-            case "tool_call":
-              return total + estimateToolCallTokens(content);
-            case "hosted_tool":
-              return total + estimateHostedToolTokens(content);
-          }
-          return total;
-        }, 0)
-      );
+    case "assistant": {
+      let total = 8;
+      for (const content of message.content) {
+        switch (content.type) {
+          case "text":
+          case "thinking":
+            total += 4 + estimateTextTokens(content.text);
+            break;
+          case "tool_call":
+            total += estimateToolCallTokens(content);
+            break;
+          case "hosted_tool":
+            total += estimateHostedToolTokens(content);
+            break;
+        }
+      }
+      return total;
+    }
   }
 }
 

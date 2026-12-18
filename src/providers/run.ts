@@ -6,6 +6,7 @@ import {
   type ModelContext,
   type ModelUsage,
 } from "@/core";
+import { errorCode } from "@/utils";
 import {
   type FetchWithRetriesOptions,
   isProviderInactivityTimeout,
@@ -18,7 +19,20 @@ import {
   type ProviderErrorCode,
   type ProviderRequestPhase,
 } from "./lifecycle";
-import { ResponsesStreamError } from "./responses/stream";
+
+export class ProviderStreamError extends Error {
+  constructor(
+    readonly eventType: string,
+    readonly retryable: boolean,
+    message: string,
+    readonly providerCode?: string,
+    readonly providerParam?: string,
+    readonly requestId?: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
 
 export type ProviderRunContext = {
   stream: AssistantEventStream;
@@ -70,7 +84,7 @@ export function streamProviderRequest(
           ...(error instanceof ProviderHttpError
             ? { httpStatus: error.status, providerCode: error.providerCode }
             : {}),
-          ...(error instanceof ResponsesStreamError
+          ...(error instanceof ProviderStreamError
             ? {
                 eventType: error.eventType,
                 ...(error.providerCode === undefined ? {} : { providerCode: error.providerCode }),
@@ -117,12 +131,16 @@ export function createProviderRetryHooks(
   stream: AssistantEventStream,
   diagnostics: ProviderDiagnostics,
   maxRetries: number,
+  nextAttempt?: () => number,
 ): Pick<FetchWithRetriesOptions, "onRetry" | "onRetryEnd"> {
+  let lastAttempt = 0;
   return {
     onRetry: (details) => {
-      diagnostics.retrying(details);
+      const attempt = nextAttempt ? nextAttempt() : details.attempt;
+      lastAttempt = attempt;
+      diagnostics.retrying({ ...details, attempt });
       emitProviderRetryStart(stream, {
-        attempt: details.attempt,
+        attempt,
         maxRetries,
         delayMs: details.delayMs,
         errorCode: details.errorCode,
@@ -131,7 +149,7 @@ export function createProviderRetryHooks(
       });
     },
     onRetryEnd: (attempt) => {
-      stream.push({ type: "retry_end", attempt });
+      stream.push({ type: "retry_end", attempt: nextAttempt ? lastAttempt : attempt });
     },
   };
 }
@@ -211,7 +229,7 @@ function isRetryTimeoutError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
-  const code = (error as NodeJS.ErrnoException).code;
+  const code = errorCode(error);
   return (
     error.name === "TimeoutError" ||
     code === "ETIMEDOUT" ||
@@ -227,7 +245,7 @@ function classifyProviderError(error: unknown, normalized: unknown): ProviderErr
   if (error instanceof ProviderHttpError) {
     return "PROVIDER_HTTP_ERROR";
   }
-  if (error instanceof ResponsesStreamError) {
+  if (error instanceof ProviderStreamError) {
     return error.retryable ? "PROVIDER_STREAM_TRANSIENT_ERROR" : "PROVIDER_STREAM_ERROR";
   }
   return undefined;

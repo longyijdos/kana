@@ -1,13 +1,13 @@
 import { BaseModel, type ModelContext } from "@/core";
-import { isContextWindowFailure, readOpenAIErrorSignals } from "../context-window";
-import { createProviderRequestSignal, fetchWithRetries, joinUrl } from "../http";
-import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
+import { normalizeOpenAIContextWindowError } from "../context-window";
 import {
-  assertOutputLimit,
-  createProviderRetryHooks,
-  streamProviderRequest,
-  toContextWindowError,
-} from "../run";
+  createCustomProviderRequestInit,
+  createProviderRequestSignal,
+  fetchWithRetries,
+  joinUrl,
+} from "../http";
+import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
+import { assertOutputLimit, createProviderRetryHooks, streamProviderRequest } from "../run";
 import { readSseJson } from "../sse";
 import { buildOpenAICompatibleRequest } from "./request";
 import {
@@ -17,11 +17,7 @@ import {
   finishOpenAICompatibleToolCalls,
   getOpenAICompatibleDoneReason,
 } from "./stream";
-import type {
-  OpenAICompatibleChunk,
-  OpenAICompatibleModelConfig,
-  OpenAICompatibleStreamState,
-} from "./types";
+import type { OpenAICompatibleModelConfig, OpenAICompatibleStreamState } from "./types";
 
 const LABEL = "OpenAI-compatible provider";
 
@@ -50,13 +46,7 @@ export class OpenAICompatibleModel extends BaseModel {
       context,
       {
         diagnostics: this.diagnostics,
-        normalizeError: (error) =>
-          toContextWindowError(error, config.provider, (httpError) =>
-            isContextWindowFailure({
-              status: httpError.status,
-              ...readOpenAIErrorSignals(httpError.body),
-            }),
-          ),
+        normalizeError: (error) => normalizeOpenAIContextWindowError(error, config.provider),
       },
       async ({ stream, message, setPhase }) => {
         assertOutputLimit(
@@ -76,20 +66,7 @@ export class OpenAICompatibleModel extends BaseModel {
           setPhase("http_request");
           const response = await fetchWithRetries(
             joinUrl(config.baseUrl, "/chat/completions"),
-            {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                accept: "text/event-stream",
-                ...config.headers,
-                ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
-              },
-              body,
-              signal: requestSignal.signal,
-              // Redirects can forward authorization headers to a different
-              // origin, so compatible endpoints must expose their final URL.
-              redirect: "error",
-            },
+            createCustomProviderRequestInit(config, body, requestSignal.signal),
             {
               label: LABEL,
               maxRetries: config.maxRetries ?? 0,
@@ -120,8 +97,7 @@ export class OpenAICompatibleModel extends BaseModel {
             await readSseJson(
               response,
               LABEL,
-              (chunk) =>
-                applyOpenAICompatibleChunk(stream, message, state, chunk as OpenAICompatibleChunk),
+              (chunk) => applyOpenAICompatibleChunk(stream, message, state, chunk),
               requestSignal.refresh,
             );
           } catch (error) {

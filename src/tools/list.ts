@@ -1,10 +1,14 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
+import { strictObject } from "@/utils";
 import { clampLimit } from "./limit";
-import { strictObject } from "./strict-object";
 import type { Tool } from "./tool";
-import { joinWorkspacePath, resolveExistingWorkspaceDirectory } from "./workspace-path";
+import {
+  joinWorkspacePath,
+  readEntryType,
+  resolveExistingWorkspaceDirectory,
+} from "./workspace-path";
 
 export const DEFAULT_LIST_LIMIT = 200;
 const MAX_LIST_LIMIT = 2000;
@@ -118,22 +122,6 @@ export function createListTool(
       };
     },
   };
-}
-
-function readEntryType(stats: Awaited<ReturnType<typeof lstat>>): ListEntryType {
-  if (stats.isSymbolicLink()) {
-    return "symlink";
-  }
-
-  if (stats.isDirectory()) {
-    return "directory";
-  }
-
-  if (stats.isFile()) {
-    return "file";
-  }
-
-  return "other";
 }
 
 function compareEntries(left: ListToolEntry, right: ListToolEntry): number {

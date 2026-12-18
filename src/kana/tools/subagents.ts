@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import type { Tool } from "@/tools";
+import { strictObject } from "@/utils";
 import type {
   KanaSubagentClient,
   KanaSubagentProfile,
@@ -47,53 +48,41 @@ type WaitSubagentResult = {
 
 type CancelSubagentResult = Pick<KanaSubagentSummary, "status" | "terminalReason">;
 
-const spawnParameters = Type.Object(
-  {
-    profile: Type.String({ minLength: 1, description: "Name of a configured subagent profile." }),
-    task: Type.String({
-      minLength: 1,
-      maxLength: MAX_TASK_CHARS,
-      description:
-        "One bounded, self-contained task. Include every relevant context item, constraint, path, and expected result because the child does not inherit the parent prompt or runtime context.",
+const spawnParameters = strictObject({
+  profile: Type.String({ minLength: 1, description: "Name of a configured subagent profile." }),
+  task: Type.String({
+    minLength: 1,
+    maxLength: MAX_TASK_CHARS,
+    description:
+      "One bounded, self-contained task. Include every relevant context item, constraint, path, and expected result because the child does not inherit the parent prompt or runtime context.",
+  }),
+});
+
+const waitParameters = strictObject({
+  agentId: Type.String({ minLength: 1, description: "Stable subagent ID." }),
+  timeoutMs: Type.Optional(
+    Type.Integer({
+      minimum: 0,
+      maximum: MAX_WAIT_MS,
+      default: 0,
+      description: "Wait up to this many milliseconds for the current run to finish.",
     }),
-  },
-  { additionalProperties: false },
-);
+  ),
+});
 
-const waitParameters = Type.Object(
-  {
-    agentId: Type.String({ minLength: 1, description: "Stable subagent ID." }),
-    timeoutMs: Type.Optional(
-      Type.Integer({
-        minimum: 0,
-        maximum: MAX_WAIT_MS,
-        default: 0,
-        description: "Wait up to this many milliseconds for the current run to finish.",
-      }),
-    ),
-  },
-  { additionalProperties: false },
-);
+const continueParameters = strictObject({
+  agentId: Type.String({ minLength: 1, description: "ID of a retained, non-running subagent." }),
+  message: Type.String({
+    minLength: 1,
+    maxLength: MAX_TASK_CHARS,
+    description: "Follow-up instruction for the next run. The child keeps its own history.",
+  }),
+});
 
-const continueParameters = Type.Object(
-  {
-    agentId: Type.String({ minLength: 1, description: "ID of a retained, non-running subagent." }),
-    message: Type.String({
-      minLength: 1,
-      maxLength: MAX_TASK_CHARS,
-      description: "Follow-up instruction for the next run. The child keeps its own history.",
-    }),
-  },
-  { additionalProperties: false },
-);
-
-const cancelParameters = Type.Object(
-  {
-    agentId: Type.String({ minLength: 1, description: "Stable subagent ID." }),
-    reason: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_CANCEL_REASON_CHARS })),
-  },
-  { additionalProperties: false },
-);
+const cancelParameters = strictObject({
+  agentId: Type.String({ minLength: 1, description: "Stable subagent ID." }),
+  reason: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_CANCEL_REASON_CHARS })),
+});
 
 export type CreateKanaSubagentToolsOptions = {
   subagents: KanaSubagentClient;

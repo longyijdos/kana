@@ -76,7 +76,7 @@ export class AgentInbox {
   }
 
   peekNextStep(): AgentInboxItem | undefined {
-    return cloneItem(this.nextStepItems[0]);
+    return this.nextStepItems[0];
   }
 
   shiftNextStep(): AgentInboxItem | undefined {
@@ -126,7 +126,7 @@ export class AgentInbox {
 
       const [removed] = items.splice(index, 1);
       this.pendingIds.delete(id);
-      return cloneItem(removed);
+      return removed;
     }
     return undefined;
   }
@@ -161,8 +161,4 @@ export class AgentInbox {
   private itemsFor(lane: AgentInputLane): AgentInboxItem[] {
     return lane === "next-step" ? this.nextStepItems : this.nextTurnItems;
   }
-}
-
-function cloneItem(item: AgentInboxItem | undefined): AgentInboxItem | undefined {
-  return item === undefined ? undefined : item;
 }

@@ -99,7 +99,7 @@ export async function finalizeToolResult(
   const additionalMessages: UserMessage[] = [];
   const durable = snapshotDurableResult(executed.result.result);
   let persistResult =
-    durable !== undefined && durable.byteLength <= MAX_PERSISTED_TOOL_RESULT_BYTES;
+    durable?.cloned !== undefined && durable.byteLength <= MAX_PERSISTED_TOOL_RESULT_BYTES;
 
   for (const policy of policies) {
     try {
@@ -140,21 +140,23 @@ export async function finalizeToolResult(
     content,
     additionalMessages,
     persistResult,
-    result: durable?.value ?? executed.result.result,
+    result: persistResult && durable?.cloned ? durable.cloned.value : executed.result.result,
     ...(artifact === undefined ? {} : { artifact }),
   };
 }
 
-// Tool results are arbitrary values owned by tool code. The journal keeps a
-// detached copy, and a value that cannot be serialized is never persisted.
-function snapshotDurableResult(value: unknown): { value: unknown; byteLength: number } | undefined {
+// Tool results are arbitrary values owned by tool code. Measure serialized size
+// before cloning so oversized results never pay a deep clone just to be dropped.
+function snapshotDurableResult(
+  value: unknown,
+): { byteLength: number; cloned?: { value: unknown } } | undefined {
   try {
-    const snapshot = structuredClone(value);
-    const serialized = JSON.stringify(snapshot);
-    return {
-      value: snapshot,
-      byteLength: serialized === undefined ? 0 : Buffer.byteLength(serialized, "utf8"),
-    };
+    const serialized = JSON.stringify(value);
+    const byteLength = serialized === undefined ? 0 : Buffer.byteLength(serialized, "utf8");
+    if (byteLength > MAX_PERSISTED_TOOL_RESULT_BYTES) {
+      return { byteLength };
+    }
+    return { byteLength, cloned: { value: structuredClone(value) } };
   } catch {
     return undefined;
   }

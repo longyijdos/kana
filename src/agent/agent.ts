@@ -134,6 +134,7 @@ export class Agent {
   private readonly onCompactionCommitted?: AgentCompactionCommittedHook;
   private readonly journal?: AgentJournal;
   private readonly contextManager?: ContextManager;
+  private readonly messageIds = new Set<MessageId>();
   private messages: readonly Message[] = [];
   private system?: string;
   private callableTools: readonly Tool[];
@@ -348,6 +349,7 @@ export class Agent {
       throw new Error("Cannot reset Agent while it is running.");
     }
     this.messages = [];
+    this.messageIds.clear();
     this.streamingMessage = undefined;
     this.pendingToolCalls = new Set();
     this.error = undefined;
@@ -555,18 +557,21 @@ export class Agent {
   }
 
   private assertNewMessages(messages: readonly Message[]): void {
-    const ids = new Set<MessageId>(this.messages.map((message) => message.id));
+    const batchIds = new Set<MessageId>();
     for (const message of messages) {
-      if (ids.has(message.id)) {
+      if (this.messageIds.has(message.id) || batchIds.has(message.id)) {
         throw new Error(`Duplicate Message id in Agent history: ${message.id}`);
       }
-      ids.add(message.id);
+      batchIds.add(message.id);
     }
   }
 
   private appendHistory(messages: readonly Message[]): void {
     this.assertNewMessages(messages);
     this.messages = [...this.messages, ...messages];
+    for (const message of messages) {
+      this.messageIds.add(message.id);
+    }
   }
 
   private resetToolResultPoliciesFor(messages: readonly UserMessage[]): void {

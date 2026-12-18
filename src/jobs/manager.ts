@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-
 import { createNoopLogger, type Logger } from "@/logging";
+import { sliceUtf8Prefix } from "@/utils";
 import { type OwnedTask, type OwnedTaskEvent, OwnedTaskRegistry } from "./owned-tasks";
 
 const DEFAULT_MAX_RETAINED_OUTPUT_BYTES = 1024 * 1024;
@@ -386,17 +386,7 @@ function normalizeBackgroundJobLabel(value: string): string {
 
   const marker = "…";
   const maxContentBytes = MAX_BACKGROUND_JOB_LABEL_BYTES - Buffer.byteLength(marker);
-  let content = "";
-  let contentBytes = 0;
-  for (const character of normalized) {
-    const characterBytes = Buffer.byteLength(character);
-    if (contentBytes + characterBytes > maxContentBytes) {
-      break;
-    }
-    content += character;
-    contentBytes += characterBytes;
-  }
-  return `${content.trimEnd()}${marker}`;
+  return `${sliceUtf8Prefix(normalized, maxContentBytes).trimEnd()}${marker}`;
 }
 
 function isActive(status: BackgroundJobStatus): status is "running" | "stopping" {

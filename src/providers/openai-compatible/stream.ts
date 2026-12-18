@@ -2,11 +2,8 @@ import type { AssistantEventStream, AssistantMessageBuilder, ToolCallContent } f
 import { isRecord } from "@/utils";
 import { parseToolArguments } from "../tool-arguments";
 import type {
-  OpenAICompatibleChunk,
-  OpenAICompatibleDelta,
   OpenAICompatibleFinishReason,
   OpenAICompatibleStreamState,
-  OpenAICompatibleToolCallDelta,
   PendingOpenAICompatibleToolCall,
 } from "./types";
 import { OPENAI_COMPATIBLE_ASSISTANT_REPLAY_TYPE } from "./types";
@@ -15,36 +12,54 @@ export function applyOpenAICompatibleChunk(
   stream: AssistantEventStream,
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
-  chunk: OpenAICompatibleChunk,
+  chunk: Record<string, unknown>,
 ): void {
-  if (chunk.error !== undefined) {
-    throw new Error("OpenAI-compatible provider returned an error event in its completion stream.");
+  if (chunk.error !== undefined && chunk.error !== null) {
+    const detail = readStreamErrorDetail(chunk.error);
+    throw new Error(
+      detail
+        ? `OpenAI-compatible provider returned an error event: ${detail}`
+        : "OpenAI-compatible provider returned an error event in its completion stream.",
+    );
   }
   // Some proxies attach a partial usage object to every streamed chunk and only
   // fill in total_tokens on the final one. Ignore incomplete snapshots instead
   // of failing the whole turn.
-  if (chunk.usage && typeof chunk.usage.total_tokens === "number") {
+  if (isRecord(chunk.usage) && typeof chunk.usage.total_tokens === "number") {
     state.usage = toModelUsage(chunk.usage);
   }
 
-  for (const choice of chunk.choices ?? []) {
+  if (!Array.isArray(chunk.choices)) {
+    return;
+  }
+
+  for (const choice of chunk.choices) {
+    if (!isRecord(choice)) {
+      continue;
+    }
     // Kana requests one completion. Ignore defensive extra choices instead of
     // interleaving independent assistant messages into one core message.
-    if ((choice.index ?? 0) !== 0) {
+    const choiceIndex = typeof choice.index === "number" ? choice.index : 0;
+    if (choiceIndex !== 0) {
       continue;
     }
 
-    captureAssistantReplayDelta(state, choice.delta);
-    if (choice.delta?.reasoning_content) {
-      applyThinkingDelta(stream, message, state, choice.delta.reasoning_content);
+    const delta = isRecord(choice.delta) ? choice.delta : undefined;
+    captureAssistantReplayDelta(state, delta);
+    if (typeof delta?.reasoning_content === "string" && delta.reasoning_content.length > 0) {
+      applyThinkingDelta(stream, message, state, delta.reasoning_content);
     }
-    if (choice.delta?.content) {
-      applyTextDelta(stream, message, state, choice.delta.content);
+    if (typeof delta?.content === "string" && delta.content.length > 0) {
+      applyTextDelta(stream, message, state, delta.content);
     }
-    for (const toolCallDelta of choice.delta?.tool_calls ?? []) {
-      applyToolCallDelta(stream, message, state, toolCallDelta);
+    if (Array.isArray(delta?.tool_calls)) {
+      for (const toolCallDelta of delta.tool_calls) {
+        if (isRecord(toolCallDelta)) {
+          applyToolCallDelta(stream, message, state, toolCallDelta);
+        }
+      }
     }
-    if (choice.finish_reason) {
+    if (typeof choice.finish_reason === "string" && choice.finish_reason.length > 0) {
       if (!isSupportedFinishReason(choice.finish_reason)) {
         throw new Error(
           `OpenAI-compatible provider stream finished with unsupported reason ${choice.finish_reason}.`,
@@ -138,7 +153,7 @@ function settleAssistantReplay(state: OpenAICompatibleStreamState): void {
 
 function captureAssistantReplayDelta(
   state: OpenAICompatibleStreamState,
-  delta: OpenAICompatibleDelta | undefined,
+  delta: Record<string, unknown> | undefined,
 ): void {
   const replay = state.assistantReplay;
   if (!replay || !delta) {
@@ -248,15 +263,18 @@ function applyToolCallDelta(
   stream: AssistantEventStream,
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
-  delta: OpenAICompatibleToolCallDelta,
+  delta: Record<string, unknown>,
 ): void {
   finishOpenAICompatibleContent(stream, message, state);
-  const toolCallIndex = delta.index ?? 0;
+  const toolCallIndex = typeof delta.index === "number" ? delta.index : 0;
   const pending = getPendingToolCall(message, state, toolCallIndex);
+  const fn = isRecord(delta.function) ? delta.function : undefined;
+  const deltaId = typeof delta.id === "string" && delta.id.length > 0 ? delta.id : undefined;
+  const nameDelta = typeof fn?.name === "string" ? fn.name : "";
   message.update<ToolCallContent>(pending.contentIndex, (call) => ({
     ...call,
-    id: delta.id || call.id,
-    name: call.name + (delta.function?.name ?? ""),
+    id: deltaId ?? call.id,
+    name: call.name + nameDelta,
   }));
   if (pending.isNew) {
     stream.push({
@@ -265,7 +283,7 @@ function applyToolCallDelta(
       snapshot: message.snapshot(),
     });
   }
-  const argumentsDelta = delta.function?.arguments;
+  const argumentsDelta = typeof fn?.arguments === "string" ? fn.arguments : undefined;
   if (argumentsDelta) {
     message.update<ToolCallContent>(pending.contentIndex, (call) => ({
       ...call,
@@ -377,15 +395,23 @@ function getPendingToolCall(
   return { contentIndex, isNew: true };
 }
 
-function toModelUsage(
-  usage: NonNullable<OpenAICompatibleChunk["usage"]>,
-): OpenAICompatibleStreamState["usage"] {
+function toModelUsage(usage: Record<string, unknown>): OpenAICompatibleStreamState["usage"] {
   const promptTokens = readTokenCount(usage.prompt_tokens, "prompt_tokens");
   const completionTokens = readTokenCount(usage.completion_tokens, "completion_tokens");
   const totalTokens = readTokenCount(usage.total_tokens, "total_tokens");
+  const promptDetails = isRecord(usage.prompt_tokens_details)
+    ? usage.prompt_tokens_details
+    : undefined;
+  const completionDetails = isRecord(usage.completion_tokens_details)
+    ? usage.completion_tokens_details
+    : undefined;
   const cachedTokens = readOptionalTokenCount(
-    usage.prompt_tokens_details?.cached_tokens,
+    promptDetails?.cached_tokens,
     "prompt_tokens_details.cached_tokens",
+  );
+  const reasoningTokens = readOptionalTokenCount(
+    completionDetails?.reasoning_tokens,
+    "completion_tokens_details.reasoning_tokens",
   );
 
   return {
@@ -398,11 +424,29 @@ function toModelUsage(
           promptCacheHitTokens: cachedTokens,
           promptCacheMissTokens: Math.max(0, promptTokens - cachedTokens),
         }),
-    reasoningTokens: readOptionalTokenCount(
-      usage.completion_tokens_details?.reasoning_tokens,
-      "completion_tokens_details.reasoning_tokens",
-    ),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
   };
+}
+
+function readStreamErrorDetail(error: unknown): string | undefined {
+  if (typeof error === "string" && error.trim()) {
+    return error.trim();
+  }
+  if (!isRecord(error)) {
+    return undefined;
+  }
+  const message =
+    typeof error.message === "string" && error.message.trim() ? error.message.trim() : undefined;
+  const code =
+    typeof error.code === "string" && error.code.trim()
+      ? error.code.trim()
+      : typeof error.type === "string" && error.type.trim()
+        ? error.type.trim()
+        : undefined;
+  if (message && code && !message.includes(code)) {
+    return `${message} (${code})`;
+  }
+  return message ?? code;
 }
 
 function readTokenCount(value: unknown, name: string): number {

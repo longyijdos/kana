@@ -221,8 +221,14 @@ function readAssistantReplayFields(
   return {};
 }
 
+export const OPENAI_COMPATIBLE_MANAGED_ASSISTANT_FIELDS: ReadonlySet<string> = new Set([
+  "role",
+  "content",
+  "tool_calls",
+]);
+
 function isManagedAssistantField(field: string): boolean {
-  return field === "role" || field === "content" || field === "tool_calls";
+  return OPENAI_COMPATIBLE_MANAGED_ASSISTANT_FIELDS.has(field);
 }
 
 function toToolCall(content: ToolCallContent): Record<string, unknown> {

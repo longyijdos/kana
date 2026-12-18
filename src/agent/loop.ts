@@ -17,7 +17,7 @@ import type {
   ContextManager,
   PreparedContext,
 } from "./context-manager";
-import type { AgentEndReason, AgentEvent } from "./events";
+import type { AgentEndReason } from "./events";
 import {
   type AssembledPrompt,
   createRuntimeContextMessage,
@@ -25,9 +25,9 @@ import {
 } from "./prompt-assembly";
 import type { AgentSettings } from "./settings";
 import type { ToolResultPolicy } from "./tool-result-policy";
-import { type BeforeToolExecutionHook, ToolRuntime } from "./tool-runtime";
+import { type AgentEventSink, type BeforeToolExecutionHook, ToolRuntime } from "./tool-runtime";
 
-export type { BeforeToolExecutionHook } from "./tool-runtime";
+export type { AgentEventSink, BeforeToolExecutionHook } from "./tool-runtime";
 
 export type AgentContext = {
   system?: string;
@@ -51,8 +51,6 @@ export type AgentLoopConfig = {
   consumeTurnInputs?: () => Promise<UserMessage[]>;
   assemblePrompt?: () => Promise<AssembledPrompt>;
 };
-
-export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
 
 type AssistantTurnResult = {
   message: AssistantMessage;

@@ -1,11 +1,14 @@
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
-import { escapeRegExp, formatError, splitContentLines } from "@/utils";
+import { escapeRegExp, formatError, splitContentLines, strictObject } from "@/utils";
 import { clampLimit } from "./limit";
-import { strictObject } from "./strict-object";
 import type { Tool } from "./tool";
-import { joinWorkspacePath, resolveExistingWorkspacePath } from "./workspace-path";
+import {
+  joinWorkspacePath,
+  readRelativeGlobPattern,
+  resolveExistingWorkspacePath,
+} from "./workspace-path";
 
 export const DEFAULT_GREP_LIMIT = 100;
 const MAX_GREP_LIMIT = 2000;
@@ -124,7 +127,13 @@ export function createGrepTool(
       const contextLines = args.context ?? 0;
       const limit = clampLimit(args.limit ?? DEFAULT_GREP_LIMIT, MAX_GREP_LIMIT);
       const includeHidden = args.includeHidden ?? false;
-      const include = target.type === "directory" ? readRelativeGlob(args.include) : undefined;
+      const include =
+        target.type === "directory"
+          ? readRelativeGlobPattern(
+              args.include ?? DEFAULT_GREP_INCLUDE,
+              "Invalid grep include pattern.",
+            )
+          : undefined;
       const matcher = createMatcher(pattern, { literal, caseSensitive });
       const files = await collectSearchFiles(
         target,
@@ -174,26 +183,6 @@ export function createGrepTool(
       };
     },
   };
-}
-
-function readRelativeGlob(pattern: string | undefined): string {
-  const normalized = (pattern ?? DEFAULT_GREP_INCLUDE).trim();
-
-  if (
-    !normalized ||
-    normalized.includes("\0") ||
-    path.isAbsolute(normalized) ||
-    path.win32.isAbsolute(normalized) ||
-    hasParentPathSegment(normalized)
-  ) {
-    throw new Error("Invalid grep include pattern.");
-  }
-
-  return normalized;
-}
-
-function hasParentPathSegment(inputPath: string): boolean {
-  return inputPath.split(/[\\/]+/).some((segment) => segment === "..");
 }
 
 async function collectSearchFiles(

@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ToolCallContent } from "@/core";
-import { nonEmptyString, parseWithSchema, writeFileAtomic } from "@/utils";
+import { isRecord, nonEmptyString, parseWithSchema, writeFileAtomic } from "@/utils";
 import { getKanaConfigPaths } from "../path";
 import type { KanaToolApprovalConfig } from "./contracts";
 import { readOptionalConfigFile, withLockedConfigFile } from "./file-storage";
@@ -21,7 +21,23 @@ export const DEFAULT_KANA_TOOL_APPROVALS: KanaToolApprovals = {
   },
 };
 
-const ALWAYS_APPROVAL_TOOLS = new Set<string>(["delegate_user_task"]);
+const ALWAYS_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["delegate_user_task"]);
+
+const NON_APPROVAL_BUILT_IN_TOOLS: ReadonlySet<string> = new Set([
+  "run_code",
+  "mcp_list_tools",
+  "mcp_get_tool",
+  "remember",
+  "schedule_wake",
+  "list_wakes",
+  "cancel_wake",
+  "todo_write",
+  "update_goal",
+  "spawn_subagent",
+  "wait_subagent",
+  "continue_subagent",
+  "cancel_subagent",
+]);
 
 export type KanaToolApprovalStore = {
   load(): KanaToolApprovals;
@@ -36,21 +52,7 @@ export function shouldRequestToolApproval(
   if (ALWAYS_APPROVAL_TOOLS.has(toolCall.name)) {
     return true;
   }
-  if (
-    toolCall.name === "run_code" ||
-    toolCall.name === "mcp_list_tools" ||
-    toolCall.name === "mcp_get_tool" ||
-    toolCall.name === "remember" ||
-    toolCall.name === "schedule_wake" ||
-    toolCall.name === "list_wakes" ||
-    toolCall.name === "cancel_wake" ||
-    toolCall.name === "todo_write" ||
-    toolCall.name === "update_goal" ||
-    toolCall.name === "spawn_subagent" ||
-    toolCall.name === "wait_subagent" ||
-    toolCall.name === "continue_subagent" ||
-    toolCall.name === "cancel_subagent"
-  ) {
+  if (NON_APPROVAL_BUILT_IN_TOOLS.has(toolCall.name)) {
     return false;
   }
 
@@ -156,19 +158,17 @@ function isTrustedToolCall(approvals: KanaToolApprovals, toolCall: ToolCallConte
 
   return (
     command !== undefined &&
-    (approvals.shell.exactCommands.includes(normalizeShellCommand(command)) ||
+    (approvals.shell.exactCommands.includes(command) ||
       isTrustedReadOnlyShellCommand(approvals, command))
   );
 }
 
 function readShellCommand(args: unknown): string | undefined {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+  if (!isRecord(args)) {
     return undefined;
   }
 
-  const command = (args as Record<string, unknown>).command;
-
-  return typeof command === "string" ? normalizeShellCommand(command) : undefined;
+  return typeof args.command === "string" ? normalizeShellCommand(args.command) : undefined;
 }
 
 function normalizeShellCommand(command: string): string {
@@ -182,15 +182,13 @@ function isTrustedReadOnlyShellCommand(approvals: KanaToolApprovals, command: st
 }
 
 function readSimpleShellExecutable(command: string): string | undefined {
-  const normalized = normalizeShellCommand(command);
-
   // This whitelist is intentionally limited to a single simple command. Shell
   // composition can turn an otherwise read-only executable into a write.
-  if (!normalized || /[;&|<>()`$\\\n\r]/.test(normalized)) {
+  if (!command || /[;&|<>()`$\\\n\r]/.test(command)) {
     return undefined;
   }
 
-  const executable = normalized.match(/^\S+/)?.[0];
+  const executable = command.match(/^\S+/)?.[0];
 
   if (executable === undefined || executable.includes("/")) {
     return undefined;

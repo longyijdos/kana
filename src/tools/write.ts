@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
-import { strictObject } from "./strict-object";
+import { strictObject } from "@/utils";
 import type { Tool } from "./tool";
 import { resolveNewWorkspaceFile } from "./workspace-path";
 

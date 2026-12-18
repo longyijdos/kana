@@ -101,8 +101,14 @@ describe("buildOpenAICompatibleRequest", () => {
   });
 
   test("replays configured assistant fields only to their source endpoint and model", () => {
-    const config = createConfig();
-    config.metadata.assistantReplayFields = ["reasoning", "reasoning_details"];
+    const baseConfig = createConfig();
+    const config = {
+      ...baseConfig,
+      metadata: {
+        ...baseConfig.metadata,
+        assistantReplayFields: ["reasoning", "reasoning_details"],
+      },
+    };
     const assistant = {
       ...messageIdentityForTest("assistant"),
       role: "assistant" as const,
@@ -303,8 +309,14 @@ describe("buildOpenAICompatibleRequest", () => {
   });
 
   test("skips aborted assistant turns with no replayable content while preserving partial text and replay fields", () => {
-    const config = createConfig();
-    config.metadata.assistantReplayFields = ["reasoning_details"];
+    const baseConfig = createConfig();
+    const config = {
+      ...baseConfig,
+      metadata: {
+        ...baseConfig.metadata,
+        assistantReplayFields: ["reasoning_details"],
+      },
+    };
     const request = buildOpenAICompatibleRequest(
       {
         messages: [

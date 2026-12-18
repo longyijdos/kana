@@ -1,18 +1,6 @@
 import type { ModelMetadata } from "@/core";
-import type { Logger } from "@/logging";
+import type { CustomProviderModelConfigBase } from "../http";
 
-export type OpenAIResponsesModelConfig = {
-  provider: string;
-  model: string;
-  baseUrl: string;
-  apiKey?: string;
-  headers?: Readonly<Record<string, string>>;
-  // Extra top-level request fields; they never replace Kana-managed fields.
-  requestParams?: Readonly<Record<string, unknown>>;
-  maxOutputTokens?: number;
-  timeoutMs?: number;
-  maxRetries?: number;
+export type OpenAIResponsesModelConfig = CustomProviderModelConfigBase & {
   metadata: Omit<ModelMetadata, "provider" | "model" | "protocol" | "assistantReplayFields">;
-  reasoningEffort?: string;
-  logger?: Logger;
 };

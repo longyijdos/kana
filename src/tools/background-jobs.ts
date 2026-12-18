@@ -7,10 +7,14 @@ import type {
   BackgroundJobStatus,
   BackgroundJobSummary,
 } from "@/jobs";
-import { NON_INTERACTIVE_COMMAND_PREFIX, resolveShell, runCommandProcess } from "./command-process";
-import { strictObject } from "./strict-object";
+import { strictObject } from "@/utils";
+import {
+  NON_INTERACTIVE_COMMAND_PREFIX,
+  prepareCommandInvocation,
+  resolveShell,
+  runCommandProcess,
+} from "./command-process";
 import type { Tool } from "./tool";
-import { resolveWorkspaceDirectory } from "./workspace-path";
 
 const MAX_WAIT_MS = 30_000;
 const MAX_KILL_REASON_CHARS = 500;
@@ -108,17 +112,7 @@ export function createJobStartTool(
       status: jobStatusSchema,
     }),
     execute: async (args, context) => {
-      if (context.signal?.aborted) {
-        throw new Error("Command aborted.");
-      }
-      const command = args.command.trim();
-      if (!command) {
-        throw new Error("Command is required.");
-      }
-      const cwd = await resolveWorkspaceDirectory(root, args.cwd ?? ".");
-      if (context.signal?.aborted) {
-        throw new Error("Command aborted.");
-      }
+      const { command, cwd } = await prepareCommandInvocation(root, args, context.signal);
       const job = jobs.start({
         kind: "shell",
         label: command,

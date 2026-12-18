@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { Tool } from "@/tools";
-import { strictObject } from "@/tools";
+import { strictObject } from "@/utils";
 import { appendKanaMemory, type KanaMemoryEntry, type KanaMemoryScope } from "../memory/storage";
 
 export const rememberParameters = strictObject({

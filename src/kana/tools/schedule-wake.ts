@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { Tool } from "@/tools";
-import { strictObject } from "@/tools";
+import { strictObject } from "@/utils";
 import type { WakeScheduler } from "../conversation/wake-scheduler";
 
 export const scheduleWakeParameters = strictObject({

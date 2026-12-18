@@ -15,23 +15,27 @@ import { createRecordingLogger, type RecordedLog } from "../helpers/logging";
 import { messageIdentityForTest } from "../helpers/messages";
 
 class TextModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "text",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
+  readonly metadata: ModelMetadata;
   readonly contexts: ModelContext[] = [];
 
   constructor(
     private readonly response = "hello",
     private readonly usage?: ModelUsage,
     private readonly identity?: Pick<AssistantMessage, "id" | "provenance">,
-  ) {}
+    metadata?: Partial<ModelMetadata>,
+  ) {
+    this.metadata = {
+      provider: "test",
+      model: "text",
+      contextWindow: 128_000,
+      maxOutputTokens: 16_000,
+      supportsParallelToolCalls: true,
+      protocol: null,
+      supportsHostedWebSearch: false,
+      supportsImageInput: false,
+      ...metadata,
+    };
+  }
 
   stream(context: ModelContext): AssistantEventStream {
     this.contexts.push({
@@ -199,9 +203,10 @@ describe("Agent lifecycle", () => {
   });
 
   test("passes configured model capabilities to providers", async () => {
-    const model = new TextModel();
-    model.metadata.supportsHostedWebSearch = true;
-    model.metadata.supportsImageInput = true;
+    const model = new TextModel("hello", undefined, undefined, {
+      supportsHostedWebSearch: true,
+      supportsImageInput: true,
+    });
     const agent = new Agent({
       model,
       parallelToolCalls: true,
@@ -219,8 +224,9 @@ describe("Agent lifecycle", () => {
   test.each(["off", "mixed", "only"] as const)(
     "advertises the %s tool surface and retains hosted capabilities",
     async (codemode) => {
-      const model = new TextModel();
-      model.metadata.supportsHostedWebSearch = true;
+      const model = new TextModel("hello", undefined, undefined, {
+        supportsHostedWebSearch: true,
+      });
       const tool = {
         name: "read",
         description: "Read a file.",

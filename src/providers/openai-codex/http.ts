@@ -12,6 +12,23 @@ export function isOpenAICodexRetryable(error: ProviderHttpError): boolean {
   );
 }
 
+export function isOpenAICodexStreamErrorRetryable(details: {
+  message: string;
+  code?: string;
+}): boolean | undefined {
+  switch (details.code) {
+    case "subscription_sharing_usage_limit_exceeded":
+    case "subscription_sharing_user_not_eligible":
+    case "subscription_sharing_unsupported_capability":
+      return false;
+    case "subscription_sharing_usage_unavailable":
+    case "subscription_sharing_user_unavailable":
+      return true;
+    default:
+      return undefined;
+  }
+}
+
 export function recoveryHint(code?: string): string {
   switch (code) {
     case "subscription_sharing_usage_limit_exceeded":

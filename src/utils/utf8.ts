@@ -1,5 +1,8 @@
 // Slice by UTF-8 byte budget without splitting a code point.
 export function sliceUtf8Prefix(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) {
+    return text;
+  }
   let bytes = 0;
   let length = 0;
   for (const character of text) {
@@ -11,6 +14,9 @@ export function sliceUtf8Prefix(text: string, maxBytes: number): string {
 }
 
 export function sliceUtf8Suffix(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) {
+    return text;
+  }
   const characters = Array.from(text);
   let bytes = 0;
   let start = characters.length;

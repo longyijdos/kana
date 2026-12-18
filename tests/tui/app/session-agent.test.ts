@@ -18,8 +18,7 @@ describe("session-scoped agents", () => {
   test.each(["submit", "queue"] as const)(
     "passes %s images with the constructed message",
     async (delivery) => {
-      const agent = createAgentStub();
-      agent.state.model.metadata.supportsImageInput = true;
+      const agent = createAgentStub({ supportsImageInput: true });
       const app = new KanaTuiApp(() => agent, createTerminal(), createOptions());
       let received: UserMessage | undefined;
       const internal = app as unknown as {

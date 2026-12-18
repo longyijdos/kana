@@ -9,7 +9,12 @@ import {
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
 import { ResponsesStreamError, streamResponsesWithRetries } from "../responses";
 import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
-import { isOpenAICodexRetryable, recoveryHint, resolveOpenAICodexUrl } from "./http";
+import {
+  isOpenAICodexRetryable,
+  isOpenAICodexStreamErrorRetryable,
+  recoveryHint,
+  resolveOpenAICodexUrl,
+} from "./http";
 import { getOpenAICodexModelMetadata } from "./metadata";
 import { buildOpenAICodexRequest } from "./request";
 import type { OpenAICodexModelConfig } from "./types";
@@ -89,6 +94,7 @@ export class OpenAICodexModel extends BaseModel {
               provider: "openai-codex",
               providerLabel: "OpenAI Codex",
               ignoredEventTypes: ["response.done"],
+              isRetryableError: isOpenAICodexStreamErrorRetryable,
             },
             sendRequest: (retryOptions) =>
               fetchWithRetries(
@@ -139,11 +145,11 @@ export class OpenAICodexModel extends BaseModel {
 
 function normalizeOpenAICodexError(error: unknown): unknown {
   if (error instanceof ResponsesStreamError) {
-    error.message +=
+    const suffix =
       recoveryHint(error.providerCode) +
       (error.providerParam ? ` Parameter: ${error.providerParam}.` : "") +
       (error.requestId ? ` Request ID: ${error.requestId}.` : "");
-    return error;
+    return error.withMessage(`${error.message}${suffix}`);
   }
   return toContextWindowError(error, "OpenAI Codex", (httpError: ProviderHttpError) =>
     isContextWindowFailure({

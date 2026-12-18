@@ -25,7 +25,6 @@ export {
   DEFAULT_TIMEOUT_MS,
   SHELL_MAX_TIMEOUT_LIMIT_MS,
 } from "./shell";
-export { strictObject } from "./strict-object";
 export type {
   Tool,
   ToolContext,

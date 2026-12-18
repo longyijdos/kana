@@ -1,11 +1,12 @@
-import type { Model, ModelReasoningMetadata } from "@/core";
+import type { Model, ModelMetadata, ModelReasoningMetadata } from "@/core";
 import { createNoopLogger, type Logger } from "@/logging";
 import {
   DEEPSEEK_MODELS,
+  DeepSeekModel,
   type DeepSeekReasoningEffort,
-  getModel,
   OPENAI_CODEX_MODELS,
   type OpenAICodexCredentialProvider,
+  OpenAICodexModel,
   type OpenAICodexReasoningEffort,
   OpenAICompatibleModel,
   OpenAIResponsesModel,
@@ -121,7 +122,7 @@ export function createKanaModel(
         `DeepSeek model "${modelConfig.name}"`,
       ) as DeepSeekReasoningEffort | undefined;
 
-      return getModel({
+      return new DeepSeekModel({
         provider: "deepseek",
         model: modelConfig.name,
         apiKey,
@@ -148,7 +149,7 @@ export function createKanaModel(
         `OpenAI Codex model "${modelConfig.name}"`,
       ) as OpenAICodexReasoningEffort | undefined;
 
-      return getModel({
+      return new OpenAICodexModel({
         provider: "openai-codex",
         model: modelConfig.name,
         sessionId: options.sessionId,
@@ -207,6 +208,36 @@ export function createKanaModel(
           error,
         });
         throw error;
+      }
+    }
+  }
+}
+
+export function resolveKanaModelMetadata(
+  provider: KanaModelProvider,
+  name: string,
+  options: Pick<CreateKanaModelOptions, "env" | "customProviderSnapshot"> = {},
+): ModelMetadata | undefined {
+  switch (provider) {
+    case "deepseek":
+      return DEEPSEEK_MODELS[name as keyof typeof DEEPSEEK_MODELS];
+    case "openai-codex":
+      return OPENAI_CODEX_MODELS[name as keyof typeof OPENAI_CODEX_MODELS];
+    default: {
+      try {
+        const snapshot =
+          options.customProviderSnapshot ?? loadKanaCustomProviderSnapshot(options.env);
+        const { provider: customProvider, error } = getKanaCustomProviderEntry(snapshot, provider);
+        if (error) return undefined;
+        const model = getKanaCustomProviderModel(customProvider, name);
+        return {
+          ...model.metadata,
+          provider,
+          model: model.name,
+          protocol: model.protocol,
+        };
+      } catch {
+        return undefined;
       }
     }
   }

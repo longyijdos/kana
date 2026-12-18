@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import lockfile from "proper-lockfile";
 import { Type } from "typebox";
 import type { Logger } from "@/logging";
 import type { McpOAuthClientRegistration, McpOAuthClientStore } from "@/mcp";
@@ -13,12 +12,14 @@ import {
   type OAuthTokenStore,
 } from "@/oauth";
 import {
+  errorCode,
   nonEmptyString,
   parseWithSchema,
   SerialTaskQueue,
   strictObject,
   writeFileAtomic,
 } from "@/utils";
+import { withAsyncFileLock } from "../file-lock";
 import { getKanaConfigPaths } from "../path";
 
 const TOKEN_FILE_VERSION = 1;
@@ -168,25 +169,22 @@ class KanaOAuthTokenStore implements KanaOpenAICodexAuthStore, McpOAuthClientSto
     );
   }
 
-  private async withLock<T>(target: string, operation: () => Promise<T>): Promise<T> {
+  private withLock<T>(target: string, operation: () => Promise<T>): Promise<T> {
     // Codex lifecycle operations may acquire the file lock; file mutations
     // never acquire the lifecycle lock or hold the file lock across network I/O.
-    await mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    let release: () => Promise<void>;
-    try {
-      release = await lockfile.lock(target, {
-        realpath: false,
+    return withAsyncFileLock(
+      target,
+      {
+        directoryPath: path.dirname(this.filePath),
+        directoryMode: 0o700,
         retries: { retries: 10, minTimeout: 100, maxTimeout: 1_000 },
-      });
-    } catch (error) {
-      this.logFailure("oauth.token_store_lock_failed", error);
-      throw new Error("Failed to lock the OAuth token store.", { cause: error });
-    }
-    try {
-      return await operation();
-    } finally {
-      await release();
-    }
+        onLockError: (error) => {
+          this.logFailure("oauth.token_store_lock_failed", error);
+          return new Error("Failed to lock the OAuth token store.", { cause: error });
+        },
+      },
+      operation,
+    );
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -280,7 +278,5 @@ function getOAuthTokenFilePath(env: NodeJS.ProcessEnv | undefined): string {
 }
 
 function isFileNotFound(error: unknown): boolean {
-  return (
-    error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT"
-  );
+  return errorCode(error) === "ENOENT";
 }

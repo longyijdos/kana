@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
-import { splitContentLines } from "@/utils";
-import { strictObject } from "./strict-object";
+import { splitContentLines, strictObject } from "@/utils";
 import type { Tool } from "./tool";
 import { resolveExistingWorkspaceFile } from "./workspace-path";
 

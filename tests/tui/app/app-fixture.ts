@@ -1,3 +1,4 @@
+import type { ModelMetadata } from "@/core";
 import type { Agent } from "../../../src/agent";
 import { DEFAULT_KANA_CONFIG } from "../../../src/kana";
 import type { KanaTuiAppOptions } from "../../../src/tui/app/app";
@@ -6,7 +7,7 @@ import { withAgentInboxForTest } from "../../helpers/agent-inbox";
 
 type TerminalInputHandler = Parameters<Terminal["start"]>[0];
 
-export function createTuiAgentStub(): Agent {
+export function createTuiAgentStub(metadata: Partial<ModelMetadata> = {}): Agent {
   return withAgentInboxForTest({
     state: {
       messages: [],
@@ -16,6 +17,7 @@ export function createTuiAgentStub(): Agent {
           model: "test-model",
           contextWindow: 1,
           maxOutputTokens: 1,
+          ...metadata,
         },
       },
     },

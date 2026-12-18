@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import type { McpToolRegistry } from "@/mcp";
-import { strictObject, type Tool, validateToolArguments } from "@/tools";
+import { type Tool, validateToolArguments } from "@/tools";
+import { strictObject } from "@/utils";
 
 export function createMcpTools(registry: McpToolRegistry): Tool[] {
   const catalog = registry.catalog

@@ -1,16 +1,16 @@
 import path from "node:path";
 import { Type } from "typebox";
 import type { BackgroundJobClient, BackgroundJobOutputChunk } from "@/jobs";
+import { strictObject } from "@/utils";
 import {
   COMMAND_PROCESS_STOP_BUDGET_MS,
   type CommandProcessResult,
   NON_INTERACTIVE_COMMAND_PREFIX,
+  prepareCommandInvocation,
   resolveShell,
   startCommandProcess,
 } from "./command-process";
-import { strictObject } from "./strict-object";
 import type { Tool } from "./tool";
-import { resolveWorkspaceDirectory } from "./workspace-path";
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_SHELL_MAX_TIMEOUT_MS = 5 * 60 * 1000;
@@ -82,20 +82,7 @@ export function createShellTool(
     // Give shell time to clean up the process group and report its own timeout.
     execution: { deadlineMs: maxTimeoutMs + COMMAND_PROCESS_STOP_BUDGET_MS },
     execute: async (args, context) => {
-      if (context.signal?.aborted) {
-        throw new Error("Command aborted.");
-      }
-
-      const command = args.command.trim();
-
-      if (!command) {
-        throw new Error("Command is required.");
-      }
-
-      const cwd = await resolveWorkspaceDirectory(root, args.cwd ?? ".");
-      if (context.signal?.aborted) {
-        throw new Error("Command aborted.");
-      }
+      const { command, cwd } = await prepareCommandInvocation(root, args, context.signal);
 
       const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
       const partialEmitter = createShellPartialEmitter((output) => {
