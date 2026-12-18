@@ -157,6 +157,13 @@ export const TOOL_RESULT_ARTIFACT_SCHEMA = Type.Object({
   byteLength: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
 });
 
+export function extractAssistantText(message: AssistantMessage): string {
+  return message.content
+    .filter((content) => content.type === "text")
+    .map((content) => content.text)
+    .join("");
+}
+
 export function isToolResultArtifact(value: unknown): value is ToolResultArtifact {
   return Value.Check(TOOL_RESULT_ARTIFACT_SCHEMA, value);
 }

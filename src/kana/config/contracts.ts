@@ -126,9 +126,10 @@ export type KanaTuiConfig = {
 };
 
 export const KANA_TUI_THEME_NAME_PATTERN = "^[a-z0-9][a-z0-9_-]{0,63}$";
+const KANA_TUI_THEME_NAME_REGEX = new RegExp(KANA_TUI_THEME_NAME_PATTERN);
 
 export function isKanaTuiThemeName(value: string): boolean {
-  return new RegExp(KANA_TUI_THEME_NAME_PATTERN).test(value);
+  return KANA_TUI_THEME_NAME_REGEX.test(value);
 }
 
 type KanaMemoryConfig = {

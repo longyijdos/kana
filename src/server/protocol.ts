@@ -1,5 +1,6 @@
 import type { AssistantMessage, Message } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
+import { stringifyJsonSafe, toErrorObject } from "@/utils";
 
 export type ServerEventType =
   | "snapshot"
@@ -55,14 +56,5 @@ export function projectAssistant(message: AssistantMessage) {
   return projectMessage(message);
 }
 
-export function stringifyJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    typeof item === "bigint" ? item.toString() : item,
-  );
-}
-
-export function projectError(error: unknown): { name: string; message: string } {
-  return error instanceof Error
-    ? { name: error.name, message: error.message }
-    : { name: "Error", message: String(error) };
-}
+export const stringifyJson = stringifyJsonSafe;
+export const projectError = toErrorObject;

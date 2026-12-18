@@ -3,7 +3,7 @@ import { addModelUsage, type ModelUsage, type ToolCallContent } from "@/core";
 import type { Logger } from "@/logging";
 import type { McpOAuthHttpDiagnosticEvent, McpToolRegistry, McpToolSource } from "@/mcp";
 import type { OAuthTokenStatus } from "@/oauth";
-import { formatError, shortId } from "@/utils";
+import { formatError } from "@/utils";
 import {
   type KanaUsageScope,
   type KanaUsageSummary,
@@ -11,7 +11,6 @@ import {
   recordKanaAgentRunAccounting,
 } from "../accounting";
 import { createKanaAgent, type KanaAgentOptions } from "../agent";
-import { createPersistentKanaSubagentArtifactStore } from "../artifacts";
 import { createKanaOAuthTokenStore } from "../auth";
 import {
   createKanaConfigStore,
@@ -65,8 +64,6 @@ import {
   type LoadKanaSkillActivationsResult,
 } from "../skills";
 import {
-  createKanaSubagentJournal,
-  finalOutput,
   type KanaSubagentRunContext,
   type KanaSubagentRunResult,
   type LoadKanaSubagentProfilesResult,
@@ -81,6 +78,7 @@ import {
   type ConversationRuntimeOptions,
   type ConversationSessionSnapshot,
 } from "./runtime";
+import { runHostedSubagent } from "./subagent-runner";
 import { createWakeScheduler, type WakeScheduler } from "./wake-scheduler";
 
 export type KanaLaunchMode = "normal" | "clean";
@@ -376,10 +374,6 @@ export class KanaConversationHost<TConfiguration = never> {
     return this.runMcpOperation("reload", signal);
   }
 
-  closeMcp(): Promise<void> {
-    return this.mcpRuntime.close();
-  }
-
   getMemoryActivity(): MemoryConsolidationActivity[] {
     return this.memoryConsolidation?.getActivity() ?? [];
   }
@@ -637,7 +631,7 @@ export class KanaConversationHost<TConfiguration = never> {
     });
   }
 
-  private async runSubagent(
+  private runSubagent(
     context: KanaSubagentRunContext,
     bindBeforeToolExecution: (
       agent: ConversationAgentIdentity,
@@ -645,123 +639,15 @@ export class KanaConversationHost<TConfiguration = never> {
     parentConfig: KanaConfig,
     logger: Logger,
   ): Promise<KanaSubagentRunResult> {
-    const { model, maxOutputTokens, contextLimit } = context.profile;
-    const baseModel: KanaConfig["agent"]["model"] = model ?? parentConfig.agent.model;
-    const config: KanaConfig = {
-      ...parentConfig,
-      agent: {
-        ...parentConfig.agent,
-        model: {
-          ...baseModel,
-          maxOutputTokens: maxOutputTokens ?? baseModel.maxOutputTokens,
-          contextLimit: contextLimit ?? baseModel.contextLimit,
-        },
-      },
-    };
-    let latestTurn: { terminalReason?: KanaSubagentRunResult["terminalReason"] } = {};
-    const journal = createKanaSubagentJournal({
-      agentId: context.agentId,
-      owner: context.owner,
-      profile: context.profile,
-      task: context.task,
-      spawnToolCallId: context.spawnToolCallId,
-      env: this.env,
-    });
-    const agent = this.createAgentProduct(config, {
+    return runHostedSubagent(context, {
       env: this.env,
       logger,
-      resolveMcp: this.resolveMcp,
-      subagentProfile: context.profile,
-      artifactStore: context.owner.persistent
-        ? createPersistentKanaSubagentArtifactStore({
-            parentSessionId: context.owner.sessionId,
-            agentId: context.agentId,
-            cwd: context.owner.cwd,
-            env: this.env,
-          })
-        : undefined,
+      parentConfig,
       customProviderSnapshot: this.customProviderSnapshot,
-      journal,
-      beforeToolExecution: bindBeforeToolExecution({
-        id: context.agentId,
-        label: `${context.profile.name} · ${shortId(context.agentId)}`,
-        kind: "subagent",
-        profileName: context.profile.name,
-      }),
-      onRunCommitted: ({ messages, compactions, state, event }) => {
-        latestTurn.terminalReason = event.reason;
-        if (!context.owner.persistent) return;
-        recordAccounting(logger, "subagent_run", {
-          sessionId: context.owner.sessionId,
-          cwd: context.owner.cwd,
-          agentKind: "subagent",
-          outcome: event.reason,
-          messages,
-          model: state.model.metadata,
-          additionalUsage: addCompactionUsage(compactions),
-        });
-      },
-    });
-    const run: NonNullable<KanaSubagentRunResult["continuation"]> = async ({
-      message,
-      signal,
-      setLiveSnapshot,
-    }) => {
-      latestTurn = {};
-      const { provider, model: modelName } = agent.state.model.metadata;
-      const model = { provider, model: modelName };
-      const startIndex = agent.state.messages.length;
-      setLiveSnapshot(() => {
-        const state = agent.state;
-        return {
-          messages: [
-            ...state.messages,
-            ...(state.streamingMessage ? [state.streamingMessage] : []),
-          ],
-          model,
-        };
-      });
-      const abort = (): void => agent.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      try {
-        signal.throwIfAborted();
-        await agent.prompt(message);
-        await agent.waitForIdle();
-        const { terminalReason } = latestTurn;
-        const messages = agent.state.messages;
-        const status =
-          signal.aborted || terminalReason === "aborted"
-            ? "cancelled"
-            : terminalReason === "error"
-              ? "errored"
-              : "completed";
-        return {
-          status,
-          output: finalOutput(messages.slice(startIndex)),
-          messages,
-          model,
-          terminalReason,
-          continuation: run,
-        };
-      } catch (error) {
-        const messages = agent.state.messages;
-        return {
-          status: signal.aborted ? "cancelled" : "errored",
-          output: finalOutput(messages.slice(startIndex)),
-          messages,
-          model,
-          terminalReason: latestTurn.terminalReason,
-          error: formatError(error),
-          continuation: run,
-        };
-      } finally {
-        signal.removeEventListener("abort", abort);
-      }
-    };
-    return run({
-      message: context.message,
-      signal: context.signal,
-      setLiveSnapshot: context.setLiveSnapshot,
+      resolveMcp: this.resolveMcp,
+      createAgentProduct: this.createAgentProduct,
+      bindBeforeToolExecution,
+      recordAccounting,
     });
   }
 

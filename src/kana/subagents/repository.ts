@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import type { AgentJournal } from "@/agent";
-import type { Message } from "@/core";
+import { extractAssistantText, type Message } from "@/core";
 import { encodeKanaWorkspacePath, fileNameTimestamp, getKanaConfigPaths } from "../path";
 import { createKanaSessionJournal, type KanaSessionMetadata } from "../session";
 import type { KanaSubagentOwner } from "./manager";
@@ -68,11 +68,7 @@ export function getKanaSubagentDirectory(
 export function finalOutput(messages: readonly Message[]): string {
   const assistant = [...messages].reverse().find((message) => message.role === "assistant");
   if (!assistant || assistant.role !== "assistant") return "";
-  return assistant.content
-    .filter((content) => content.type === "text")
-    .map((content) => content.text)
-    .join("")
-    .trim();
+  return extractAssistantText(assistant).trim();
 }
 
 function singleLine(value: string): string {

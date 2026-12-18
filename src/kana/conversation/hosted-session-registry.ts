@@ -18,7 +18,6 @@ import {
   createKanaSession,
   createKanaSessionJournal,
   deleteKanaSession,
-  type KanaSessionJournal,
   type KanaSessionMetadata,
   type KanaSessionOwnership,
   type LoadKanaSessionResult,
@@ -28,6 +27,11 @@ import {
 import { type KanaSubagentClient, KanaSubagentManager } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
 import { KanaUserTaskManager } from "../user-tasks";
+import {
+  commitSessionTodoState,
+  createSessionAgentJournal,
+  type JournaledHostedSession,
+} from "./session-journal-adapter";
 
 type HostedSessionSelection =
   | { type: "new" }
@@ -66,20 +70,11 @@ type HostedSessionRegistryOptions = {
   getSubagentMaxLive: () => number;
 };
 
-type HostedSession = {
-  data: LoadKanaSessionResult;
+type HostedSession = JournaledHostedSession & {
   artifactStore: KanaSessionArtifactStore;
   backgroundJobs: BackgroundJobClient;
   subagents: KanaSubagentClient;
   userTasks: KanaUserTaskManager;
-  journal?: KanaSessionJournal;
-  // Held from load or creation until the record's foreground work, Jobs, and
-  // subagents settle, so no other record or process can open the session.
-  ownership?: KanaSessionOwnership;
-  logger: Logger;
-  pendingForkMessages?: readonly Message[];
-  pendingForkCheckpoint?: ContextCheckpoint;
-  pendingForkTodoState?: readonly KanaTodoItem[];
   disposal?: Promise<void>;
   artifactCleanup?: Promise<void>;
 };
@@ -173,10 +168,12 @@ export class HostedSessionRegistry {
       journal:
         hostedSession.journal === undefined
           ? undefined
-          : this.createAgentJournal(hostedSession, hostedSession.journal),
+          : createSessionAgentJournal(hostedSession, hostedSession.journal, (id) => {
+              this.resumableSessionId = id;
+            }),
       resolveTodoState: () => hostedSession.data.todoState,
       commitTodoState: (change) =>
-        this.commitTodoState(hostedSession, change, onTodoStateCommitted),
+        commitSessionTodoState(hostedSession, change, onTodoStateCommitted),
     };
   }
 
@@ -512,127 +509,6 @@ export class HostedSessionRegistry {
       }
     }
     return hosted;
-  }
-
-  private createAgentJournal(
-    hostedSession: HostedSession,
-    journal: KanaSessionJournal,
-  ): AgentJournal {
-    return {
-      startRun: ({ runId, messages }) => {
-        if (hostedSession.pendingForkMessages) {
-          const snapshotEntries = this.writeJournal(hostedSession, "snapshot", () =>
-            journal.appendSnapshot(hostedSession.pendingForkMessages ?? [], {
-              compactions: hostedSession.pendingForkCheckpoint
-                ? [hostedSession.pendingForkCheckpoint]
-                : [],
-              todoState: hostedSession.pendingForkTodoState,
-            }),
-          );
-          this.appendTimeline(hostedSession, snapshotEntries);
-          hostedSession.pendingForkMessages = undefined;
-          hostedSession.pendingForkCheckpoint = undefined;
-          hostedSession.pendingForkTodoState = undefined;
-        }
-
-        const entries = this.writeJournal(hostedSession, "start", () =>
-          journal.startTurn(runId, messages),
-        );
-        this.appendTimeline(hostedSession, entries);
-        hostedSession.data = {
-          ...hostedSession.data,
-          messages: [...hostedSession.data.messages, ...messages],
-        };
-        this.resumableSessionId = hostedSession.data.metadata.id;
-      },
-      appendMessage: ({ runId, message }) => {
-        const entry = this.writeJournal(hostedSession, "message", () =>
-          journal.appendMessage(runId, message),
-        );
-        this.appendTimeline(hostedSession, [entry]);
-        hostedSession.data = {
-          ...hostedSession.data,
-          messages: [...hostedSession.data.messages, message],
-        };
-      },
-      appendCompaction: ({ runId, compaction }) => {
-        const entry = this.writeJournal(hostedSession, "compaction", () =>
-          journal.appendCompaction(compaction, { turnId: runId }),
-        );
-        this.appendTimeline(hostedSession, [entry]);
-        hostedSession.data = { ...hostedSession.data, contextCheckpoint: compaction };
-      },
-      endRun: ({ runId, reason }) => {
-        const entry = this.writeJournal(hostedSession, "end", () => journal.endTurn(runId, reason));
-        this.appendTimeline(hostedSession, [entry]);
-      },
-    };
-  }
-
-  private commitTodoState(
-    hostedSession: HostedSession,
-    { toolCallId, parentToolCallId, items }: KanaTodoStateChange,
-    onTodoStateCommitted?: (change: KanaTodoStateChange) => void,
-  ): void {
-    const acceptedItems = items;
-    const journal = hostedSession.journal;
-    if (journal) {
-      const turnId = journal.activeTurnId;
-      if (!turnId) {
-        throw new Error("Cannot update todo state outside an active session turn.");
-      }
-      const entry = this.writeJournal(hostedSession, "todo", () =>
-        journal.appendTodoState(turnId, toolCallId, acceptedItems, { parentToolCallId }),
-      );
-      this.appendTimeline(hostedSession, [entry]);
-    }
-    hostedSession.data = { ...hostedSession.data, todoState: acceptedItems };
-    try {
-      onTodoStateCommitted?.({
-        toolCallId,
-        ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
-        items: acceptedItems,
-      });
-    } catch (error) {
-      hostedSession.logger.warn("session.todo_state_notification_failed", {
-        error,
-      });
-    }
-    hostedSession.logger.debug("session.todo_state_committed", {
-      itemCount: acceptedItems.length,
-    });
-  }
-
-  private appendTimeline(
-    hostedSession: HostedSession,
-    entries: LoadKanaSessionResult["timeline"],
-  ): void {
-    hostedSession.data = {
-      ...hostedSession.data,
-      timeline: [...hostedSession.data.timeline, ...entries],
-    };
-  }
-
-  private writeJournal<T>(
-    hostedSession: HostedSession,
-    phase: "start" | "message" | "compaction" | "todo" | "end" | "snapshot",
-    operation: () => T,
-  ): T {
-    try {
-      if (hostedSession.ownership === undefined) {
-        throw new Error(
-          `Hosted session ${hostedSession.data.metadata.id} no longer owns its journal.`,
-        );
-      }
-      hostedSession.ownership.assertOwned();
-      return operation();
-    } catch (error) {
-      hostedSession.logger.error("session.journal_write_failed", {
-        phase,
-        error,
-      });
-      throw error;
-    }
   }
 
   private async disposeHostedSession(

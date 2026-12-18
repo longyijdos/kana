@@ -5,6 +5,7 @@ export {
   refreshOAuthAccessToken,
 } from "./client";
 export { OAuthTokenEndpointError } from "./errors";
+export { describeOAuthErrorIdentity } from "./http";
 export {
   getOAuthTokenStatus,
   isOAuthTokenEndpointAuthMethod,

@@ -54,6 +54,7 @@ export async function startHeadless(options: StartHeadlessOptions = {}): Promise
 
   let runtime: ConversationRuntime | undefined;
   let host: ReturnType<typeof createKanaConversationHost> | undefined;
+  let startingMcp = false;
   try {
     host = createKanaConversationHost({
       session: options.resumeSessionId
@@ -64,7 +65,6 @@ export async function startHeadless(options: StartHeadlessOptions = {}): Promise
       launchMode: options.launchMode,
       configOverrides: options.configOverrides,
     });
-    runtime = createHeadlessRuntime(host, options.goal ?? false);
     host.getLogger().info("headless.started", {
       launchMode: options.launchMode ?? "normal",
       outputMode: options.json ? "jsonl" : "human",
@@ -73,12 +73,14 @@ export async function startHeadless(options: StartHeadlessOptions = {}): Promise
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
 
+    startingMcp = true;
     const mcpSnapshot = await host.startMcp();
-    runtime.reconfigure();
+    startingMcp = false;
     if (controller.signal.aborted) {
       host.getLogger().info("headless.interrupted", { phase: "mcp_startup" });
       return SIGINT_EXIT_CODE;
     }
+    runtime = createHeadlessRuntime(host, options.goal ?? false);
 
     const result = await runHeadlessConversation({
       runtime,
@@ -102,7 +104,7 @@ export async function startHeadless(options: StartHeadlessOptions = {}): Promise
     return result.exitCode;
   } catch (error) {
     host?.getLogger().error("headless.failed", {
-      phase: runtime === undefined ? "initialization" : "mcp_startup",
+      phase: startingMcp ? "mcp_startup" : "initialization",
       error,
     });
     writeHeadlessStartupError(error, options.json ?? false);

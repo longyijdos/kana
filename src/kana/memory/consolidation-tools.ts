@@ -7,9 +7,8 @@ import {
   type KanaMemoryEntry,
   type KanaMemoryScope,
   listKanaDailyMemory,
-  loadKanaMemory,
+  loadKanaMemoryState,
   readKanaDailyMemory,
-  saveKanaMemory,
   searchKanaDailyMemory,
   writeKanaMemoryState,
 } from "./storage";
@@ -100,7 +99,9 @@ const SEARCH_PARAMETERS = strictObject({
 export function createMemoryConsolidationTransaction(
   options: MemoryConsolidationToolOptions,
 ): MemoryConsolidationTransaction {
-  let content = loadKanaMemory(options.scope, options);
+  const initialState = loadKanaMemoryState(options.scope, options);
+  let content = initialState.content;
+  let committedCheckpoint = initialState.checkpoint;
   let changed = false;
 
   return {
@@ -139,13 +140,15 @@ export function createMemoryConsolidationTransaction(
       content = nextContent;
     },
     commit(checkpoint) {
-      if (checkpoint === undefined) {
-        if (changed) saveKanaMemory(options.scope, content, options);
-      } else {
-        const normalized = changed ? content.trim() : undefined;
-        const body = normalized === undefined ? content : normalized ? `${normalized}\n` : "";
-        writeKanaMemoryState(options.scope, body, checkpoint, options);
+      const targetCheckpoint = checkpoint ?? committedCheckpoint;
+      if (checkpoint === undefined && !changed) {
+        return;
       }
+      const normalized = changed ? content.trim() : undefined;
+      const body = normalized === undefined ? content : normalized ? `${normalized}\n` : "";
+      writeKanaMemoryState(options.scope, body, targetCheckpoint, options);
+      content = body;
+      committedCheckpoint = targetCheckpoint;
     },
   };
 }

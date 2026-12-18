@@ -144,7 +144,7 @@ export function loadKanaMemory(
   return loadKanaMemoryState(scope, options).content;
 }
 
-function loadKanaMemoryState(
+export function loadKanaMemoryState(
   scope: KanaMemoryScope,
   options: KanaMemoryPathOptions,
 ): { content: string; checkpoint?: KanaMemoryCheckpoint } {

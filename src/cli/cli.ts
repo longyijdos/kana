@@ -138,6 +138,28 @@ export function createCli(options: CreateCliOptions): Command {
       });
     });
 
+  const runHeadlessCommand = async (
+    promptParts: string[],
+    actionOptions: HeadlessCommandOptions,
+    command: Command,
+    resumeSessionId?: string,
+  ): Promise<void> => {
+    const commandOptions = getHeadlessCommandOptions(actionOptions, command);
+    const launchMode = getLaunchMode(commandOptions);
+    await applyHeadlessExitCode(
+      runHeadless({
+        prompt: joinPromptParts(promptParts),
+        ...(commandOptions.set ? { configOverrides: commandOptions.set } : {}),
+        ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+        ...(commandOptions.goal ? { goal: true } : {}),
+        json: commandOptions.json,
+        allowAllTools: commandOptions.allowAllTools,
+        ...(commandOptions.timeout === undefined ? {} : { timeoutMs: commandOptions.timeout }),
+        ...(launchMode ? { launchMode } : {}),
+      }),
+    );
+  };
+
   const execCommand = addHeadlessOptions(
     program
       .command("exec")
@@ -145,21 +167,8 @@ export function createCli(options: CreateCliOptions): Command {
       .argument("[prompt...]", "Prompt to run; reads stdin when omitted"),
   );
   execCommand.action(
-    async (promptParts: string[] = [], actionOptions: HeadlessCommandOptions, command: Command) => {
-      const commandOptions = getHeadlessCommandOptions(actionOptions, command);
-      const launchMode = getLaunchMode(commandOptions);
-      await applyHeadlessExitCode(
-        runHeadless({
-          prompt: joinPromptParts(promptParts),
-          ...(commandOptions.set ? { configOverrides: commandOptions.set } : {}),
-          ...(commandOptions.goal ? { goal: true } : {}),
-          json: commandOptions.json,
-          allowAllTools: commandOptions.allowAllTools,
-          ...(commandOptions.timeout === undefined ? {} : { timeoutMs: commandOptions.timeout }),
-          ...(launchMode ? { launchMode } : {}),
-        }),
-      );
-    },
+    async (promptParts: string[] = [], actionOptions: HeadlessCommandOptions, command: Command) =>
+      runHeadlessCommand(promptParts, actionOptions, command),
   );
 
   addHeadlessOptions(
@@ -174,22 +183,7 @@ export function createCli(options: CreateCliOptions): Command {
       promptParts: string[] = [],
       actionOptions: HeadlessCommandOptions,
       command: Command,
-    ) => {
-      const commandOptions = getHeadlessCommandOptions(actionOptions, command);
-      const launchMode = getLaunchMode(commandOptions);
-      await applyHeadlessExitCode(
-        runHeadless({
-          prompt: joinPromptParts(promptParts),
-          ...(commandOptions.set ? { configOverrides: commandOptions.set } : {}),
-          resumeSessionId: sessionId,
-          ...(commandOptions.goal ? { goal: true } : {}),
-          json: commandOptions.json,
-          allowAllTools: commandOptions.allowAllTools,
-          ...(commandOptions.timeout === undefined ? {} : { timeoutMs: commandOptions.timeout }),
-          ...(launchMode ? { launchMode } : {}),
-        }),
-      );
-    },
+    ) => runHeadlessCommand(promptParts, actionOptions, command, sessionId),
   );
 
   program

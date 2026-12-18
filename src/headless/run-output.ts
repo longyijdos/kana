@@ -1,6 +1,7 @@
 import type { AgentEndReason } from "@/agent";
-import { type AssistantMessage, addModelUsage, type ModelUsage } from "@/core";
+import { addModelUsage, extractAssistantText, type ModelUsage } from "@/core";
 import type { ConversationRuntimeEvent, KanaGoalSnapshot } from "@/kana";
+import { stringifyJsonSafe, toErrorObject } from "@/utils";
 import {
   createKanaExecEvent,
   type KanaExecEvent,
@@ -400,31 +401,9 @@ export function writeHeadlessStartupError(
   stderr.write(`Error: ${sanitizeTerminalText(normalized.message)}\n`);
 }
 
-function visibleAssistantText(message: AssistantMessage): string {
-  return message.content
-    .filter((content) => content.type === "text")
-    .map((content) => content.text)
-    .join("");
-}
-
-function normalizeError(error: unknown): { name: string; message: string } {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-    };
-  }
-  return {
-    name: "Error",
-    message: String(error),
-  };
-}
-
-function stringifyJsonLine(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    typeof item === "bigint" ? item.toString() : item,
-  );
-}
+const visibleAssistantText = extractAssistantText;
+const normalizeError = toErrorObject;
+const stringifyJsonLine = stringifyJsonSafe;
 
 function sanitizeTerminalText(value: string): string {
   return value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, " ").replace(/\r?\n/g, " ");

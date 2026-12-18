@@ -2,7 +2,7 @@ import {
   discoverOAuthProtectedResourceMetadata,
   extractWWWAuthenticateParams,
 } from "@modelcontextprotocol/client";
-import type { OAuthFetch } from "@/oauth";
+import { describeOAuthErrorIdentity, type OAuthFetch } from "@/oauth";
 import { McpAuthorizationError } from "./errors";
 
 export type McpBearerChallenge = {
@@ -119,7 +119,7 @@ export async function discoverMcpProtectedResource(
     options.onDiagnostic?.({
       event: "mcp.authorization_metadata_discovery_failed",
       level: "debug",
-      errorIdentity: error instanceof Error ? error.name : "Error",
+      errorIdentity: describeOAuthErrorIdentity(error),
     });
     throw error;
   }
