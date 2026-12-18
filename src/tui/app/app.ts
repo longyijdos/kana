@@ -28,7 +28,6 @@ import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
 import { activeTuiThemeName, applyTuiTheme } from "../theme";
 import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
 import { renderTodoState } from "../tools";
-import { createContextUsageSnapshot } from "../utils/context-usage";
 import { readGitBranch } from "../utils/git-branch";
 import { preloadSyntaxHighlighter } from "../utils/syntax-highlighter";
 import { AgentEventRenderer } from "./agent-event-renderer";
@@ -38,7 +37,6 @@ import { BackgroundActivityController } from "./background-activity-controller";
 import { BottomAreaController } from "./bottom-area-controller";
 import { BtwController } from "./btw-controller";
 import { ContextCompactController } from "./context-compact-controller";
-import { formatContextCompaction } from "./history";
 import { ImageAttachmentController } from "./image-attachment-controller";
 import { InteractionErrorReporter } from "./interaction-error-reporter";
 import { LocalShellController } from "./local-shell-controller";
@@ -179,26 +177,10 @@ export class KanaTuiApp {
     });
     this.queuedInputs.syncRuntimeQueue(this.conversation.inputQueue);
     this.editor.setTodoItems(this.conversation.todoState);
-    this.layout = new AppLayout({
-      main: this.transcript,
-      bottom: this.editor,
-      editor: this.editor,
-    });
-    this.bottomArea = new BottomAreaController({
-      layout: this.layout,
-      tui: this.tui,
-      fallback: this.editor,
-    });
     this.status = new StatusProjectionController({
       editor: this.editor,
       getAgentState: () => this.conversation.state,
       estimateContextTokens: () => this.conversation.estimateContextTokens(),
-    });
-    this.errors = new InteractionErrorReporter({
-      transcript: this.transcript,
-      editor: this.editor,
-      layout: this.layout,
-      tui: this.tui,
     });
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
@@ -207,7 +189,23 @@ export class KanaTuiApp {
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
       updateContextUsage: (contextUsage) => this.status.update({ contextUsage }),
     });
-    this.layout.setActivity(this.agentEvents.workingIndicator);
+    this.layout = new AppLayout({
+      main: this.transcript,
+      bottom: this.editor,
+      editor: this.editor,
+      activity: this.agentEvents.workingIndicator,
+    });
+    this.bottomArea = new BottomAreaController({
+      layout: this.layout,
+      tui: this.tui,
+      fallback: this.editor,
+    });
+    this.errors = new InteractionErrorReporter({
+      transcript: this.transcript,
+      editor: this.editor,
+      layout: this.layout,
+      tui: this.tui,
+    });
     this.mcpLifecycle = new McpLifecycleController({
       transcript: this.transcript,
       tui: this.tui,
@@ -413,9 +411,10 @@ export class KanaTuiApp {
       getLogger: this.getLogger,
     });
     this.contextCompact = new ContextCompactController({
-      transcript: this.transcript,
       tui: this.tui,
       canCompact: () => !this.stopping && !this.mcpLifecycle.loading,
+      onStart: () => this.agentEvents.beginManualCompaction(),
+      onFinally: () => this.agentEvents.finishManualCompaction(),
       compact: () => this.conversation.compact(),
     });
     this.imageAttachments = new ImageAttachmentController({
@@ -878,6 +877,7 @@ export class KanaTuiApp {
       this.backgroundJobManager,
       this.subagentManager,
       this.toolHistory,
+      this.slashCommandOptions,
     ];
     for (const overlay of overlays) {
       if (overlay !== except) overlay?.close();
@@ -909,35 +909,6 @@ export class KanaTuiApp {
       }
 
       case "agent_event":
-        if (event.event.type === "context_compaction_start" && this.contextCompact.active) {
-          this.tui.requestRender();
-          break;
-        }
-        if (event.event.type === "context_compacted") {
-          const summary = formatContextCompaction(
-            event.event.beforeTokens,
-            event.event.estimatedAfterTokens,
-          );
-          if (this.contextCompact.handleCompacted(summary)) {
-            this.status.recordUsage(event.event.usage);
-            const contextUsage = createContextUsageSnapshot(
-              event.event.estimatedAfterTokens,
-              event.event.contextLimit,
-            );
-            if (contextUsage) {
-              this.status.update({ contextUsage });
-            }
-            this.tui.requestRender();
-            break;
-          }
-        }
-        if (
-          event.event.type === "agent_end" &&
-          event.event.reason === "aborted" &&
-          this.contextCompact.active
-        ) {
-          this.contextCompact.handleCompacted(undefined);
-        }
         if (event.event.type === "turn_input") {
           this.queuedInputs.deliverTurn(event.event.message);
         }
@@ -953,6 +924,7 @@ export class KanaTuiApp {
           this.tui.requestRender();
         } else if (event.event.type === "context_compacted") {
           this.status.recordUsage(event.event.usage);
+          this.tui.requestRender();
         }
         break;
 
@@ -964,8 +936,7 @@ export class KanaTuiApp {
         break;
 
       case "run_error":
-        this.agentEvents.finishRun(true);
-        if (!this.contextCompact.handleError(formatError(event.error))) {
+        if (!this.agentEvents.failManualCompaction(formatError(event.error))) {
           this.showRunError(event.error);
         }
         this.finishConversationRun(true);

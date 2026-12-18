@@ -144,7 +144,7 @@ export class SlashCommandOptionsController {
           this.options.showError?.(error);
         }
       },
-      onCancel: () => this.showTaskAction(taskId, description),
+      onCancel: () => this.replace(prompt, () => this.showTaskAction(taskId, description)),
     });
     this.show(prompt);
   }

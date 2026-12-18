@@ -6,16 +6,6 @@ export function isRunCodeResult(result: unknown): result is CodemodeResult {
   return getBooleanProperty(result, "ok") !== undefined;
 }
 
-export function formatRunCodeOutput(result: CodemodeResult): string {
-  const output = textOutput(result);
-  const value = result.ok
-    ? result.value === undefined
-      ? ""
-      : JSON.stringify(result.value, null, 2)
-    : result.error.message;
-  return [output, value].filter(Boolean).join("\n");
-}
-
 export function buildRunCodeResultSections(result: CodemodeResult): ToolDetailSection[] {
   const sections: ToolDetailSection[] = [];
   const output = textOutput(result);

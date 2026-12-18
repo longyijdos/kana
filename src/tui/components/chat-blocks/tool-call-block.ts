@@ -6,14 +6,12 @@ import { tuiTheme } from "../../theme";
 import {
   buildFullToolDetail,
   formatToolInspector,
-  formatToolOutput,
+  formatToolPreviewOutput,
   formatToolTargetLine,
   formatToolTranscriptTitle,
-  hasExpandableToolOutput,
   highlightOverwriteMarker,
   resolveToolTarget,
   sanitizeToolTargetText,
-  type ToolOutputDetail,
   type ToolState,
 } from "../../tools";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
@@ -147,7 +145,9 @@ export class ToolCallBlock implements Component {
             : tuiTheme.warning;
     const lines = this.renderTitle(width, titleColor, elapsedSeconds);
     if (state !== "cancelled" && !this.options.summaryOnly) {
-      lines.push(...this.renderOutput(width, "compact"));
+      lines.push(
+        ...formatToolPreviewOutput(this.toolCall, this.presentationResult(), this.isError, width),
+      );
     }
 
     const rendered = lines.map((line) => truncateToWidth(line, width));
@@ -190,20 +190,17 @@ export class ToolCallBlock implements Component {
     return this.presentationResult();
   }
 
-  hasPartialResult(): boolean {
-    return this.partialResult !== undefined;
-  }
-
   renderGroupDetailLines(width: number, maxLines: number): string[] {
     if (this.options.summaryOnly || maxLines <= 0) {
       return [];
     }
-    const output = this.renderOutput(width, "compact");
-    if (output.length <= maxLines) {
-      return output;
-    }
-    const preferTail = this.currentState() === "running" || this.toolCall.name === "shell";
-    return preferTail ? output.slice(-maxLines) : output.slice(0, maxLines);
+    return formatToolPreviewOutput(
+      this.toolCall,
+      this.presentationResult(),
+      this.isError,
+      width,
+      maxLines,
+    );
   }
 
   // Every ToolCallBlock is inspectable: short output, missing results,
@@ -238,19 +235,6 @@ export class ToolCallBlock implements Component {
     };
   }
 
-  hasExpandableOutput(): boolean {
-    if (!this.hasInspectableOutput()) {
-      return false;
-    }
-
-    return hasExpandableToolOutput(
-      this.toolCall,
-      this.presentationResult(),
-      this.isError,
-      this.cachedWidth,
-    );
-  }
-
   private currentState(): ToolState {
     if (this.cancelled) {
       return "cancelled";
@@ -259,21 +243,6 @@ export class ToolCallBlock implements Component {
       return this.isError ? "failed" : "done";
     }
     return "running";
-  }
-
-  private hasInspectableOutput(): boolean {
-    return this.hasResult || this.partialResult !== undefined;
-  }
-
-  private renderOutput(width: number, detail: ToolOutputDetail): string[] {
-    const output = formatToolOutput(
-      this.toolCall,
-      this.presentationResult(),
-      this.isError,
-      detail,
-      width,
-    );
-    return output;
   }
 
   private presentationResult(): unknown {

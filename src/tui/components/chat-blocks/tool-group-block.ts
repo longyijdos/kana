@@ -1,26 +1,19 @@
 import path from "node:path";
-import {
-  bold,
-  color,
-  splitLines,
-  stripTerminalControlSequences,
-  truncateToWidth,
-  visibleWidth,
-  wrapPlainText,
-} from "../../render";
+import { bold, color, splitLines, truncateToWidth, visibleWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import {
   formatToolTargetLine,
   formatToolTranscriptTitle,
+  getStringProperty,
   highlightOverwriteMarker,
   isRunCodeResult,
+  resolveToolTarget,
   sanitizeToolTargetText,
   summarizeEditLineChanges,
 } from "../../tools";
 import { formatWorkDuration } from "../../utils/elapsed-timer";
 import { META_SEPARATOR } from "../chrome";
-import { AssistantMessageBlock } from "./assistant-message-block";
 import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
 import type { Transcript } from "./transcript";
@@ -193,17 +186,9 @@ export function appendToolGroupItem(transcript: Transcript, item: ToolGroupItem)
   return created;
 }
 
-// Skips trailing empty assistant placeholders so back-to-back local and hosted
-// tool turns collapse into one group until visible non-tool output appears.
-export function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undefined {
-  for (let index = transcript.children.length - 1; index >= 0; index -= 1) {
-    const child = transcript.children[index];
-    if (child instanceof AssistantMessageBlock && !child.hasVisibleContent()) {
-      continue;
-    }
-    return child instanceof ToolGroupBlock ? child : undefined;
-  }
-  return undefined;
+function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undefined {
+  const last = transcript.children.at(-1);
+  return last instanceof ToolGroupBlock ? last : undefined;
 }
 
 function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
@@ -279,18 +264,7 @@ function renderIndentedDetail(block: ToolCallBlock, width: number, maxLines: num
   const prefix = "  └ ";
   const indent = "    ";
   const contentWidth = Math.max(1, width - visibleWidth(prefix));
-  const detailLines =
-    block.toolName === "run_code" &&
-    block.state === "failed" &&
-    isRunCodeResult(block.resultSnapshot) &&
-    !block.resultSnapshot.ok
-      ? wrapPlainText(
-          stripTerminalControlSequences(block.resultSnapshot.error.message),
-          contentWidth,
-        )
-          .slice(0, maxLines)
-          .map((line) => color(line, tuiTheme.error))
-      : block.renderGroupDetailLines(contentWidth, maxLines);
+  const detailLines = block.renderGroupDetailLines(contentWidth, maxLines);
 
   return detailLines.map((line, index) => {
     const gutter = index === 0 ? color(prefix, tuiTheme.border) : indent;
@@ -372,13 +346,7 @@ function formatDoneStat(block: ToolCallBlock): string | undefined {
   }
 
   if (block.toolName === "write") {
-    const args = block.toolCallSnapshot.args;
-    const content =
-      args &&
-      typeof args === "object" &&
-      typeof (args as { content?: unknown }).content === "string"
-        ? (args as { content: string }).content
-        : undefined;
+    const content = getStringProperty(block.toolCallSnapshot.args, "content");
     if (content === undefined) {
       return undefined;
     }
@@ -466,12 +434,7 @@ function collectClusterSamples(blocks: readonly ToolCallBlock[]): string | undef
 }
 
 function extractSampleLabel(block: ToolCallBlock): string | undefined {
-  const raw = formatToolTranscriptTitle(
-    block.toolCallSnapshot,
-    block.state,
-    block.resultSnapshot,
-    undefined,
-  ).target;
+  const raw = resolveToolTarget(block.toolCallSnapshot, block.resultSnapshot);
   if (!raw) {
     return undefined;
   }

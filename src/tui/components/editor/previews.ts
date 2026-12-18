@@ -1,5 +1,5 @@
 import type { MemoryConsolidationActivity } from "@/kana";
-import { color, singleLine, stripTerminalControlSequences, truncateToWidth } from "../../render";
+import { color, singleLine, truncateToWidth } from "../../render";
 import { tuiTheme } from "../../theme";
 import type { TodoChecklistBlock } from "../chat-blocks/todo-checklist-block";
 import { META_SEPARATOR, renderStripHeader } from "../chrome";
@@ -135,7 +135,7 @@ export function renderInputPreviews(
 }
 
 export function renderEditorNotice(notice: EditorNotice, width: number): string {
-  const safe = singleLine(stripTerminalControlSequences(notice.text));
+  const safe = singleLine(notice.text);
   const tone = notice.tone === "error" ? tuiTheme.error : tuiTheme.textMuted;
   return truncateToWidth(color(safe, tone), width);
 }
@@ -195,7 +195,7 @@ function renderSection(
 }
 
 function normalizeLabel(value: string): string {
-  return stripTerminalControlSequences(value).replace(/\s+/g, " ").trim();
+  return singleLine(value);
 }
 
 function formatClockTime(value: Date): string {

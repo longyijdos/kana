@@ -169,7 +169,7 @@ function addAssistantMessage(
 ): void {
   for (const content of message.content) {
     if (content.type === "text" && content.text.trim()) {
-      const block = new AssistantMessageBlock(Date.now, options);
+      const block = new AssistantMessageBlock(options);
       block.update({ ...message, content: [content] });
       transcript.addChild(block);
     } else if (content.type === "hosted_tool") {

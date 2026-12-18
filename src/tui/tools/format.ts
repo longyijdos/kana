@@ -2,12 +2,13 @@ import { isToolResultArtifact, type ToolCallContent, type ToolResultArtifact } f
 import {
   capitalize,
   color,
-  stripTerminalControlSequences,
+  formatByteSize,
+  singleLine,
   truncateToWidth,
   wrapPlainText,
 } from "../render";
 import { tuiTheme } from "../theme";
-import { COMPACT_WRITE_LINE_LIMIT, hasOmittedContent, renderCompactText } from "./compact";
+import { renderCompactText } from "./compact";
 import {
   buildFullToolDetail,
   formatFullToolDetail,
@@ -15,17 +16,19 @@ import {
   type ToolApprovalSource,
 } from "./detail";
 import { getBooleanProperty, getNumberProperty, getStringProperty } from "./properties";
-import { formatEditOutput, hasExpandableEditOutput } from "./renderers/edit";
-import { formatGlobOutput } from "./renderers/glob";
-import { formatGrepOutput } from "./renderers/grep";
-import { formatListOutput } from "./renderers/list";
-import { formatReadOutput } from "./renderers/read";
-import { formatRunCodeOutput, isRunCodeResult } from "./renderers/run-code";
+import { formatEditOutput } from "./renderers/edit";
+import { isRunCodeResult } from "./renderers/run-code";
 import { formatShellOutput } from "./renderers/shell";
+import {
+  formatGlobOutput,
+  formatGrepOutput,
+  formatListOutput,
+  formatReadOutput,
+  formatViewImageOutput,
+} from "./renderers/summaries";
 import { formatTodoTarget, renderTodoState } from "./renderers/todo-write";
-import { formatViewImageOutput } from "./renderers/view-image";
 import { formatWriteOutput } from "./renderers/write";
-import type { ToolApprovalText, ToolOutputDetail, ToolState, ToolTranscriptTitle } from "./types";
+import type { ToolApprovalText, ToolState, ToolTranscriptTitle } from "./types";
 import { backgroundMarker, formatStatusActivity, overwriteMarker, toolText } from "./wording";
 
 export function highlightOverwriteMarker(text: string): string {
@@ -44,11 +47,8 @@ export function formatToolTranscriptTitle(
     return formatTodoTranscriptTitle(state, result, elapsedSeconds);
   }
   const target = resolveToolTarget(toolCall, result);
-  const text = toolText(toolCall.name, target, toolCall.args);
-  const action = target ? text.action.replace(` ${target}`, "") : text.action;
-  const runningActivity = capitalize(
-    target ? text.runningActivity.replace(` ${target}`, "") : text.runningActivity,
-  );
+  const text = toolText(toolCall.name, toolCall.args);
+  const runningActivity = capitalize(text.runningActivity);
 
   if (state === "running") {
     return {
@@ -60,13 +60,8 @@ export function formatToolTranscriptTitle(
       target,
     };
   }
-  if (state === "failed") return { activity: `Failed to ${action}`, target };
-  if (state === "cancelled") {
-    return {
-      activity: `Cancelled ${target ? text.runningActivity.replace(` ${target}`, "") : text.runningActivity}`,
-      target,
-    };
-  }
+  if (state === "failed") return { activity: `Failed to ${text.action}`, target };
+  if (state === "cancelled") return { activity: `Cancelled ${text.runningActivity}`, target };
 
   if (toolCall.name === "run_code" && isRunCodeResult(result)) {
     const count = result.calls.length;
@@ -81,23 +76,17 @@ export function formatToolTranscriptTitle(
   if (toolCall.name === "cancel_wake" && getBooleanProperty(result, "cancelled") === false) {
     return { activity: target ? "Wake not found ·" : "Wake not found", target };
   }
-  return { activity: target ? text.doneTitle.replace(` ${target}`, "") : text.doneTitle, target };
+  return { activity: text.doneTitle, target };
 }
 
 // Strip terminal controls before collapsing whitespace so schema-owned targets cannot
 // inject escapes. The transcript and picker share this untruncated representation.
 export function sanitizeToolTargetText(target: string): string {
-  return flattenToolTargetText(stripTerminalControlSequences(target));
+  return singleLine(target);
 }
 
 export function formatToolTargetLine(target: string, width: number): string {
   return truncateToWidth(sanitizeToolTargetText(target), Math.max(1, width));
-}
-
-// Collapses a possibly multi-line target (e.g. a schedule delay plus its
-// message) into one renderable row without truncating it.
-function flattenToolTargetText(target: string): string {
-  return target.replace(/\s+/g, " ").trim();
 }
 
 export function formatToolApproval(
@@ -112,86 +101,67 @@ export function formatToolApproval(
     title:
       source?.kind === "mcp"
         ? `Allow ${requesterName} to use MCP tool?`
-        : formatToolApprovalTitle(toolCall, requesterName),
+        : toolText(toolCall.name, toolCall.args, requesterName).approvalTitle,
     detail: formatFullToolDetail(buildFullToolDetail(toolCall, source)),
   };
 }
 
-export function formatToolOutput(
+/** Formats complete wrapped tool output for the Ctrl+O inspector view. */
+export function formatFullToolOutput(
   toolCall: ToolCallContent,
   result: unknown,
   isError: boolean,
-  detail: ToolOutputDetail = "compact",
   width: number,
 ): string[] {
   const sanitizedResult = sanitizeToolOutput(result);
 
   if (isToolResultArtifact(sanitizedResult)) {
-    return renderText(
-      formatArtifactOutput(sanitizedResult, detail),
+    return renderWrappedText(
+      formatFullArtifactOutput(sanitizedResult),
       width,
       tuiTheme.textSecondary,
-      detail,
     );
   }
 
   if (!sanitizedResult || typeof sanitizedResult !== "object") {
-    return renderText(
+    return renderWrappedText(
       sanitizedResult === undefined ? "" : String(sanitizedResult),
       width,
       tuiTheme.textSecondary,
-      detail,
     );
   }
 
   const error = getStringProperty(sanitizedResult, "error");
-
   if (isError && error !== undefined) {
-    return renderText(error, width, tuiTheme.error, detail);
+    return renderWrappedText(error, width, tuiTheme.error);
   }
 
   const sanitizedToolCall = sanitizeToolCallOutput(toolCall);
 
   switch (toolCall.name) {
-    case "run_code":
-      if (isRunCodeResult(sanitizedResult)) {
-        return renderText(
-          formatRunCodeOutput(sanitizedResult),
-          width,
-          isError ? tuiTheme.error : tuiTheme.textSecondary,
-          detail,
-        );
-      }
-      break;
     case "list":
-      return renderText(formatListOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
+      return renderWrappedText(formatListOutput(sanitizedResult), width, tuiTheme.textSecondary);
     case "glob":
-      return renderText(formatGlobOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
+      return renderWrappedText(formatGlobOutput(sanitizedResult), width, tuiTheme.textSecondary);
     case "grep":
-      return renderText(formatGrepOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
+      return renderWrappedText(formatGrepOutput(sanitizedResult), width, tuiTheme.textSecondary);
     case "read":
-      return renderText(formatReadOutput(sanitizedResult), width, tuiTheme.textSecondary, detail);
+      return renderWrappedText(formatReadOutput(sanitizedResult), width, tuiTheme.textSecondary);
     case "view_image":
-      return renderText(
+      return renderWrappedText(
         formatViewImageOutput(sanitizedResult),
         width,
         tuiTheme.textSecondary,
-        detail,
       );
     case "write":
-      return formatWriteOutput(sanitizedToolCall, sanitizedResult, detail, width);
+      return formatWriteOutput(sanitizedToolCall, sanitizedResult, width);
     case "edit":
-      return formatEditOutput(sanitizedToolCall, sanitizedResult, detail, width);
-    case "shell": {
-      // Preserve the old tail-style compact preview ("... N more lines").
-      const output = formatShellOutput(sanitizedResult);
-      return detail === "full"
-        ? renderText(output, width, tuiTheme.textSecondary, detail)
-        : renderCompactText(output, width, tuiTheme.textSecondary, "tail");
-    }
+      return formatEditOutput(sanitizedToolCall, sanitizedResult, width);
+    case "shell":
+      return renderWrappedText(formatShellOutput(sanitizedResult), width, tuiTheme.textSecondary);
     case "todo_write": {
       const items = getTodoItems(sanitizedResult);
-      return items === undefined || detail === "compact" ? [] : renderTodoState(items, width);
+      return items === undefined ? [] : renderTodoState(items, width);
     }
     case "remember":
     case "schedule_wake":
@@ -199,24 +169,91 @@ export function formatToolOutput(
       return [];
   }
 
-  return renderText(stringifyToolResult(sanitizedResult), width, tuiTheme.textSecondary, detail);
+  return renderWrappedText(stringifyToolResult(sanitizedResult), width, tuiTheme.textSecondary);
 }
 
-function renderText(
+/** Formats a bounded transcript preview for local !cmd shell blocks and failed grouped tools. */
+export function formatToolPreviewOutput(
+  toolCall: ToolCallContent,
+  result: unknown,
+  isError: boolean,
+  width: number,
+  maxLines?: number,
+): string[] {
+  const sanitizedResult = sanitizeToolOutput(result);
+
+  if (isToolResultArtifact(sanitizedResult)) {
+    return renderCompactText(
+      formatArtifactSummary(sanitizedResult),
+      width,
+      tuiTheme.textSecondary,
+      "head",
+      maxLines,
+    );
+  }
+
+  if (!sanitizedResult || typeof sanitizedResult !== "object") {
+    return renderCompactText(
+      sanitizedResult === undefined ? "" : String(sanitizedResult),
+      width,
+      tuiTheme.textSecondary,
+      "head",
+      maxLines,
+    );
+  }
+
+  const error = getStringProperty(sanitizedResult, "error");
+  if (isError && error !== undefined) {
+    return renderCompactText(error, width, tuiTheme.error, "head", maxLines);
+  }
+
+  if (toolCall.name === "run_code" && isRunCodeResult(sanitizedResult) && !sanitizedResult.ok) {
+    return renderCompactText(
+      sanitizedResult.error.message,
+      width,
+      tuiTheme.error,
+      "head",
+      maxLines,
+    );
+  }
+
+  if (toolCall.name === "shell") {
+    return renderCompactText(
+      formatShellOutput(sanitizedResult),
+      width,
+      tuiTheme.textSecondary,
+      "tail",
+      maxLines,
+    );
+  }
+
+  switch (toolCall.name) {
+    case "todo_write":
+    case "remember":
+    case "schedule_wake":
+    case "update_goal":
+      return [];
+  }
+
+  return renderCompactText(
+    stringifyToolResult(sanitizedResult),
+    width,
+    tuiTheme.textSecondary,
+    "head",
+    maxLines,
+  );
+}
+
+function renderWrappedText(
   text: string,
   width: number,
   textColor: Parameters<typeof color>[1],
-  detail: ToolOutputDetail,
 ): string[] {
   if (!text) {
     return [];
   }
 
-  if (detail === "full") {
-    return wrapPlainText(text, width).map((line) => color(line, textColor));
-  }
-
-  return renderCompactText(text, width, textColor);
+  return wrapPlainText(text, width).map((line) => color(line, textColor));
 }
 
 function stringifyToolResult(value: unknown): string {
@@ -227,89 +264,20 @@ function stringifyToolResult(value: unknown): string {
   }
 }
 
-export function hasExpandableToolOutput(
-  toolCall: ToolCallContent,
-  result: unknown,
-  isError: boolean,
-  width?: number,
-): boolean {
-  if (isToolResultArtifact(result)) {
-    return true;
-  }
-
-  if (!result || typeof result !== "object") {
-    return result !== undefined && hasOmittedContent(String(result), width);
-  }
-
-  const error = getStringProperty(result, "error");
-
-  if (isError && error !== undefined) {
-    return hasOmittedContent(error, width);
-  }
-
-  switch (toolCall.name) {
-    case "run_code":
-      if (isRunCodeResult(result)) {
-        return hasOmittedContent(formatRunCodeOutput(result), width);
-      }
-      break;
-    case "list":
-    case "glob":
-    case "grep":
-    case "read":
-    case "view_image":
-    case "todo_write":
-    case "remember":
-    case "schedule_wake":
-    case "update_goal":
-      return false;
-
-    case "write": {
-      const content = getStringProperty(toolCall.args, "content");
-      // Compact write rows render inside a 2-column "+ " prefix.
-      return (
-        content !== undefined &&
-        hasOmittedContent(
-          content,
-          width === undefined ? undefined : width - 2,
-          COMPACT_WRITE_LINE_LIMIT,
-        )
-      );
-    }
-
-    case "shell":
-      return hasOmittedContent(formatShellOutput(result), width);
-
-    case "edit": {
-      return hasExpandableEditOutput(toolCall, width);
-    }
-  }
-
-  // Unknown/custom/MCP tools render a bounded pretty-JSON preview; the
-  // complete result stays available through the scrollable viewer.
-  return hasOmittedContent(stringifyToolResult(result), width);
+function formatArtifactSummary(artifact: ToolResultArtifact): string {
+  const size =
+    artifact.byteLength < 1_024
+      ? `${artifact.byteLength} bytes`
+      : formatByteSize(artifact.byteLength);
+  return `Output stored · ${size}`;
 }
 
-function formatArtifactOutput(artifact: ToolResultArtifact, detail: ToolOutputDetail): string {
-  const summary = `Output stored · ${formatByteSize(artifact.byteLength)}`;
-  if (detail === "compact") {
-    return summary;
-  }
+function formatFullArtifactOutput(artifact: ToolResultArtifact): string {
   return [
-    summary,
+    formatArtifactSummary(artifact),
     `Full output locator: ${artifact.locator}`,
     "Use grep with this locator plus pattern to locate text; for line-oriented output, use read with offset and limit.",
   ].join("\n");
-}
-
-function formatByteSize(bytes: number): string {
-  if (bytes < 1_024) {
-    return `${bytes} bytes`;
-  }
-  if (bytes < 1_024 * 1_024) {
-    return `${Math.round(bytes / 1_024)} KB`;
-  }
-  return `${(bytes / (1_024 * 1_024)).toFixed(1)} MB`;
 }
 
 /** Extracts targets only for Kana-owned schemas; unknown tools remain name-only. */
@@ -399,9 +367,7 @@ function formatTodoTranscriptTitle(
   if (state === "running") {
     return {
       activity:
-        elapsedSeconds === undefined
-          ? "Updating todos"
-          : formatStatusActivity("Updating todos", ` (${elapsedSeconds}s)`),
+        elapsedSeconds === undefined ? "Updating todos" : `Updating todos (${elapsedSeconds}s)`,
       hint: elapsedSeconds === undefined ? undefined : "Esc to abort",
     };
   }
@@ -440,10 +406,6 @@ function getTodoItems(
         (item as Record<string, unknown>).status === "completed"),
   );
   return parsed.length === items.length ? parsed : undefined;
-}
-
-function formatToolApprovalTitle(toolCall: ToolCallContent, requesterName: string): string {
-  return toolText(toolCall.name, toolCall.name, toolCall.args, requesterName).approvalTitle;
 }
 
 function sanitizeToolCallOutput(toolCall: ToolCallContent): ToolCallContent {

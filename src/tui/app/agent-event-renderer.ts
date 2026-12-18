@@ -41,6 +41,7 @@ export class AgentEventRenderer {
   private readonly assistantTextBlocks = new Map<number, AssistantMessageBlock>();
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
   private compactionBlock?: ActivityBlock;
+  private manualCompaction = false;
   private pendingWorkedSummary?: {
     readonly summary: string;
     readonly anchor?: Component;
@@ -93,6 +94,30 @@ export class AgentEventRenderer {
     this.options.tui.requestRender();
   }
 
+  beginManualCompaction(): void {
+    this.manualCompaction = true;
+    if (!this.compactionBlock) {
+      this.compactionBlock = new ActivityBlock("Compacting context…", { hint: "Esc to abort" });
+      this.options.transcript.addChild(this.compactionBlock);
+    }
+  }
+
+  failManualCompaction(message: string): boolean {
+    if (!this.manualCompaction || !this.compactionBlock) {
+      return false;
+    }
+    this.compactionBlock.setSettled(message, "error");
+    this.compactionBlock = undefined;
+    this.manualCompaction = false;
+    return true;
+  }
+
+  finishManualCompaction(): void {
+    if (this.manualCompaction) {
+      this.clearCompactionBlock();
+    }
+  }
+
   finishRun(flushText = false): void {
     if (flushText) {
       this.textPresenter.flush();
@@ -110,7 +135,9 @@ export class AgentEventRenderer {
     this.flushPendingWorkedSummary();
     this.pendingApprovals.clear();
     this.pausedTools.clear();
-    this.clearCompactionBlock();
+    if (!this.manualCompaction) {
+      this.clearCompactionBlock();
+    }
     this.settleRunWork(false);
     this.stopActiveTimers();
     this.assistantTextBlocks.clear();
@@ -163,6 +190,7 @@ export class AgentEventRenderer {
         if (this.compactionBlock) {
           this.compactionBlock.setSettled(summary, "muted");
           this.compactionBlock = undefined;
+          this.manualCompaction = false;
         } else {
           this.options.transcript.addChild(new TextBlock(summary, { color: "textMuted" }));
         }
@@ -379,7 +407,7 @@ export class AgentEventRenderer {
   }
 
   private createAssistantBlock(): AssistantMessageBlock {
-    return new AssistantMessageBlock(Date.now, {
+    return new AssistantMessageBlock({
       hyperlinks: this.options.hyperlinks,
       renderLatex: this.options.renderLatex,
       renderMermaid: this.options.renderMermaid,
@@ -451,6 +479,7 @@ export class AgentEventRenderer {
   }
 
   private clearCompactionBlock(): void {
+    this.manualCompaction = false;
     if (!this.compactionBlock) {
       return;
     }

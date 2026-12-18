@@ -48,7 +48,6 @@ import {
   createRandomPromptPlaceholder,
   formatPromptCommandHelpLine,
   getCommandState,
-  type PromptCommand,
   type PromptSubmit,
 } from "./commands";
 import { createEditorDisplayState, splitEditorDisplayRange } from "./display";
@@ -352,7 +351,7 @@ export class Editor implements Component {
         availableHeight === undefined
           ? undefined
           : Math.max(1, Math.floor(availableHeight) - lines.length);
-      lines.push(...this.renderSuggestionPalette(width, commandPaletteHeight));
+      lines.push(...this.renderSuggestionPalette(paletteState, width, commandPaletteHeight));
     }
 
     if (showStatus) {
@@ -466,16 +465,11 @@ export class Editor implements Component {
       if (wasPaletteDismissed && paletteState.showPalette) {
         return;
       }
-      const suggestion = paletteState.suggestions[this.paletteViewport.selectedIndex];
-
-      if (paletteState.showPalette && suggestion) {
-        this.setText(
-          paletteState.kind === "skill"
-            ? completeSkillReference(suggestion as KanaSkillActivation)
-            : paletteState.kind === "template"
-              ? completePromptTemplate(suggestion as KanaPromptTemplate)
-              : completeCommand(suggestion as PromptCommand),
-        );
+      const completed = paletteState.showPalette
+        ? completePaletteSuggestion(paletteState, this.paletteViewport.selectedIndex)
+        : undefined;
+      if (completed !== undefined) {
+        this.setText(completed);
         return;
       }
 
@@ -531,9 +525,11 @@ export class Editor implements Component {
     ];
   }
 
-  private renderSuggestionPalette(width: number, availableHeight?: number): string[] {
-    const paletteState = this.getPaletteState();
-
+  private renderSuggestionPalette(
+    paletteState: EditorPaletteState,
+    width: number,
+    availableHeight?: number,
+  ): string[] {
     if (!paletteState.showPalette) {
       return [];
     }
@@ -569,15 +565,14 @@ export class Editor implements Component {
     }
 
     for (let index = viewport.start; index < viewport.end; index += 1) {
-      const suggestion = paletteState.suggestions[index];
       const selected = index === this.paletteViewport.selectedIndex;
       const prefix = selected ? SELECT_PREFIX : UNSELECT_PREFIX;
-      const helpLine =
-        paletteState.kind === "skill"
-          ? formatSkillReferenceHelpLine(suggestion as KanaSkillActivation, this.skills)
-          : paletteState.kind === "template"
-            ? formatPromptTemplateHelpLine(suggestion as KanaPromptTemplate, this.promptTemplates)
-            : formatPromptCommandHelpLine(suggestion as PromptCommand);
+      const helpLine = formatPaletteHelpLine(
+        paletteState,
+        index,
+        this.skills,
+        this.promptTemplates,
+      );
       const line = truncateToWidth(`${prefix}${helpLine}`, width);
 
       lines.push(color(line, selected ? tuiTheme.command : tuiTheme.textMuted));
@@ -612,27 +607,14 @@ export class Editor implements Component {
   // Builds the submission for the current input, resolving the selected palette
   // suggestion. Invalid input is reported through onError.
   private createSubmit(paletteState: EditorPaletteState): PromptSubmit | undefined {
-    const selected = paletteState.suggestions[this.paletteViewport.selectedIndex];
     try {
-      const submit =
-        paletteState.kind === "skill"
-          ? createSkillReferenceSubmit(
-              this.state.value,
-              selected as KanaSkillActivation | undefined,
-              this.skills,
-            )
-          : paletteState.kind === "template"
-            ? createPromptTemplateSubmit(
-                this.state.value,
-                selected as KanaPromptTemplate | undefined,
-                this.promptTemplates,
-              )
-            : createCommandSubmit(
-                this.state.value,
-                paletteState.kind === "command"
-                  ? (selected as PromptCommand | undefined)
-                  : undefined,
-              );
+      const submit = createPaletteSubmit(
+        paletteState,
+        this.paletteViewport.selectedIndex,
+        this.state.value,
+        this.skills,
+        this.promptTemplates,
+      );
       return submit && this.withImages(submit);
     } catch (error) {
       this.onError?.(error);
@@ -793,7 +775,6 @@ export class Editor implements Component {
   }
 }
 
-// reserve one detail row for the overflow marker, and never assume extra space.
 function formatImageSummary(images: UserImage[]): string {
   const dimensions = images
     .slice(0, 3)
@@ -815,4 +796,67 @@ function specialInputTokenEnd(value: string): number | undefined {
 
   const match = /^[/:@]\S*/.exec(value);
   return match?.[0].length;
+}
+
+function completePaletteSuggestion(
+  paletteState: EditorPaletteState,
+  selectedIndex: number,
+): string | undefined {
+  switch (paletteState.kind) {
+    case "skill": {
+      const suggestion = paletteState.suggestions[selectedIndex];
+      return suggestion ? completeSkillReference(suggestion) : undefined;
+    }
+    case "template": {
+      const suggestion = paletteState.suggestions[selectedIndex];
+      return suggestion ? completePromptTemplate(suggestion) : undefined;
+    }
+    case "command": {
+      const suggestion = paletteState.suggestions[selectedIndex];
+      return suggestion ? completeCommand(suggestion) : undefined;
+    }
+    case "none":
+      return undefined;
+  }
+}
+
+function formatPaletteHelpLine(
+  paletteState: EditorPaletteState,
+  index: number,
+  skills: readonly KanaSkillActivation[],
+  promptTemplates: readonly KanaPromptTemplate[],
+): string {
+  switch (paletteState.kind) {
+    case "skill":
+      return formatSkillReferenceHelpLine(paletteState.suggestions[index]!, skills);
+    case "template":
+      return formatPromptTemplateHelpLine(paletteState.suggestions[index]!, promptTemplates);
+    case "command":
+      return formatPromptCommandHelpLine(paletteState.suggestions[index]!);
+    case "none":
+      return "";
+  }
+}
+
+function createPaletteSubmit(
+  paletteState: EditorPaletteState,
+  selectedIndex: number,
+  value: string,
+  skills: readonly KanaSkillActivation[],
+  promptTemplates: readonly KanaPromptTemplate[],
+): PromptSubmit | undefined {
+  switch (paletteState.kind) {
+    case "skill":
+      return createSkillReferenceSubmit(value, paletteState.suggestions[selectedIndex], skills);
+    case "template":
+      return createPromptTemplateSubmit(
+        value,
+        paletteState.suggestions[selectedIndex],
+        promptTemplates,
+      );
+    case "command":
+      return createCommandSubmit(value, paletteState.suggestions[selectedIndex]);
+    case "none":
+      return createCommandSubmit(value, undefined);
+  }
 }

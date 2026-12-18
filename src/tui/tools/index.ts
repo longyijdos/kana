@@ -7,16 +7,16 @@ export {
 } from "./detail";
 export {
   formatToolApproval,
-  formatToolOutput,
+  formatToolPreviewOutput,
   formatToolTargetLine,
   formatToolTranscriptTitle,
-  hasExpandableToolOutput,
   highlightOverwriteMarker,
   resolveToolTarget,
   sanitizeToolTargetText,
 } from "./format";
 export { formatToolInspector } from "./inspector";
+export { getStringProperty } from "./properties";
 export { summarizeEditLineChanges } from "./renderers/edit";
 export { isRunCodeResult } from "./renderers/run-code";
 export { renderTodoState } from "./renderers/todo-write";
-export type { ToolOutputDetail, ToolState } from "./types";
+export type { ToolState } from "./types";

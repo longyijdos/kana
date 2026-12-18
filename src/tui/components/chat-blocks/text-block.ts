@@ -1,4 +1,4 @@
-import { color, dim, truncateToWidth, visibleWidth, wrapPlainText } from "../../render";
+import { color, truncateToWidth, visibleWidth, wrapPlainText } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import type { TuiThemeColorKey } from "../../themes/types";
@@ -13,7 +13,6 @@ export class TextBlock implements Component {
     private text: string,
     private readonly options: {
       color?: TextBlockColor;
-      dim?: boolean;
       prefix?: string;
     } = {},
   ) {}
@@ -38,7 +37,7 @@ export class TextBlock implements Component {
     const contentWidth = Math.max(1, width - visibleWidth(prefix));
 
     for (const [index, line] of wrapPlainText(this.text, contentWidth).entries()) {
-      const styled = style(`${index === 0 ? prefix : ""}${line}`, this.options);
+      const styled = style(`${index === 0 ? prefix : ""}${line}`, this.options.color);
       lines.push(truncateToWidth(styled, width));
     }
 
@@ -51,25 +50,12 @@ export class TextBlock implements Component {
   }
 }
 
-function style(
-  text: string,
-  options: {
-    color?: TextBlockColor;
-    dim?: boolean;
-  },
-): string {
-  let next = text;
-
-  if (options.color) {
-    const resolved = isThemeColorKey(options.color) ? tuiTheme[options.color] : options.color;
-    next = color(next, resolved);
+function style(text: string, textColor: TextBlockColor | undefined): string {
+  if (!textColor) {
+    return text;
   }
-
-  if (options.dim) {
-    next = dim(next);
-  }
-
-  return next;
+  const resolved = isThemeColorKey(textColor) ? tuiTheme[textColor] : textColor;
+  return color(text, resolved);
 }
 
 function isThemeColorKey(value: TextBlockColor): value is TuiThemeColorKey {

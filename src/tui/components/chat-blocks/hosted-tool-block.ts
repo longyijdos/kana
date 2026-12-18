@@ -2,7 +2,7 @@ import type { HostedToolContent } from "@/core";
 import {
   bold,
   color,
-  stripTerminalControlSequences,
+  singleLine,
   summarizeText,
   truncateToWidth,
   visibleWidth,
@@ -193,5 +193,5 @@ function formatUrl(value: string): string {
 }
 
 function safeText(value: string): string {
-  return stripTerminalControlSequences(value).trim().replace(/\s+/g, " ");
+  return singleLine(value);
 }

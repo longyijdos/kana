@@ -1,11 +1,5 @@
 import { countKanaTodos, type KanaTodoItem } from "@/kana";
-import {
-  bold,
-  color,
-  stripTerminalControlSequences,
-  truncateToWidth,
-  visibleWidth,
-} from "../../render";
+import { bold, color, singleLine, truncateToWidth, visibleWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import { META_SEPARATOR, renderStripHeader } from "../chrome";
@@ -174,5 +168,5 @@ function renderItem(status: KanaTodoItem["status"], label: string): string {
 }
 
 function normalizeContent(value: string): string {
-  return stripTerminalControlSequences(value).replace(/\s+/g, " ").trim();
+  return singleLine(value);
 }
