@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { getKanaConfigPaths } from "../path";
 import { DEFAULT_KANA_SKILLS_REPOSITORY_NAME, isDirectory } from "./install";
+import { isPathInside } from "./paths";
 
 const KANA_SKILL_SYNC_TARGETS = ["codex", "claude"] as const;
 
@@ -15,8 +16,6 @@ export type SyncKanaSkillsOptions = {
   targetAgent?: string;
   targetDir?: string;
 };
-
-export type ResyncKanaSkillsOptions = SyncKanaSkillsOptions;
 
 type SyncKanaSkillStatus = "copied" | "exists" | "replaced";
 
@@ -48,7 +47,7 @@ export function syncKanaSkills(
 
 export function resyncKanaSkills(
   env: NodeJS.ProcessEnv = process.env,
-  options: ResyncKanaSkillsOptions = {},
+  options: SyncKanaSkillsOptions = {},
 ): SyncKanaSkillsResult {
   return copyKanaSkills(env, options, true);
 }
@@ -80,7 +79,7 @@ function copyKanaSkills(
     );
   }
 
-  if (isSameOrChildPath(resolvedTargetPath, resolvedSourcePath)) {
+  if (isPathInside(resolvedTargetPath, resolvedSourcePath)) {
     throw new Error("Cannot sync skills into the source skills repository.");
   }
 
@@ -201,6 +200,7 @@ function createSkillIgnoreMatcher(skillPath: string): IgnoreMatcher {
       cwd: skillPath,
       encoding: "utf8",
       input: relativeFilePaths.join("\0"),
+      windowsHide: true,
     });
 
     if (result.status !== 0) {
@@ -213,6 +213,9 @@ function createSkillIgnoreMatcher(skillPath: string): IgnoreMatcher {
 
 function listFiles(root: string, directory = ""): string[] {
   return readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === ".git") {
+      return [];
+    }
     const relativePath = path.join(directory, entry.name);
     return entry.isDirectory() ? listFiles(root, relativePath) : [relativePath];
   });
@@ -258,9 +261,4 @@ function removeUnignoredFiles(root: string, isIgnored: IgnoreMatcher): void {
       rmSync(absolutePath, { recursive: true });
     }
   }
-}
-
-function isSameOrChildPath(childPath: string, parentPath: string): boolean {
-  const relative = path.relative(parentPath, childPath);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }

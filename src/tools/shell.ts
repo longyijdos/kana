@@ -2,6 +2,7 @@ import path from "node:path";
 import { Type } from "typebox";
 import type { BackgroundJobClient, BackgroundJobOutputChunk } from "@/jobs";
 import {
+  COMMAND_PROCESS_STOP_BUDGET_MS,
   type CommandProcessResult,
   NON_INTERACTIVE_COMMAND_PREFIX,
   resolveShell,
@@ -79,7 +80,7 @@ export function createShellTool(
       ...(backgroundJobs ? { backgroundJobId: Type.Optional(Type.String()) } : {}),
     }),
     // Give shell time to clean up the process group and report its own timeout.
-    execution: { deadlineMs: maxTimeoutMs + 1_000 },
+    execution: { deadlineMs: maxTimeoutMs + COMMAND_PROCESS_STOP_BUDGET_MS },
     execute: async (args, context) => {
       if (context.signal?.aborted) {
         throw new Error("Command aborted.");

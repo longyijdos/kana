@@ -112,6 +112,8 @@ export class ContextManager {
   readonly maxToolContentTokens: number;
   readonly maxToolContentBytes: number;
 
+  private readonly compactAtRatio: number;
+  private readonly targetRatio: number;
   private readonly compactPolicy?: CompactPolicy;
   private readonly logger: Logger;
   private checkpointData?: ContextCheckpoint;
@@ -132,6 +134,8 @@ export class ContextManager {
 
     this.contextLimit = config.contextLimit;
     this.maxOutputTokens = config.maxOutputTokens;
+    this.compactAtRatio = compactAtRatio;
+    this.targetRatio = targetRatio;
     this.safetyReserve = safetyReserve;
     this.promptBudget = promptBudget;
     this.triggerTokens = Math.floor(promptBudget * compactAtRatio);
@@ -166,8 +170,8 @@ export class ContextManager {
       maxToolContentTokens: this.maxToolContentTokens,
       compactPolicy: this.compactPolicy,
       checkpoint: this.checkpointData,
-      compactAtRatio: this.triggerTokens / this.promptBudget,
-      targetRatio: this.targetTokens / this.promptBudget,
+      compactAtRatio: this.compactAtRatio,
+      targetRatio: this.targetRatio,
       logger: this.logger,
     });
     manager.usageMeasurement =

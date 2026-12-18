@@ -55,6 +55,20 @@ describe("ContextManager budgets and checkpoints", () => {
     expect(manager.maxSummaryTokens).toBe(37);
   });
 
+  test("preserves exact token budgets across repeated forks", () => {
+    const manager = new ContextManager({
+      contextLimit: 807,
+      maxOutputTokens: 500,
+    });
+    const firstFork = manager.fork();
+    const secondFork = firstFork.fork();
+
+    expect(secondFork.promptBudget).toBe(manager.promptBudget);
+    expect(secondFork.triggerTokens).toBe(manager.triggerTokens);
+    expect(secondFork.targetTokens).toBe(manager.targetTokens);
+    expect(secondFork.maxSummaryTokens).toBe(manager.maxSummaryTokens);
+  });
+
   test("uses the Agent output ceiling for compaction generation", async () => {
     let policyInput: CompactPolicyInput | undefined;
     const manager = new ContextManager({

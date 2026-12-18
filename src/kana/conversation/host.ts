@@ -336,32 +336,18 @@ export class KanaConversationHost<TConfiguration = never> {
     let agent: Agent;
     if (configuration === undefined) {
       agent = createAgent(this.configData);
-    } else if (!this.persistent) {
-      if (!this.applyAgentConfiguration) {
-        throw new Error("This Kana conversation host does not support Agent reconfiguration.");
-      }
-      const apply = this.applyAgentConfiguration;
-      const validatedConfig = reviseKanaConfig(this.configData, (draft) =>
-        apply(draft, configuration),
-      );
-      // Model changes remain useful within a temporary conversation, but the
-      // clean-mode state boundary must not update the shared config store.
-      agent = createAgent(validatedConfig);
-      this.configData = validatedConfig;
     } else {
       if (!this.applyAgentConfiguration) {
         throw new Error("This Kana conversation host does not support Agent reconfiguration.");
       }
-      let nextAgent: Agent | undefined;
-      const nextConfig = this.configStore.update((draft) => {
-        this.applyAgentConfiguration?.(draft, configuration);
-        nextAgent = createAgent(draft);
-      });
-      if (!nextAgent) {
-        throw new Error("Kana could not initialize the selected model.");
-      }
-      this.configData = nextConfig;
-      agent = nextAgent;
+      const apply = this.applyAgentConfiguration;
+      const baseConfig = this.persistent ? this.configStore.load() : this.configData;
+      const validatedConfig = reviseKanaConfig(baseConfig, (draft) => apply(draft, configuration));
+      // Validate and construct the candidate Agent before updating config.toml.
+      agent = createAgent(validatedConfig);
+      this.configData = this.persistent
+        ? this.configStore.update((draft) => apply(draft, configuration))
+        : validatedConfig;
     }
 
     // Session callbacks register candidates before ConversationRuntime builds
@@ -493,7 +479,7 @@ export class KanaConversationHost<TConfiguration = never> {
             { signal },
           );
           const activeSession = this.sessionRegistry.getActiveSession();
-          if (activeSession?.persistent) {
+          if (activeSession?.persistent && result.state) {
             recordAccounting(logger, "manual_memory_consolidation", {
               sessionId: activeSession.id,
               cwd: activeSession.cwd,
@@ -627,7 +613,8 @@ export class KanaConversationHost<TConfiguration = never> {
     if (!scheduler) return;
     const options = {
       logger,
-      onCompleted: (scope: KanaMemoryScope, result: MemoryConsolidationResult) =>
+      onCompleted: (scope: KanaMemoryScope, result: MemoryConsolidationResult) => {
+        if (!result.state) return;
         recordAccounting(logger, "automatic_memory_consolidation", {
           sessionId: session.id,
           cwd: session.cwd,
@@ -636,7 +623,8 @@ export class KanaConversationHost<TConfiguration = never> {
           messages: result.state.messages,
           model: result.state.model.metadata,
           memory: { scope, mode: "incremental", origin: "automatic" },
-        }),
+        });
+      },
     };
     const pending = scopes ? scheduler.schedule(scopes, options) : scheduler.recover(options);
     void pending.catch((error) => {

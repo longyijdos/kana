@@ -5,6 +5,8 @@ const PROCESS_GROUP_POLL_MS = 25;
 const TERMINATE_GRACE_MS = 500;
 const KILL_GRACE_MS = 1_000;
 const OUTPUT_DRAIN_MS = 100;
+export const COMMAND_PROCESS_STOP_BUDGET_MS =
+  TERMINATE_GRACE_MS + KILL_GRACE_MS + OUTPUT_DRAIN_MS + 400;
 
 // Keep sudo from prompting on the TUI's raw terminal. It exits immediately
 // when credentials are required instead of competing with the editor for input.

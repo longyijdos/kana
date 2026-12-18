@@ -21,8 +21,6 @@ export type InstallKanaSkillsResult = {
   status: "cloned" | "updated";
 };
 
-export type ReinstallKanaSkillsOptions = InstallKanaSkillsOptions;
-
 export type ReinstallKanaSkillsResult = {
   skillsPath: string;
   status: "reinstalled";
@@ -62,7 +60,7 @@ export async function installKanaSkills(
 
 export async function reinstallKanaSkills(
   env: NodeJS.ProcessEnv = process.env,
-  options: ReinstallKanaSkillsOptions = {},
+  options: InstallKanaSkillsOptions = {},
 ): Promise<ReinstallKanaSkillsResult> {
   const repositoryUrl = options.repositoryUrl ?? DEFAULT_KANA_SKILLS_REPOSITORY;
   const repositoryName = options.repositoryName ?? DEFAULT_KANA_SKILLS_REPOSITORY_NAME;

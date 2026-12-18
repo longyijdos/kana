@@ -91,7 +91,7 @@ describe("Kana Agent tools", () => {
     for (const agent of [parent, child]) {
       expect(agent.state.tools.find((tool) => tool.name === "shell")).toMatchObject({
         parameters: { properties: { timeoutMs: { maximum: 3_600_000 } } },
-        execution: { deadlineMs: 3_601_000 },
+        execution: { deadlineMs: 3_602_000 },
       });
     }
   });

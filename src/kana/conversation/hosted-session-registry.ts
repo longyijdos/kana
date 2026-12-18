@@ -205,7 +205,12 @@ export class HostedSessionRegistry {
     messages: readonly Message[],
     contextCheckpoint: ContextCheckpoint | undefined,
     prompt: string,
-  ): { id: string; todoState: readonly KanaTodoItem[] } {
+  ): {
+    id: string;
+    messages: readonly Message[];
+    contextCheckpoint?: ContextCheckpoint;
+    todoState: readonly KanaTodoItem[];
+  } {
     this.assertForkingAvailable();
     let source = this.activeSession;
     if (!source) {
@@ -267,6 +272,8 @@ export class HostedSessionRegistry {
     });
     return {
       id: hosted.data.metadata.id,
+      messages: forkedMessages,
+      contextCheckpoint: forkedCheckpoint,
       todoState: hosted.data.todoState,
     };
   }
@@ -357,6 +364,14 @@ export class HostedSessionRegistry {
       this.releaseOwnership(session);
       if (source === "session_disposal") {
         await this.cleanupArtifactStore(session, source);
+        this.hostedSessions.delete(session);
+        const sessionId = session.data.metadata.id;
+        if (this.sessions.get(sessionId) === session) {
+          this.sessions.delete(sessionId);
+        }
+        if (this.activeSession === session) {
+          this.activeSession = undefined;
+        }
       }
     }
   }
@@ -375,6 +390,10 @@ export class HostedSessionRegistry {
         this.releaseOwnership(session);
       }
       await Promise.all(sessions.map((session) => this.cleanupArtifactStore(session, "shutdown")));
+      this.hostedSessions.clear();
+      this.sessions.clear();
+      this.pendingDisposals.clear();
+      this.activeSession = undefined;
     }
   }
 

@@ -122,7 +122,12 @@ export type ConversationRuntimeOptions<TConfiguration> = {
     messages: readonly Message[],
     contextCheckpoint: ContextCheckpoint | undefined,
     prompt: string,
-  ) => { id: string; todoState?: readonly KanaTodoItem[] };
+  ) => {
+    id: string;
+    messages?: readonly Message[];
+    contextCheckpoint?: ContextCheckpoint;
+    todoState?: readonly KanaTodoItem[];
+  };
   loadSession: (sessionId: string) => ConversationSessionSnapshot;
   listSessions?: () => KanaSessionMetadata[];
   deleteSession?: (sessionId: string) => Promise<boolean> | boolean;
@@ -334,10 +339,11 @@ export class ConversationRuntime<TConfiguration = never> {
     const created = this.options.forkSession(state.messages, state.contextCheckpoint, prompt);
     const session: ConversationSessionSnapshot = {
       id: created.id,
-      messages: state.messages,
+      messages: created.messages ?? state.messages,
       timeline: [],
       todoState: created.todoState ?? this.sessionData?.todoState ?? [],
-      contextCheckpoint: state.contextCheckpoint,
+      contextCheckpoint:
+        "contextCheckpoint" in created ? created.contextCheckpoint : state.contextCheckpoint,
     };
     await this.replaceSession("fork", session);
     return this.session as ConversationSessionSnapshot;
