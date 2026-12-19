@@ -24,15 +24,20 @@ export function createCustomProviderRequestInit(
   config: Pick<CustomProviderModelConfigBase, "apiKey" | "headers">,
   body: string,
   signal: AbortSignal | undefined,
+  defaultHeaders?: Readonly<Record<string, string>>,
 ): RequestInit {
+  const headers = new Headers(defaultHeaders);
+  for (const [name, value] of Object.entries(config.headers ?? {})) {
+    headers.set(name, value);
+  }
+  headers.set("content-type", "application/json");
+  headers.set("accept", "text/event-stream");
+  if (config.apiKey) {
+    headers.set("authorization", `Bearer ${config.apiKey}`);
+  }
   return {
     method: "POST",
-    headers: {
-      ...config.headers,
-      "content-type": "application/json",
-      accept: "text/event-stream",
-      ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
-    },
+    headers,
     body,
     signal,
     // Redirects can forward authorization headers to a different
@@ -85,6 +90,7 @@ export type FetchWithRetriesOptions = {
   // Prefix of HTTP error messages, such as "DeepSeek API".
   label: string;
   maxRetries: number;
+  requestSignal?: ProviderRequestSignal;
   fetch?: typeof globalThis.fetch;
   onRetry?: (details: ProviderRetryDetails) => void;
   onRetryEnd?: (attempt: number) => void;
@@ -107,24 +113,42 @@ export async function fetchWithRetries(
   let refreshed = false;
 
   for (let attempt = 0; ; attempt += 1) {
+    const attemptSignal = options.requestSignal ? options.requestSignal.reset() : request.signal;
+    const attemptRequest = options.requestSignal ? { ...request, signal: attemptSignal } : request;
+    const cancelSignal = options.requestSignal
+      ? options.requestSignal.upstreamSignal
+      : request.signal;
     let response: Response | undefined;
     let failure: unknown;
     try {
-      response = await fetchResponse(url, request);
+      response = await fetchResponse(url, attemptRequest);
       if (response.ok) {
+        options.requestSignal?.refresh();
         return response;
       }
     } catch (error) {
-      if (request.signal?.aborted) {
-        throw request.signal.reason ?? error;
+      if (cancelSignal?.aborted) {
+        throw cancelSignal.reason ?? error;
       }
-      failure = error;
+      if (attemptSignal?.aborted) {
+        if (!isProviderInactivityTimeout(attemptSignal.reason)) {
+          throw attemptSignal.reason ?? error;
+        }
+        failure = attemptSignal.reason;
+      } else {
+        failure = error;
+      }
     }
 
     if (response) {
+      options.requestSignal?.refresh();
       const body = await response.text().catch(() => "");
+      if (cancelSignal?.aborted) {
+        throw cancelSignal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+      }
       if (response.status === 401 && options.refreshOn401 && !refreshed) {
         refreshed = true;
+        options.requestSignal?.pause();
         const next = await options.refreshOn401();
         if (next) {
           request = next;
@@ -144,7 +168,9 @@ export async function fetchWithRetries(
     }
 
     const retryable =
-      failure instanceof ProviderHttpError ? isRetryable(failure) : !isAbortError(failure);
+      failure instanceof ProviderHttpError
+        ? isRetryable(failure)
+        : isProviderInactivityTimeout(failure) || !isAbortError(failure);
     if (!retryable || attempt >= options.maxRetries) {
       throw failure;
     }
@@ -157,14 +183,18 @@ export async function fetchWithRetries(
       attempt: nextAttempt,
       delayMs,
       error: failure,
-      errorCode:
-        failure instanceof ProviderHttpError ? "PROVIDER_HTTP_ERROR" : "PROVIDER_NETWORK_ERROR",
+      errorCode: isProviderInactivityTimeout(failure)
+        ? "PROVIDER_INACTIVITY_TIMEOUT"
+        : failure instanceof ProviderHttpError
+          ? "PROVIDER_HTTP_ERROR"
+          : "PROVIDER_NETWORK_ERROR",
 
       ...(failure instanceof ProviderHttpError
         ? { httpStatus: failure.status, providerCode: failure.providerCode }
         : {}),
     });
-    await waitForProviderRetry(delayMs, request.signal);
+    options.requestSignal?.pause();
+    await waitForProviderRetry(delayMs, cancelSignal);
     options.onRetryEnd?.(nextAttempt);
   }
 }
@@ -174,51 +204,95 @@ export function joinUrl(baseUrl: string, path: string): string {
 }
 
 export type ProviderRequestSignal = {
-  signal?: AbortSignal;
+  readonly signal?: AbortSignal;
+  readonly upstreamSignal?: AbortSignal;
+  reset(): AbortSignal | undefined;
+  pause(): void;
   refresh(): void;
   dispose(): void;
 };
 
 class ProviderInactivityTimeoutError extends Error {}
 
-// Aborts when the caller aborts or when no activity refreshes the timer for
-// `timeoutMs`. Callers refresh it on every response byte.
+// Links caller cancellation with a per-attempt inactivity timer. `reset()`
+// starts a fresh attempt signal so retry loops can recover from inactivity
+// timeouts while still honoring upstream cancellation immediately.
 export function createProviderRequestSignal(options: {
   timeoutMs?: number;
   signal?: AbortSignal;
   timeoutMessage: string;
 }): ProviderRequestSignal {
   if (!options.timeoutMs) {
-    return { signal: options.signal, refresh() {}, dispose() {} };
+    return {
+      signal: options.signal,
+      upstreamSignal: options.signal,
+      reset: () => options.signal,
+      pause() {},
+      refresh() {},
+      dispose() {},
+    };
   }
 
-  const controller = new AbortController();
-  let timeout: ReturnType<typeof setTimeout>;
+  let controller: AbortController | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abortListener: (() => void) | undefined;
+
+  const pause = (): void => {
+    if (timeout !== undefined) {
+      clearTimeout(timeout);
+      timeout = undefined;
+    }
+  };
+
+  const cleanupAttempt = (): void => {
+    pause();
+    if (abortListener) {
+      options.signal?.removeEventListener("abort", abortListener);
+      abortListener = undefined;
+    }
+  };
+
   const refresh = (): void => {
-    clearTimeout(timeout);
-    if (controller.signal.aborted) {
+    pause();
+    if (!controller || controller.signal.aborted) {
       return;
     }
+    const active = controller;
     timeout = setTimeout(() => {
-      controller.abort(new ProviderInactivityTimeoutError(options.timeoutMessage));
+      timeout = undefined;
+      active.abort(new ProviderInactivityTimeoutError(options.timeoutMessage));
     }, options.timeoutMs);
   };
-  const abort = (): void => controller.abort(options.signal?.reason);
 
-  refresh();
-  if (options.signal?.aborted) {
-    abort();
-  } else {
-    options.signal?.addEventListener("abort", abort, { once: true });
-  }
+  const reset = (): AbortSignal => {
+    cleanupAttempt();
+    const next = new AbortController();
+    controller = next;
+    const abort = (): void => {
+      pause();
+      next.abort(options.signal?.reason);
+    };
+    abortListener = abort;
+    if (options.signal?.aborted) {
+      abort();
+    } else {
+      options.signal?.addEventListener("abort", abort, { once: true });
+      refresh();
+    }
+    return next.signal;
+  };
+
+  reset();
 
   return {
-    signal: controller.signal,
-    refresh,
-    dispose() {
-      clearTimeout(timeout);
-      options.signal?.removeEventListener("abort", abort);
+    get signal() {
+      return controller?.signal;
     },
+    upstreamSignal: options.signal,
+    reset,
+    pause,
+    refresh,
+    dispose: cleanupAttempt,
   };
 }
 

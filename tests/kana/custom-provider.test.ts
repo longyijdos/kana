@@ -344,12 +344,16 @@ describe("Kana Custom provider", () => {
   test("uses the named provider's endpoint, credentials, and Responses model when another provider offers the same model", async () => {
     let requestPath = "";
     let authorization = "";
+    let sessionHeader = "";
+    let xSessionHeader = "";
     let requestBody: Record<string, unknown> = {};
     const server = Bun.serve({
       port: 0,
       async fetch(request) {
         requestPath = new URL(request.url).pathname;
         authorization = request.headers.get("authorization") ?? "";
+        sessionHeader = request.headers.get("session_id") ?? "";
+        xSessionHeader = request.headers.get("x-session-id") ?? "";
         requestBody = (await request.json()) as Record<string, unknown>;
         return new Response(
           [
@@ -394,7 +398,7 @@ describe("Kana Custom provider", () => {
       const model = createKanaModel(
         { provider: "custom:vertex", name: "responses-model" },
         selectKanaProviderConfig(DEFAULT_KANA_CONFIG.provider, "custom:vertex"),
-        { env },
+        { env, sessionId: "session-vertex-1" },
       );
       const message = await model.generate({
         messages: [{ ...messageIdentityForTest("user"), role: "user", content: "hello" }],
@@ -409,6 +413,8 @@ describe("Kana Custom provider", () => {
       });
       expect(requestPath).toBe("/v1/responses");
       expect(authorization).toBe("Bearer vertex-key");
+      expect(sessionHeader).toBe("session-vertex-1");
+      expect(xSessionHeader).toBe("session-vertex-1");
       expect(requestBody).toMatchObject({
         model: "responses-model",
         prompt_cache_key: "kana",

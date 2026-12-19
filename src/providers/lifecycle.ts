@@ -34,7 +34,7 @@ export type ProviderRetryDetails = {
   error: unknown;
   attempt: number;
   delayMs: number;
-  errorCode: "PROVIDER_HTTP_ERROR" | "PROVIDER_NETWORK_ERROR";
+  errorCode: "PROVIDER_HTTP_ERROR" | "PROVIDER_NETWORK_ERROR" | "PROVIDER_INACTIVITY_TIMEOUT";
   httpStatus?: number;
   providerCode?: string;
 };
@@ -72,8 +72,8 @@ export type ProviderDiagnostics = {
     error: unknown;
     attempt: number;
     delayMs: number;
-    errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR";
-    eventType: string;
+    errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR" | "PROVIDER_INACTIVITY_TIMEOUT";
+    eventType?: string;
     providerCode?: string;
   }): void;
   streamRecoveryEnded(attempt: number): void;

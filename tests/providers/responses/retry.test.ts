@@ -20,6 +20,7 @@ type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Re
 function streamTestResponses(options: {
   fetch: FetchHandler;
   maxRetries?: number;
+  timeoutMs?: number;
   logger?: Logger;
   signal?: AbortSignal;
 }) {
@@ -35,7 +36,7 @@ function streamTestResponses(options: {
     async ({ stream, message, setPhase }) => {
       const requestSignal = createProviderRequestSignal({
         signal: options.signal,
-        timeoutMs: 10_000,
+        timeoutMs: options.timeoutMs ?? 10_000,
         timeoutMessage: "Responses request timed out.",
       });
       try {
@@ -288,5 +289,76 @@ describe("streamResponsesWithRetries", () => {
     expect(mixedLogs[1]?.metadata).toMatchObject({ attempt: 1 });
     expect(mixedLogs[2]?.metadata).toMatchObject({ attempt: 2, httpStatus: 503 });
     expect(mixedLogs[3]?.metadata).toMatchObject({ attempt: 1, outcome: "recovered" });
+  });
+
+  test("retries pre-output stream inactivity timeouts and fails timed out streams after output starts", async () => {
+    let preOutputAttempts = 0;
+    const preOutputLogs: RecordedLog[] = [];
+    const recovered = await generateTestResponses({
+      maxRetries: 1,
+      timeoutMs: 40,
+      logger: createRecordingLogger(preOutputLogs),
+      fetch() {
+        preOutputAttempts += 1;
+        if (preOutputAttempts === 1) {
+          return new Response(new ReadableStream({ start() {} }), {
+            headers: { "content-type": "text/event-stream", "retry-after": "0" },
+          });
+        }
+        return responsesSse(completedTextEvents("after-timeout"));
+      },
+    });
+    expect(preOutputAttempts).toBe(2);
+    expect(recovered.content).toEqual([
+      { type: "text", text: "after-timeout", providerState: expect.anything() },
+    ]);
+    expect(preOutputLogs.map((record) => record.event)).toEqual([
+      "provider.request_started",
+      "provider.stream_recovery_started",
+      "provider.stream_recovery_ended",
+      "provider.request_completed",
+    ]);
+    expect(preOutputLogs[1]?.metadata).toMatchObject({
+      phase: "response_stream",
+      outcome: "retrying",
+      attempt: 1,
+      errorCode: "PROVIDER_INACTIVITY_TIMEOUT",
+    });
+
+    const encoder = new TextEncoder();
+    let postOutputAttempts = 0;
+    const postOutputLogs: RecordedLog[] = [];
+    await expect(
+      generateTestResponses({
+        maxRetries: 2,
+        timeoutMs: 40,
+        logger: createRecordingLogger(postOutputLogs),
+        fetch() {
+          postOutputAttempts += 1;
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    `data: ${JSON.stringify(assistantMessageItem())}\n\ndata: ${JSON.stringify({
+                      type: "response.output_text.delta",
+                      output_index: 0,
+                      delta: "partial",
+                    })}\n\n`,
+                  ),
+                );
+              },
+            }),
+            { headers: { "content-type": "text/event-stream", "retry-after": "0" } },
+          );
+        },
+      }),
+    ).rejects.toThrow("Responses request timed out.");
+    expect(postOutputAttempts).toBe(1);
+    expect(postOutputLogs.at(-1)?.metadata).toMatchObject({
+      phase: "response_stream",
+      outcome: "timed_out",
+      errorCode: "PROVIDER_INACTIVITY_TIMEOUT",
+    });
   });
 });

@@ -9,8 +9,13 @@ import {
 import { errorCode } from "@/utils";
 import {
   type FetchWithRetriesOptions,
+  getExponentialBackoffDelayMs,
+  getRetryAfterDelayMs,
   isProviderInactivityTimeout,
+  isRetryableProviderHttpStatus,
   ProviderHttpError,
+  type ProviderRequestSignal,
+  waitForProviderRetry,
 } from "./http";
 import {
   formatProviderFailure,
@@ -31,6 +36,193 @@ export class ProviderStreamError extends Error {
     options?: ErrorOptions,
   ) {
     super(message, options);
+  }
+}
+
+const NON_RETRYABLE_STREAM_ERROR_CODES = new Set([
+  "invalid_request_error",
+  "invalid_parameter",
+  "invalid_prompt",
+  "unsupported_value",
+  "authentication_error",
+  "permission_error",
+  "model_not_found",
+  "not_found",
+  "context_length_exceeded",
+  "content_filter",
+]);
+
+const RETRYABLE_STREAM_ERROR_CODES = new Set([
+  "internal_error",
+  "server_error",
+  "temporarily_unavailable",
+  "service_unavailable",
+  "overloaded",
+  "overloaded_error",
+  "rate_limit_exceeded",
+  "rate_limit_error",
+  "too_many_requests",
+  "timeout",
+  "request_timeout",
+  "gateway_timeout",
+  "bad_gateway",
+]);
+
+const TRANSIENT_STREAM_ERROR_MESSAGE =
+  /(?:currently\s+)?overloaded|temporarily unavailable|try again later|rate limit(?:ed| exceeded| reached)?|too many requests/i;
+
+export function isTransientProviderStreamError(
+  message: string,
+  details?: { code?: string; type?: string; status?: number },
+): boolean {
+  const candidates = [details?.code, details?.type]
+    .map((value) =>
+      value
+        ?.trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_"),
+    )
+    .filter((value): value is string => Boolean(value));
+
+  if (candidates.some((candidate) => NON_RETRYABLE_STREAM_ERROR_CODES.has(candidate))) {
+    return false;
+  }
+  if (candidates.some((candidate) => RETRYABLE_STREAM_ERROR_CODES.has(candidate))) {
+    return true;
+  }
+  const numericStatus = details?.status ?? readHttpStatusFromCodes(candidates);
+  if (numericStatus !== undefined) {
+    return isRetryableProviderHttpStatus(numericStatus);
+  }
+  return TRANSIENT_STREAM_ERROR_MESSAGE.test(message);
+}
+
+export type ProviderStreamRetryOptions = {
+  stream: AssistantEventStream;
+  message: AssistantMessageBuilder;
+  setPhase: (phase: ProviderRequestPhase) => void;
+  diagnostics: ProviderDiagnostics;
+  requestSignal: ProviderRequestSignal;
+  maxRetries: number;
+  sendRequest: (
+    retryOptions: Pick<
+      FetchWithRetriesOptions,
+      "maxRetries" | "requestSignal" | "onRetry" | "onRetryEnd"
+    >,
+  ) => Promise<Response>;
+  consumeResponse: (
+    response: Response,
+    hooks: { readonly markOutputStarted: () => void },
+  ) => Promise<ProviderRunResult>;
+  normalizeStreamError?: (error: unknown, response: Response) => unknown;
+};
+
+// Shares one retry budget across HTTP retries, pre-output inactivity timeouts,
+// and transient stream errors. Recovery is only permitted before output starts.
+export async function streamWithRetries(
+  options: ProviderStreamRetryOptions,
+): Promise<ProviderRunResult> {
+  const {
+    stream,
+    message,
+    setPhase,
+    diagnostics,
+    requestSignal,
+    maxRetries,
+    sendRequest,
+    consumeResponse,
+    normalizeStreamError,
+  } = options;
+
+  let retriesUsed = 0;
+  let started = false;
+  let pendingRecoveryAttempt: number | undefined;
+  const retryHooks = createProviderRetryHooks(stream, diagnostics, maxRetries, () => {
+    retriesUsed += 1;
+    return retriesUsed;
+  });
+  const markStreamStarted = (): void => {
+    if (pendingRecoveryAttempt !== undefined) {
+      diagnostics.streamRecoveryEnded(pendingRecoveryAttempt);
+      pendingRecoveryAttempt = undefined;
+    }
+    if (!started) {
+      started = true;
+      stream.push({ type: "start", snapshot: message.snapshot() });
+    }
+  };
+
+  for (;;) {
+    setPhase("http_request");
+    const response = await sendRequest({
+      maxRetries: maxRetries - retriesUsed,
+      requestSignal,
+      ...retryHooks,
+    });
+    requestSignal.refresh();
+
+    setPhase("response_stream");
+    let attemptStartedOutput = false;
+    const markOutputStarted = (): void => {
+      if (attemptStartedOutput) {
+        return;
+      }
+      attemptStartedOutput = true;
+      markStreamStarted();
+    };
+    try {
+      const result = await consumeResponse(response, { markOutputStarted });
+      markStreamStarted();
+      return result;
+    } catch (error) {
+      const timedOut =
+        !requestSignal.upstreamSignal?.aborted &&
+        requestSignal.signal?.aborted === true &&
+        isProviderInactivityTimeout(requestSignal.signal.reason);
+      const rawError = timedOut ? requestSignal.signal.reason : error;
+      const normalized = normalizeStreamError?.(rawError, response) ?? rawError;
+      const retryableStreamError =
+        normalized instanceof ProviderStreamError && normalized.retryable;
+      if (
+        requestSignal.upstreamSignal?.aborted ||
+        attemptStartedOutput ||
+        retriesUsed >= maxRetries ||
+        (!retryableStreamError && !isProviderInactivityTimeout(normalized))
+      ) {
+        throw normalized;
+      }
+
+      const delayMs = getRetryAfterDelayMs(response) ?? getExponentialBackoffDelayMs(retriesUsed);
+      retriesUsed += 1;
+      pendingRecoveryAttempt = retriesUsed;
+      const retryErrorCode = isProviderInactivityTimeout(normalized)
+        ? "PROVIDER_INACTIVITY_TIMEOUT"
+        : "PROVIDER_STREAM_TRANSIENT_ERROR";
+      diagnostics.streamRecoveryStarted({
+        attempt: retriesUsed,
+        delayMs,
+        error: normalized,
+        errorCode: retryErrorCode,
+        ...(normalized instanceof ProviderStreamError
+          ? {
+              eventType: normalized.eventType,
+              ...(normalized.providerCode === undefined
+                ? {}
+                : { providerCode: normalized.providerCode }),
+            }
+          : {}),
+      });
+      emitProviderRetryStart(stream, {
+        attempt: retriesUsed,
+        maxRetries,
+        delayMs,
+        errorCode: retryErrorCode,
+        error: normalized,
+      });
+      requestSignal.pause();
+      await waitForProviderRetry(delayMs, requestSignal.upstreamSignal);
+      stream.push({ type: "retry_end", attempt: retriesUsed });
+    }
   }
 }
 
@@ -127,7 +319,7 @@ export function assertOutputLimit(
   }
 }
 
-export function createProviderRetryHooks(
+function createProviderRetryHooks(
   stream: AssistantEventStream,
   diagnostics: ProviderDiagnostics,
   maxRetries: number,
@@ -154,7 +346,7 @@ export function createProviderRetryHooks(
   };
 }
 
-export function emitProviderRetryStart(
+function emitProviderRetryStart(
   stream: AssistantEventStream,
   retry: {
     readonly attempt: number;
@@ -163,6 +355,7 @@ export function emitProviderRetryStart(
     readonly errorCode:
       | "PROVIDER_HTTP_ERROR"
       | "PROVIDER_NETWORK_ERROR"
+      | "PROVIDER_INACTIVITY_TIMEOUT"
       | "PROVIDER_STREAM_TRANSIENT_ERROR";
     readonly httpStatus?: number;
     readonly error?: unknown;
@@ -187,10 +380,14 @@ export function formatProviderRetryReason(details: {
   readonly errorCode:
     | "PROVIDER_HTTP_ERROR"
     | "PROVIDER_NETWORK_ERROR"
+    | "PROVIDER_INACTIVITY_TIMEOUT"
     | "PROVIDER_STREAM_TRANSIENT_ERROR";
   readonly httpStatus?: number;
   readonly timedOut?: boolean;
 }): string {
+  if (details.errorCode === "PROVIDER_INACTIVITY_TIMEOUT") {
+    return "Connection timed out";
+  }
   if (details.errorCode === "PROVIDER_STREAM_TRANSIENT_ERROR") {
     return "Stream interrupted";
   }
@@ -236,6 +433,15 @@ function isRetryTimeoutError(error: unknown): boolean {
     code === "UND_ERR_CONNECT_TIMEOUT" ||
     code === "UND_ERR_HEADERS_TIMEOUT"
   );
+}
+
+function readHttpStatusFromCodes(candidates: readonly string[]): number | undefined {
+  for (const candidate of candidates) {
+    if (/^[45]\d{2}$/.test(candidate)) {
+      return Number(candidate);
+    }
+  }
+  return undefined;
 }
 
 function classifyProviderError(error: unknown, normalized: unknown): ProviderErrorCode | undefined {

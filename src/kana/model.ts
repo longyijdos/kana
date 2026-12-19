@@ -194,7 +194,7 @@ export function createKanaModel(
           logger: options.logger,
         };
         return model.protocol === "responses"
-          ? new OpenAIResponsesModel(config)
+          ? new OpenAIResponsesModel({ ...config, sessionId: options.sessionId })
           : new OpenAICompatibleModel(config);
       } catch (error) {
         options.logger?.error("custom_provider.initialization_failed", {

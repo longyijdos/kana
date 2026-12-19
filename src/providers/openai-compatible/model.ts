@@ -7,7 +7,7 @@ import {
   joinUrl,
 } from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
-import { assertOutputLimit, createProviderRetryHooks, streamProviderRequest } from "../run";
+import { assertOutputLimit, streamProviderRequest, streamWithRetries } from "../run";
 import { readSseJson } from "../sse";
 import { buildOpenAICompatibleRequest } from "./request";
 import {
@@ -63,60 +63,67 @@ export class OpenAICompatibleModel extends BaseModel {
         try {
           setPhase("request_build");
           const body = JSON.stringify(buildOpenAICompatibleRequest(context, config));
-          setPhase("http_request");
-          const response = await fetchWithRetries(
-            joinUrl(config.baseUrl, "/chat/completions"),
-            createCustomProviderRequestInit(config, body, requestSignal.signal),
-            {
-              label: LABEL,
-              maxRetries: config.maxRetries ?? 0,
-              ...createProviderRetryHooks(stream, this.diagnostics, config.maxRetries ?? 0),
-            },
-          );
-          requestSignal.refresh();
-          stream.push({ type: "start", snapshot: message.snapshot() });
-
-          setPhase("response_stream");
+          const requestInit = createCustomProviderRequestInit(config, body, requestSignal.signal);
           const replayFields = config.metadata.assistantReplayFields;
-          const state: OpenAICompatibleStreamState = {
-            endedContentIndexes: new Set<number>(),
-            toolCallContentIndexes: new Map<number, number>(),
-            ...(replayFields?.length
-              ? {
-                  assistantReplay: {
-                    provider: config.provider,
-                    model: config.model,
-                    baseUrl: config.baseUrl,
-                    fields: new Set(replayFields),
-                    values: new Map<string, unknown>(),
-                  },
+          return await streamWithRetries({
+            stream,
+            message,
+            setPhase,
+            diagnostics: this.diagnostics,
+            requestSignal,
+            maxRetries: config.maxRetries ?? 0,
+            sendRequest: (retryOptions) =>
+              fetchWithRetries(joinUrl(config.baseUrl, "/chat/completions"), requestInit, {
+                label: LABEL,
+                ...retryOptions,
+              }),
+            consumeResponse: async (response, { markOutputStarted }) => {
+              const state: OpenAICompatibleStreamState = {
+                endedContentIndexes: new Set<number>(),
+                toolCallContentIndexes: new Map<number, number>(),
+                ...(replayFields?.length
+                  ? {
+                      assistantReplay: {
+                        provider: config.provider,
+                        model: config.model,
+                        baseUrl: config.baseUrl,
+                        fields: new Set(replayFields),
+                        values: new Map<string, unknown>(),
+                      },
+                    }
+                  : {}),
+              };
+              try {
+                await readSseJson(
+                  response,
+                  LABEL,
+                  (chunk) =>
+                    applyOpenAICompatibleChunk(stream, message, state, chunk, markOutputStarted),
+                  requestSignal.refresh,
+                  requestSignal.signal,
+                );
+              } catch (error) {
+                finishOpenAICompatibleAssistantReplay(message, state, { settledOnly: true });
+                throw error;
+              }
+              finishOpenAICompatibleContent(stream, message, state);
+              const hasToolCalls = message.content.some((content) => content.type === "tool_call");
+              const finishReason = state.finishReason ?? (hasToolCalls ? "tool_calls" : undefined);
+              if (finishReason === "tool_calls") {
+                if (!hasToolCalls) {
+                  throw new Error(`${LABEL} finished with tool_calls but returned no tool call.`);
                 }
-              : {}),
-          };
-          try {
-            await readSseJson(
-              response,
-              LABEL,
-              (chunk) => applyOpenAICompatibleChunk(stream, message, state, chunk),
-              requestSignal.refresh,
-            );
-          } catch (error) {
-            finishOpenAICompatibleAssistantReplay(message, state, { settledOnly: true });
-            throw error;
-          }
-          finishOpenAICompatibleContent(stream, message, state);
-          const hasToolCalls = message.content.some((content) => content.type === "tool_call");
-          const finishReason = state.finishReason ?? (hasToolCalls ? "tool_calls" : undefined);
-          if (finishReason === "tool_calls") {
-            if (!hasToolCalls) {
-              throw new Error(`${LABEL} finished with tool_calls but returned no tool call.`);
-            }
-            finishOpenAICompatibleToolCalls(stream, message, state);
-          } else if (hasToolCalls) {
-            throw new Error(`${LABEL} returned tool calls with finish reason ${finishReason}.`);
-          }
-          finishOpenAICompatibleAssistantReplay(message, state);
-          return { stopReason: getOpenAICompatibleDoneReason(finishReason), usage: state.usage };
+                finishOpenAICompatibleToolCalls(stream, message, state);
+              } else if (hasToolCalls) {
+                throw new Error(`${LABEL} returned tool calls with finish reason ${finishReason}.`);
+              }
+              finishOpenAICompatibleAssistantReplay(message, state);
+              return {
+                stopReason: getOpenAICompatibleDoneReason(finishReason),
+                usage: state.usage,
+              };
+            },
+          });
         } finally {
           requestSignal.dispose();
         }

@@ -56,7 +56,14 @@ export class OpenAIResponsesModel extends BaseModel {
         try {
           setPhase("request_build");
           const body = JSON.stringify(buildOpenAIResponsesRequest(context, config));
-          const requestInit = createCustomProviderRequestInit(config, body, requestSignal.signal);
+          const requestInit = createCustomProviderRequestInit(
+            config,
+            body,
+            requestSignal.signal,
+            config.sessionId === undefined
+              ? undefined
+              : { session_id: config.sessionId, "x-session-id": config.sessionId },
+          );
           return await streamResponsesWithRetries({
             stream,
             message,

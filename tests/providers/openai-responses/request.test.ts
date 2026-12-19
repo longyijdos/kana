@@ -75,6 +75,20 @@ describe("buildOpenAIResponsesRequest", () => {
     expect(Object.keys(request).sort()).toEqual(["input", "model", "store", "stream"]);
   });
 
+  test("defaults prompt_cache_key to sessionId while allowing explicit requestParams override", () => {
+    const withSession = buildOpenAIResponsesRequest(
+      { messages: [{ ...messageIdentityForTest("user"), role: "user", content: "question" }] },
+      { ...CONFIG, sessionId: "session-123" },
+    );
+    expect(withSession.prompt_cache_key).toBe("session-123");
+
+    const overridden = buildOpenAIResponsesRequest(
+      { messages: [{ ...messageIdentityForTest("user"), role: "user", content: "question" }] },
+      { ...CONFIG, sessionId: "session-123", requestParams: { prompt_cache_key: "explicit-key" } },
+    );
+    expect(overridden.prompt_cache_key).toBe("explicit-key");
+  });
+
   test("replays stored items only for the endpoint and model that produced them", () => {
     const storedContent = (provider: string): AssistantContent[] => [
       {

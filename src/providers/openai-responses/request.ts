@@ -30,6 +30,7 @@ export function buildOpenAIResponsesRequest(
   const maxOutputTokens = context.maxOutputTokens ?? config.maxOutputTokens;
 
   return {
+    ...(config.sessionId === undefined ? {} : { prompt_cache_key: config.sessionId }),
     ...config.requestParams,
     model: config.model,
     ...(context.system ? { instructions: context.system } : {}),

@@ -42,7 +42,7 @@ Provider-specific behavior remains in [DeepSeek](deepseek-provider.md), [OpenAI 
 
 ## Lifecycle diagnostics
 
-Network adapters use one diagnostic vocabulary for request start, HTTP retry, authentication refresh, Responses stream recovery, completion, and failure. Every record includes provider, model, protocol, phase, and outcome. Retry and failure records include the error message, available causes, and applicable fields such as HTTP status, Kana error code, upstream error code, or stream event type.
+Network adapters use one diagnostic vocabulary for request start, HTTP retry, authentication refresh, stream recovery, completion, and failure. Every record includes provider, model, protocol, phase, and outcome. Retry and failure records include the error message, available causes, and applicable fields such as HTTP status, Kana error code, upstream error code, or stream event type.
 
 Phases are `validation`, `authentication`, `request_build`, `http_request`, and `response_stream`. Stable error codes distinguish cancellation, inactivity timeout, validation, authentication, request construction, HTTP/network failure, stream failure, transient stream failure, and context-window exhaustion.
 
@@ -52,7 +52,7 @@ HTTP diagnostics use the JSON error message or a short text preview of the respo
 
 The shared request signal links an optional Agent abort signal with an inactivity timer. The timer covers the wait for response headers and is refreshed by raw response bytes, including heartbeat or partial SSE data. A long active stream may therefore exceed `timeoutMs`; a connection that transfers no data for that period is aborted as `timed_out`.
 
-Upstream cancellation and inactivity timeout remain distinct outcomes. Both stop retry admission, abort pending retry delay, and prevent further requests. Adapters dispose the timer and linked listener when their complete request lifecycle settles.
+Upstream cancellation and per-attempt inactivity timeout remain distinct outcomes. Upstream cancellation stops retry admission, aborts pending retry delay, and prevents further requests. An inactivity timeout during HTTP request setup or before stream output begins is retried with a fresh per-attempt timer while `maxRetries` budget remains; once output starts or retries are exhausted, it settles as `timed_out`. Adapters dispose the timer and linked listener when their complete request lifecycle settles.
 
 Shared retry helpers classify HTTP `408`, `429`, and `5xx` as retryable, parse `Retry-After` as seconds or an HTTP date with a 30-second cap, and otherwise use exponential delays of 1, 2, 4, then 8 seconds. `fetchWithRetries` runs the loop for every adapter within its `maxRetries` budget; an adapter can narrow which HTTP errors are retryable and can refresh credentials once on the first `401`. Retained HTTP error bodies are bounded to 16 KiB.
 
@@ -72,7 +72,7 @@ User images become data-URL `image_url` parts only when model metadata enables i
 
 Configured assistant replay fields are accumulated from `choice.delta`, retained as opaque provider state, and restored only for the same provider, endpoint, and model. Cross-provider replay still sends only visible assistant text and local function calls; provider-owned fields and hosted-tool state are not reinterpreted.
 
-The SSE reader preserves partial frames across network chunks, ignores heartbeat-only frames, incrementally assembles ordered reasoning text, visible text, and tool calls, and maps `stop`, `length`, and `tool_calls` to core stop reasons. Extra completion choices are ignored because Kana requests one assistant message. Incomplete or contradictory tool-call termination is a protocol failure rather than guessed output. In every adapter, tool arguments that are not valid JSON keep their raw text so validation reports malformed arguments to the model.
+The SSE reader preserves partial frames across network chunks, ignores heartbeat-only frames, incrementally assembles ordered reasoning text, visible text, and tool calls, and maps `stop`, `length`, and `tool_calls` to core stop reasons. Extra completion choices are ignored because Kana requests one assistant message. Incomplete or contradictory tool-call termination is a protocol failure rather than guessed output. Non-null stream `error` payloads surface upstream message and code details, and recognized transient stream errors before output starts share the `maxRetries` budget with HTTP retries and pre-output inactivity timeouts. In every adapter, tool arguments that are not valid JSON keep their raw text so validation reports malformed arguments to the model.
 
 ## Semantic Responses processing
 

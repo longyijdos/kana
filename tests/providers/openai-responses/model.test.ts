@@ -257,6 +257,46 @@ describe("OpenAIResponsesModel", () => {
       server.stop(true);
     }
   });
+
+  test("forwards session stickiness headers and prompt_cache_key with explicit user overrides", async () => {
+    const observed: Array<{
+      sessionId: string | null;
+      xSessionId: string | null;
+      promptCacheKey: unknown;
+    }> = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as Record<string, unknown>;
+        observed.push({
+          sessionId: request.headers.get("session_id"),
+          xSessionId: request.headers.get("x-session-id"),
+          promptCacheKey: body.prompt_cache_key,
+        });
+        return responsesSse(completedTextEvents("ok"));
+      },
+    });
+
+    try {
+      await createModel(server, { sessionId: "sess-1" }).generate({ messages: [] });
+      await createModel(server, {
+        sessionId: "sess-1",
+        headers: { Session_Id: "custom-session", "X-Session-Id": "custom-x-session" },
+        requestParams: { prompt_cache_key: "custom-cache-key" },
+      }).generate({ messages: [] });
+
+      expect(observed).toEqual([
+        { sessionId: "sess-1", xSessionId: "sess-1", promptCacheKey: "sess-1" },
+        {
+          sessionId: "custom-session",
+          xSessionId: "custom-x-session",
+          promptCacheKey: "custom-cache-key",
+        },
+      ]);
+    } finally {
+      server.stop(true);
+    }
+  });
 });
 
 function createModel(

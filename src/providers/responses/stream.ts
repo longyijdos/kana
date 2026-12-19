@@ -9,7 +9,7 @@ import type {
   ToolCallContent,
 } from "@/core";
 import { isRecord } from "@/utils";
-import { ProviderStreamError } from "../run";
+import { isTransientProviderStreamError, ProviderStreamError } from "../run";
 import { parseToolArguments } from "../tool-arguments";
 
 export type ResponsesStreamState = {
@@ -61,10 +61,6 @@ export class ResponsesStreamError extends ProviderStreamError {
       { cause: this },
     );
   }
-}
-
-export function isRetryableResponsesStreamError(error: unknown): error is ResponsesStreamError {
-  return error instanceof ResponsesStreamError && error.retryable;
 }
 
 export type ResponsesStreamProcessorOptions = {
@@ -558,7 +554,6 @@ function createResponsesStreamError(
   message: string,
   isRetryableError?: ResponsesStreamProcessorOptions["isRetryableError"],
 ): ResponsesStreamError {
-  const providerCode = readResponsesErrorCode(event);
   const response = isRecord(event.response) ? event.response : undefined;
   const error =
     response && isRecord(response.error)
@@ -566,9 +561,13 @@ function createResponsesStreamError(
       : isRecord(event.error)
         ? event.error
         : event;
+  const code = readCode(error.code) ?? readCode(event.code);
+  const type = readString(error.type);
+  const status = readHttpStatus(error.status) ?? readHttpStatus(event.status);
+  const providerCode = code ?? type ?? (status === undefined ? undefined : String(status));
   const retryable =
     isRetryableError?.({ message, code: providerCode }) ??
-    isTransientResponsesError(message, providerCode);
+    isTransientProviderStreamError(message, { code, type, status });
   return new ResponsesStreamError(
     eventType,
     retryable,
@@ -578,57 +577,13 @@ function createResponsesStreamError(
   );
 }
 
-function readResponsesErrorCode(event: Record<string, unknown>): string | undefined {
-  const response = isRecord(event.response) ? event.response : undefined;
-  const responseError = response && isRecord(response.error) ? response.error : undefined;
-  const eventError = isRecord(event.error) ? event.error : undefined;
-  return (
-    (responseError && (readString(responseError.code) ?? readString(responseError.type))) ??
-    (eventError && (readString(eventError.code) ?? readString(eventError.type))) ??
-    readString(event.code)
-  );
-}
-
-const NON_RETRYABLE_RESPONSES_ERROR_CODES = new Set([
-  "invalid_request_error",
-  "invalid_parameter",
-  "invalid_prompt",
-  "unsupported_value",
-  "authentication_error",
-  "permission_error",
-  "model_not_found",
-  "not_found",
-]);
-
-const RETRYABLE_RESPONSES_ERROR_CODES = new Set([
-  "internal_error",
-  "server_error",
-  "temporarily_unavailable",
-  "overloaded",
-  "rate_limit_exceeded",
-]);
-
-function isTransientResponsesError(message: string, code?: string): boolean {
-  const normalizedCode = code
-    ?.trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, "_");
-  if (normalizedCode !== undefined && NON_RETRYABLE_RESPONSES_ERROR_CODES.has(normalizedCode)) {
-    return false;
-  }
-  return (
-    (normalizedCode !== undefined && RETRYABLE_RESPONSES_ERROR_CODES.has(normalizedCode)) ||
-    /(?:currently\s+)?overloaded|temporarily unavailable|try again later/i.test(message)
-  );
-}
-
 function readEventError(event: Record<string, unknown>): string | undefined {
   const error = isRecord(event.error) ? event.error : undefined;
   return (
     readString(event.message) ??
     (error ? readString(error.message) : undefined) ??
-    readString(event.code) ??
-    (error ? readString(error.code) : undefined)
+    readCode(event.code) ??
+    (error ? readCode(error.code) : undefined)
   );
 }
 
@@ -675,6 +630,22 @@ function requireString(value: unknown, name: string): string {
     throw new Error(`${name} must be a non-empty string.`);
   }
   return string;
+}
+
+function readCode(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+function readHttpStatus(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599
+    ? value
+    : undefined;
 }
 
 function readString(value: unknown): string | undefined {

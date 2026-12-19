@@ -42,7 +42,7 @@ Provider 专属行为分别见 [DeepSeek](deepseek-provider.zh-CN.md)、[OpenAI 
 
 ## 生命周期诊断
 
-网络 adapter 使用统一诊断词汇描述 request start、HTTP retry、authentication refresh、Responses stream recovery、完成与失败。每条记录都有 provider、model、protocol、phase 和 outcome。重试与失败记录也包含错误消息、可用的 `cause` 链，以及 HTTP 状态、Kana 错误码、上游错误码或流式事件类型等适用字段。
+网络 adapter 使用统一诊断词汇描述 request start、HTTP retry、authentication refresh、stream recovery、完成与失败。每条记录都有 provider、model、protocol、phase 和 outcome。重试与失败记录也包含错误消息、可用的 `cause` 链，以及 HTTP 状态、Kana 错误码、上游错误码或流式事件类型等适用字段。
 
 Phase 包括 `validation`、`authentication`、`request_build`、`http_request` 与 `response_stream`。稳定 error code 区分取消、无活动 timeout、校验、认证、request 构造、HTTP/network 失败、stream 失败、临时 stream 失败和 context-window 超限。
 
@@ -52,7 +52,7 @@ HTTP 诊断优先提取 JSON 中的错误消息，否则使用去掉 HTML 标签
 
 共享 request signal 将可选 Agent abort signal 与无活动 timer 连接。Timer 覆盖等待 response header 的阶段，并由原始 response byte 刷新，包括 heartbeat 或不完整 SSE 数据。因此持续活动的长 stream 可以超过 `timeoutMs`；只有连续这么久没有传输数据才以 `timed_out` 中止。
 
-上游取消与无活动 timeout 保持不同 outcome；二者都会停止接纳重试、中止等待中的 retry delay，并阻止后续请求。Adapter 在完整 request 生命周期结算后释放 timer 与连接的 listener。
+上游取消与单次尝试的无活动 timeout 保持不同 outcome。上游取消会立即停止接纳重试、中止等待中的 retry delay 并阻止后续请求；而 HTTP 请求阶段或流式输出开始前的无活动 timeout 在仍有 `maxRetries` 预算时会重置单次尝试计时器并重试，输出开始后或重试耗尽后才以 `timed_out` 结束。Adapter 在完整 request 生命周期结算后释放 timer 与连接的 listener。
 
 共享 retry helper 把 HTTP `408`、`429` 和 `5xx` 识别为可重试，支持把 `Retry-After` 解析为秒数或 HTTP 日期并限制在 30 秒，否则使用 1、2、4、8 秒后保持 8 秒的指数延迟。所有 adapter 都通过 `fetchWithRetries` 在各自的 `maxRetries` 预算内执行重试循环；adapter 可以收窄可重试的 HTTP 错误范围，也可以在首次遇到 `401` 时刷新一次凭据。保留的 HTTP 错误体最多 16 KiB。
 
@@ -72,7 +72,7 @@ Adapter 可以扩展识别信号，但不能把模糊 server failure 变成自�
 
 已配置的 assistant replay 字段会从 `choice.delta` 聚合、作为不透明 provider state 保存，并且仅向同一 provider、endpoint 和模型恢复。跨 provider replay 仍只发送可见助手文本和本地 function call；不会重新解释 provider 自有字段或 hosted-tool 状态。
 
-SSE reader 会保留跨网络 chunk 的不完整 frame，忽略只有 heartbeat 的 frame，增量装配有序 reasoning text、可见文本与工具调用，并把 `stop`、`length`、`tool_calls` 映射为 core stop reason。Kana 只请求一条助手消息，因此额外 choice 会被忽略。工具调用终止不完整或互相矛盾时按协议失败处理，不猜测输出。所有 adapter 中，不是合法 JSON 的工具参数都保留原始文本，使校验结果能向模型指出参数格式错误。
+SSE reader 会保留跨网络 chunk 的不完整 frame，忽略只有 heartbeat 的 frame，增量装配有序 reasoning text、可见文本与工具调用，并把 `stop`、`length`、`tool_calls` 映射为 core stop reason。Kana 只请求一条助手消息，因此额外 choice 会被忽略。工具调用终止不完整或互相矛盾时按协议失败处理，不猜测输出。非空的流式 `error` 负载会透出上游消息与错误码，且输出开始前可识别的暂时性流式错误会与 HTTP 重试和输出前无活动超时共享 `maxRetries` 预算。所有 adapter 中，不是合法 JSON 的工具参数都保留原始文本，使校验结果能向模型指出参数格式错误。
 
 ## Semantic Responses 处理
 

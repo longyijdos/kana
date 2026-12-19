@@ -265,6 +265,136 @@ describe("OpenAICompatibleModel", () => {
       { role: "user", content: "continue" },
     ]);
   });
+
+  test("retries transient SSE chunk errors before output using the shared maxRetries budget", async () => {
+    let requestCount = 0;
+    const logs: RecordedLog[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        requestCount += 1;
+        if (requestCount === 1) {
+          return new Response("upstream busy", {
+            status: 503,
+            headers: { "retry-after": "0" },
+          });
+        }
+        if (requestCount === 2) {
+          return completionSse(
+            [
+              {
+                error: {
+                  message: "Rate limit exceeded",
+                  type: "rate_limit_error",
+                  code: "rate_limit_exceeded",
+                },
+              },
+            ],
+            { "retry-after": "0" },
+          );
+        }
+        return completionSse([
+          { choices: [{ index: 0, delta: { content: "recovered" } }] },
+          { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        ]);
+      },
+    });
+
+    try {
+      const events: AssistantMessageEvent[] = [];
+      for await (const event of createModel(server, {
+        maxRetries: 2,
+        logger: createRecordingLogger(logs),
+      }).stream({ messages: [] })) {
+        events.push(event);
+      }
+
+      expect(requestCount).toBe(3);
+      expect(events.map((event) => event.type)).toEqual([
+        "retry_start",
+        "retry_end",
+        "retry_start",
+        "retry_end",
+        "start",
+        "text_start",
+        "text_delta",
+        "text_end",
+        "done",
+      ]);
+      expect(events.at(-1)).toMatchObject({
+        type: "done",
+        message: { content: [{ type: "text", text: "recovered" }] },
+      });
+      expect(logs.map((record) => record.event)).toEqual([
+        "provider.request_started",
+        "provider.retrying",
+        "provider.stream_recovery_started",
+        "provider.stream_recovery_ended",
+        "provider.request_completed",
+      ]);
+      expect(logs[2]?.metadata).toMatchObject({
+        attempt: 2,
+        errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
+        eventType: "error",
+        providerCode: "rate_limit_exceeded",
+      });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("does not retry SSE chunk errors after output starts or when non-retryable", async () => {
+    let postOutputCount = 0;
+    const postOutputServer = Bun.serve({
+      port: 0,
+      fetch() {
+        postOutputCount += 1;
+        return completionSse(
+          [
+            { choices: [{ index: 0, delta: { content: "partial" } }] },
+            { error: { message: "Overloaded", code: 429 } },
+          ],
+          { "retry-after": "0" },
+        );
+      },
+    });
+    let nonRetryableCount = 0;
+    const nonRetryableLogs: RecordedLog[] = [];
+    const nonRetryableServer = Bun.serve({
+      port: 0,
+      fetch() {
+        nonRetryableCount += 1;
+        return completionSse([{ error: { message: "Invalid model", code: "model_not_found" } }], {
+          "retry-after": "0",
+        });
+      },
+    });
+
+    try {
+      await expect(
+        createModel(postOutputServer, { maxRetries: 2 }).generate({ messages: [] }),
+      ).rejects.toThrow("Overloaded (429)");
+      expect(postOutputCount).toBe(1);
+
+      await expect(
+        createModel(nonRetryableServer, {
+          maxRetries: 2,
+          logger: createRecordingLogger(nonRetryableLogs),
+        }).generate({ messages: [] }),
+      ).rejects.toThrow("Invalid model (model_not_found)");
+      expect(nonRetryableCount).toBe(1);
+      expect(nonRetryableLogs.at(-1)?.metadata).toMatchObject({
+        phase: "response_stream",
+        outcome: "failed",
+        errorCode: "PROVIDER_STREAM_ERROR",
+        eventType: "error",
+        providerCode: "model_not_found",
+      });
+    } finally {
+      postOutputServer.stop(true);
+      nonRetryableServer.stop(true);
+    }
+  });
 });
 
 async function runAbortedReplayCase(options: {
@@ -358,10 +488,13 @@ function createModel(
   return new OpenAICompatibleModel(createConfig(server, overrides));
 }
 
-function completionSse(chunks: Record<string, unknown>[]): Response {
+function completionSse(
+  chunks: Record<string, unknown>[],
+  headers: Record<string, string> = {},
+): Response {
   return new Response(
     `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`,
-    { headers: { "content-type": "text/event-stream" } },
+    { headers: { "content-type": "text/event-stream", ...headers } },
   );
 }
 

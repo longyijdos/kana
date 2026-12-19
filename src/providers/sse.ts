@@ -7,15 +7,23 @@ export async function readSseJson(
   label: string,
   onEvent: (event: Record<string, unknown>) => void,
   onActivity?: () => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (!response.body) {
     throw new Error(`${label} response does not contain a body.`);
+  }
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
   }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let finished = false;
+  const onAbort = (): void => {
+    void reader.cancel(signal?.reason).catch(() => undefined);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   // Returns true once the stream signals completion with [DONE].
   const applyFrame = (frame: string): boolean => {
     const data = frame
@@ -42,6 +50,9 @@ export async function readSseJson(
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+      }
       if (done) break;
       onActivity?.();
       buffer += decoder.decode(value, { stream: true });
@@ -55,6 +66,7 @@ export async function readSseJson(
     applyFrame(buffer);
     finished = true;
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     if (!finished) {
       await reader.cancel().catch(() => undefined);
     }

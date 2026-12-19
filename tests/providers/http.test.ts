@@ -255,9 +255,185 @@ describe("shared provider HTTP primitives", () => {
     expect(formatProviderRetryReason({ errorCode: "PROVIDER_NETWORK_ERROR", timedOut: true })).toBe(
       "Connection timed out",
     );
+    expect(formatProviderRetryReason({ errorCode: "PROVIDER_INACTIVITY_TIMEOUT" })).toBe(
+      "Connection timed out",
+    );
     expect(formatProviderRetryReason({ errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR" })).toBe(
       "Stream interrupted",
     );
+  });
+
+  test("retries per-attempt inactivity timeouts with a fresh signal and stops on user abort", async () => {
+    jest.useFakeTimers();
+    const requestSignal = createProviderRequestSignal({
+      timeoutMs: 50,
+      timeoutMessage: "attempt timed out",
+    });
+    const retries: ProviderRetryDetails[] = [];
+    const signals: Array<AbortSignal | undefined> = [];
+    let attempts = 0;
+    let markRetryScheduled: (() => void) | undefined;
+    const retryScheduled = new Promise<void>((resolve) => {
+      markRetryScheduled = resolve;
+    });
+
+    const responsePromise = fetchWithRetries(
+      "https://example.invalid/v1/chat/completions",
+      { method: "POST" },
+      {
+        label: "Test",
+        maxRetries: 2,
+        requestSignal,
+        onRetry: (details) => {
+          retries.push(details);
+          markRetryScheduled?.();
+        },
+        fetch: ((_input: RequestInfo | URL, init?: RequestInit) => {
+          attempts += 1;
+          signals.push(init?.signal ?? undefined);
+          if (attempts === 1) {
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                "abort",
+                () => reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError")),
+                { once: true },
+              );
+            });
+          }
+          return Promise.resolve(new Response("ok"));
+        }) as unknown as typeof globalThis.fetch,
+      },
+    );
+
+    jest.advanceTimersByTime(50);
+    await retryScheduled;
+    jest.advanceTimersByTime(1_000);
+    const response = await responsePromise;
+
+    expect(await response.text()).toBe("ok");
+    expect(attempts).toBe(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    expect(signals[0]).not.toBe(signals[1]);
+    expect(retries).toMatchObject([
+      {
+        attempt: 1,
+        delayMs: 1_000,
+        errorCode: "PROVIDER_INACTIVITY_TIMEOUT",
+      },
+    ]);
+    expect(isProviderInactivityTimeout(retries[0]?.error)).toBe(true);
+    requestSignal.dispose();
+
+    const exhaustedSignal = createProviderRequestSignal({
+      timeoutMs: 50,
+      timeoutMessage: "still timed out",
+    });
+    let exhaustedAttempts = 0;
+    let markExhaustedRetry: (() => void) | undefined;
+    const exhaustedRetry = new Promise<void>((resolve) => {
+      markExhaustedRetry = resolve;
+    });
+    const exhaustedPromise = fetchWithRetries(
+      "https://example.invalid/v1/chat/completions",
+      { method: "POST" },
+      {
+        label: "Test",
+        maxRetries: 1,
+        requestSignal: exhaustedSignal,
+        onRetry: () => markExhaustedRetry?.(),
+        fetch: ((_input: RequestInfo | URL, init?: RequestInit) => {
+          exhaustedAttempts += 1;
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        }) as unknown as typeof globalThis.fetch,
+      },
+    ).catch((caught) => caught);
+
+    jest.advanceTimersByTime(50);
+    await exhaustedRetry;
+    jest.advanceTimersByTime(1_000);
+    await Promise.resolve();
+    jest.advanceTimersByTime(50);
+    const exhaustedError = await exhaustedPromise;
+    expect(exhaustedAttempts).toBe(2);
+    expect(isProviderInactivityTimeout(exhaustedError)).toBe(true);
+    exhaustedSignal.dispose();
+
+    const upstream = new AbortController();
+    const cancelledSignal = createProviderRequestSignal({
+      timeoutMs: 50,
+      signal: upstream.signal,
+      timeoutMessage: "should not retry user abort",
+    });
+    let cancelledAttempts = 0;
+    const cancelReason = new Error("user cancelled");
+    const cancelledPromise = fetchWithRetries(
+      "https://example.invalid/v1/chat/completions",
+      { method: "POST" },
+      {
+        label: "Test",
+        maxRetries: 2,
+        requestSignal: cancelledSignal,
+        fetch: ((_input: RequestInfo | URL, init?: RequestInit) => {
+          cancelledAttempts += 1;
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        }) as unknown as typeof globalThis.fetch,
+      },
+    ).catch((caught) => caught);
+
+    upstream.abort(cancelReason);
+    expect(await cancelledPromise).toBe(cancelReason);
+    expect(cancelledAttempts).toBe(1);
+    cancelledSignal.dispose();
+  });
+
+  test("pauses inactivity timer during retry backoff waits", async () => {
+    jest.useFakeTimers();
+    const requestSignal = createProviderRequestSignal({
+      timeoutMs: 50,
+      timeoutMessage: "must not fire while waiting to retry",
+    });
+    let attempts = 0;
+    let markRetryScheduled: (() => void) | undefined;
+    const retryScheduled = new Promise<void>((resolve) => {
+      markRetryScheduled = resolve;
+    });
+
+    const responsePromise = fetchWithRetries(
+      "https://example.invalid/v1/chat/completions",
+      { method: "POST" },
+      {
+        label: "Test",
+        maxRetries: 1,
+        requestSignal,
+        onRetry: () => markRetryScheduled?.(),
+        fetch: (async () => {
+          attempts += 1;
+          return attempts === 1
+            ? new Response("busy", { status: 429, headers: { "retry-after": "2" } })
+            : new Response("ok");
+        }) as unknown as typeof globalThis.fetch,
+      },
+    );
+
+    await retryScheduled;
+    jest.advanceTimersByTime(2_000);
+    const response = await responsePromise;
+    expect(await response.text()).toBe("ok");
+    expect(attempts).toBe(2);
+    requestSignal.dispose();
   });
 
   test("aborts scheduled retry waits promptly without emitting onRetryEnd", async () => {

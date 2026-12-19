@@ -9,6 +9,7 @@ import {
   getOpenAICompatibleDoneReason,
 } from "../../../src/providers/openai-compatible/stream";
 import type { OpenAICompatibleStreamState } from "../../../src/providers/openai-compatible/types";
+import { ProviderStreamError } from "../../../src/providers/run";
 import { readSseJson } from "../../../src/providers/sse";
 
 describe("OpenAI-compatible stream parsing", () => {
@@ -423,6 +424,79 @@ describe("OpenAI-compatible stream parsing", () => {
     expect(() => finishOpenAICompatibleToolCalls(stream, message, state)).toThrow(
       "incomplete tool call",
     );
+  });
+
+  test("ignores null chunk errors and surfaces structured transient vs non-retryable stream errors", () => {
+    const stream = new AssistantEventStream();
+    const message = createMessage();
+    const state = createState();
+
+    applyOpenAICompatibleChunk(stream, message, state, {
+      error: null,
+      choices: [{ delta: { content: "ok" } }],
+    });
+    expect(message.content).toEqual([{ type: "text", text: "ok" }]);
+
+    const transientCases: Array<{
+      error: unknown;
+      expectedMessage: string;
+      expectedCode?: string;
+    }> = [
+      {
+        error: {
+          message: "Rate limit reached",
+          type: "rate_limit_error",
+          code: "rate_limit_exceeded",
+        },
+        expectedMessage: "Rate limit reached (rate_limit_exceeded)",
+        expectedCode: "rate_limit_exceeded",
+      },
+      {
+        error: { message: "Upstream busy", code: 429 },
+        expectedMessage: "Upstream busy (429)",
+        expectedCode: "429",
+      },
+      {
+        error: { message: "Bad gateway", status: 502 },
+        expectedMessage: "Bad gateway (502)",
+        expectedCode: "502",
+      },
+      {
+        error: "Server is currently overloaded",
+        expectedMessage: "Server is currently overloaded",
+      },
+    ];
+    for (const testCase of transientCases) {
+      let caught: unknown;
+      try {
+        applyOpenAICompatibleChunk(stream, message, state, { error: testCase.error });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ProviderStreamError);
+      expect(caught).toMatchObject({
+        eventType: "error",
+        retryable: true,
+        providerCode: testCase.expectedCode,
+      });
+      expect((caught as Error).message).toContain(testCase.expectedMessage);
+    }
+
+    const nonRetryableCases = [
+      { message: "Invalid model", type: "invalid_request_error", code: "model_not_found" },
+      { message: "Bad request", code: 400 },
+      { message: "Blocked", code: "content_filter" },
+    ];
+    for (const payload of nonRetryableCases) {
+      let caught: unknown;
+      try {
+        applyOpenAICompatibleChunk(stream, message, state, { error: payload });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ProviderStreamError);
+      expect((caught as ProviderStreamError).retryable).toBe(false);
+    }
   });
 });
 

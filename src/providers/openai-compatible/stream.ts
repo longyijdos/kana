@@ -1,5 +1,6 @@
 import type { AssistantEventStream, AssistantMessageBuilder, ToolCallContent } from "@/core";
 import { isRecord } from "@/utils";
+import { isTransientProviderStreamError, ProviderStreamError } from "../run";
 import { parseToolArguments } from "../tool-arguments";
 import type {
   OpenAICompatibleFinishReason,
@@ -13,14 +14,10 @@ export function applyOpenAICompatibleChunk(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
   chunk: Record<string, unknown>,
+  onOutputStarted?: () => void,
 ): void {
   if (chunk.error !== undefined && chunk.error !== null) {
-    const detail = readStreamErrorDetail(chunk.error);
-    throw new Error(
-      detail
-        ? `OpenAI-compatible provider returned an error event: ${detail}`
-        : "OpenAI-compatible provider returned an error event in its completion stream.",
-    );
+    throw createOpenAICompatibleStreamError(chunk.error);
   }
   // Some proxies attach a partial usage object to every streamed chunk and only
   // fill in total_tokens on the final one. Ignore incomplete snapshots instead
@@ -47,15 +44,15 @@ export function applyOpenAICompatibleChunk(
     const delta = isRecord(choice.delta) ? choice.delta : undefined;
     captureAssistantReplayDelta(state, delta);
     if (typeof delta?.reasoning_content === "string" && delta.reasoning_content.length > 0) {
-      applyThinkingDelta(stream, message, state, delta.reasoning_content);
+      applyThinkingDelta(stream, message, state, delta.reasoning_content, onOutputStarted);
     }
     if (typeof delta?.content === "string" && delta.content.length > 0) {
-      applyTextDelta(stream, message, state, delta.content);
+      applyTextDelta(stream, message, state, delta.content, onOutputStarted);
     }
     if (Array.isArray(delta?.tool_calls)) {
       for (const toolCallDelta of delta.tool_calls) {
         if (isRecord(toolCallDelta)) {
-          applyToolCallDelta(stream, message, state, toolCallDelta);
+          applyToolCallDelta(stream, message, state, toolCallDelta, onOutputStarted);
         }
       }
     }
@@ -219,9 +216,11 @@ function applyThinkingDelta(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
   delta: string,
+  onOutputStarted?: () => void,
 ): void {
   let contentIndex = findOpenContentIndex(message, state, "thinking");
   if (contentIndex === -1) {
+    onOutputStarted?.();
     contentIndex = message.add({ type: "thinking", text: "" });
     stream.push({ type: "thinking_start", contentIndex, snapshot: message.snapshot() });
   }
@@ -239,6 +238,7 @@ function applyTextDelta(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
   delta: string,
+  onOutputStarted?: () => void,
 ): void {
   // Reasoning and visible text are separate ordered content blocks. The first
   // visible token establishes the end of the current reasoning block.
@@ -247,6 +247,7 @@ function applyTextDelta(
   let contentIndex = findOpenContentIndex(message, state, "text");
   if (contentIndex === -1) {
     settleAssistantReplay(state);
+    onOutputStarted?.();
     contentIndex = message.add({ type: "text", text: "" });
     stream.push({ type: "text_start", contentIndex, snapshot: message.snapshot() });
   }
@@ -264,10 +265,11 @@ function applyToolCallDelta(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
   delta: Record<string, unknown>,
+  onOutputStarted?: () => void,
 ): void {
   finishOpenAICompatibleContent(stream, message, state);
   const toolCallIndex = typeof delta.index === "number" ? delta.index : 0;
-  const pending = getPendingToolCall(message, state, toolCallIndex);
+  const pending = getPendingToolCall(message, state, toolCallIndex, onOutputStarted);
   const fn = isRecord(delta.function) ? delta.function : undefined;
   const deltaId = typeof delta.id === "string" && delta.id.length > 0 ? delta.id : undefined;
   const nameDelta = typeof fn?.name === "string" ? fn.name : "";
@@ -379,11 +381,13 @@ function getPendingToolCall(
   message: AssistantMessageBuilder,
   state: OpenAICompatibleStreamState,
   toolCallIndex: number,
+  onOutputStarted?: () => void,
 ): PendingOpenAICompatibleToolCall {
   const existingContentIndex = state.toolCallContentIndexes.get(toolCallIndex);
   if (existingContentIndex !== undefined) {
     return { contentIndex: existingContentIndex, isNew: false };
   }
+  onOutputStarted?.();
   const contentIndex = message.add({
     type: "tool_call",
     id: "",
@@ -428,25 +432,54 @@ function toModelUsage(usage: Record<string, unknown>): OpenAICompatibleStreamSta
   };
 }
 
-function readStreamErrorDetail(error: unknown): string | undefined {
-  if (typeof error === "string" && error.trim()) {
-    return error.trim();
+function createOpenAICompatibleStreamError(error: unknown): ProviderStreamError {
+  if (typeof error === "string") {
+    const detail = error.trim() || undefined;
+    const message = detail
+      ? `OpenAI-compatible provider returned an error event: ${detail}`
+      : "OpenAI-compatible provider returned an error event in its completion stream.";
+    return new ProviderStreamError(
+      "error",
+      detail !== undefined && isTransientProviderStreamError(detail),
+      message,
+    );
   }
   if (!isRecord(error)) {
-    return undefined;
+    return new ProviderStreamError(
+      "error",
+      false,
+      "OpenAI-compatible provider returned an error event in its completion stream.",
+    );
   }
-  const message =
+
+  const rawMessage =
     typeof error.message === "string" && error.message.trim() ? error.message.trim() : undefined;
   const code =
     typeof error.code === "string" && error.code.trim()
       ? error.code.trim()
-      : typeof error.type === "string" && error.type.trim()
-        ? error.type.trim()
+      : typeof error.code === "number" && Number.isFinite(error.code)
+        ? String(error.code)
         : undefined;
-  if (message && code && !message.includes(code)) {
-    return `${message} (${code})`;
-  }
-  return message ?? code;
+  const type = typeof error.type === "string" && error.type.trim() ? error.type.trim() : undefined;
+  const status =
+    typeof error.status === "number" &&
+    Number.isInteger(error.status) &&
+    error.status >= 400 &&
+    error.status <= 599
+      ? error.status
+      : undefined;
+  const providerCode = code ?? type ?? (status === undefined ? undefined : String(status));
+  const providerParam =
+    typeof error.param === "string" && error.param.trim() ? error.param.trim() : undefined;
+  const detail =
+    rawMessage && providerCode && !rawMessage.includes(providerCode)
+      ? `${rawMessage} (${providerCode})`
+      : (rawMessage ?? providerCode);
+  const message = detail
+    ? `OpenAI-compatible provider returned an error event: ${detail}`
+    : "OpenAI-compatible provider returned an error event in its completion stream.";
+  const retryable = isTransientProviderStreamError(rawMessage ?? "", { code, type, status });
+  return new ProviderStreamError("error", retryable, message, providerCode, providerParam);
 }
 
 function readTokenCount(value: unknown, name: string): number {
