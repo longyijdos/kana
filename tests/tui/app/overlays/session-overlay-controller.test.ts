@@ -5,7 +5,7 @@ import { BottomAreaController } from "../../../../src/tui/app/bottom-area-contro
 import { SessionOverlayController } from "../../../../src/tui/app/overlays/session-overlay-controller";
 import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
-import type { Component, Tui } from "../../../../src/tui/runtime";
+import { createTuiStub } from "../app-fixture";
 
 const HELP_LINE = "Enter resume · ↑/↓ select · ←/→ page · K delete · Esc close";
 
@@ -237,16 +237,4 @@ function selectedLine(text: string): string {
 
 async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

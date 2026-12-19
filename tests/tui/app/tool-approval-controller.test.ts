@@ -5,7 +5,8 @@ import { ContentViewerController } from "../../../src/tui/app/overlays/content-v
 import { ToolApprovalController } from "../../../src/tui/app/tool-approval-controller";
 import { type Editor, Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
-import type { Component, Tui } from "../../../src/tui/runtime";
+import type { Component } from "../../../src/tui/runtime";
+import { createTuiStub } from "./app-fixture";
 
 const DIVIDER = "─".repeat(80);
 
@@ -415,16 +416,4 @@ function createToolCall(id = "call_1") {
       command: "rm notes.txt",
     },
   };
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

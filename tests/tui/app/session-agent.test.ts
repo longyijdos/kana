@@ -7,6 +7,7 @@ import { SessionPicker } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import type { Component } from "../../../src/tui/runtime";
 import { withAgentInboxForTest } from "../../helpers/agent-inbox";
+import { waitFor } from "../../helpers/async-control";
 import { messageIdentityForTest } from "../../helpers/messages";
 import {
   createTuiAgentStub as createAgentStub,
@@ -18,8 +19,7 @@ describe("session-scoped agents", () => {
   test.each(["submit", "queue"] as const)(
     "passes %s images with the constructed message",
     async (delivery) => {
-      const agent = createAgentStub();
-      agent.state.model.metadata.supportsImageInput = true;
+      const agent = createAgentStub({ supportsImageInput: true });
       const app = new KanaTuiApp(() => agent, createTerminal(), createOptions());
       let received: UserMessage | undefined;
       const internal = app as unknown as {
@@ -397,17 +397,6 @@ describe("session-scoped agents", () => {
     await prompt;
   });
 });
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await Promise.resolve();
-  }
-
-  throw new Error("Condition was not met.");
-}
 
 function renderTranscript(transcript: { render(width: number): string[] }): string {
   return stripAnsi(transcript.render(80).join("\n"));

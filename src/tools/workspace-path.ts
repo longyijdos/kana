@@ -1,6 +1,8 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { expandHomePath } from "@/utils";
+import { errorCode, expandHomePath } from "@/utils";
+
+export type WorkspaceEntryType = "file" | "directory" | "symlink" | "other";
 
 export type WorkspacePath = {
   absolutePath: string;
@@ -123,7 +125,7 @@ async function resolveExistingFileForOverwrite(
   try {
     await lstat(absolutePath);
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+    if (errorCode(error) === "ENOENT") {
       return undefined;
     }
 
@@ -140,7 +142,7 @@ async function resolveExistingFileForOverwrite(
 
     return workspacePath(rootPath, realPath);
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+    if (errorCode(error) === "ENOENT") {
       throw new Error(`Path is not a file: ${inputPath}`);
     }
 
@@ -158,8 +160,43 @@ export async function resolveWorkspaceDirectory(
 
   const rootPath = await realpath(root);
   const requestedPath = resolveInputPath(rootPath, inputPath);
+  const realPath = await realpath(requestedPath);
+  const directoryStat = await stat(realPath);
 
-  return workspacePath(rootPath, await realpath(requestedPath));
+  if (!directoryStat.isDirectory()) {
+    throw new Error(`Path is not a directory: ${inputPath}`);
+  }
+
+  return workspacePath(rootPath, realPath);
+}
+
+export function readRelativeGlobPattern(pattern: string, errorMessage: string): string {
+  const normalized = pattern.trim();
+
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    path.isAbsolute(normalized) ||
+    path.win32.isAbsolute(normalized) ||
+    normalized.split(/[\\/]+/).some((segment) => segment === "..")
+  ) {
+    throw new Error(errorMessage);
+  }
+
+  return normalized;
+}
+
+export function readEntryType(stats: Awaited<ReturnType<typeof lstat>>): WorkspaceEntryType {
+  if (stats.isSymbolicLink()) {
+    return "symlink";
+  }
+  if (stats.isDirectory()) {
+    return "directory";
+  }
+  if (stats.isFile()) {
+    return "file";
+  }
+  return "other";
 }
 
 function isValidInputPath(inputPath: string): boolean {
@@ -206,8 +243,9 @@ async function pathExists(inputPath: string): Promise<boolean> {
 
     return true;
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error) {
-      return error.code !== "ENOENT";
+    const code = errorCode(error);
+    if (code !== undefined) {
+      return code !== "ENOENT";
     }
 
     throw error;

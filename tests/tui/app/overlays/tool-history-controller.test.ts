@@ -14,6 +14,7 @@ import {
 import { stripAnsi, visibleWidth } from "../../../../src/tui/render";
 import type { Component, Tui } from "../../../../src/tui/runtime";
 import { tuiTheme } from "../../../../src/tui/theme";
+import { createTuiStub } from "../app-fixture";
 
 class LinesComponent implements Component {
   constructor(private readonly lines: string[]) {}
@@ -484,17 +485,4 @@ function completedBlock(name: string, args: unknown, result: unknown): ToolCallB
   });
   block.updateResult(result, false);
   return block;
-}
-
-function createTuiStub(): Tui & { getFocusedComponent: () => Component | undefined } {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-    getFocusedComponent: () => focusedComponent,
-  } as unknown as Tui & { getFocusedComponent: () => Component | undefined };
 }

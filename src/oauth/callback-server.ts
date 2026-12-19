@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OAuthAuthorizationResponseError, OAuthError, OAuthProtocolError } from "./errors";
+import { assertPositiveInteger } from "./http";
 
 const DEFAULT_CALLBACK_TIMEOUT_MS = 5 * 60 * 1_000;
 const DEFAULT_CALLBACK_REDIRECT_URI = "http://127.0.0.1:0/oauth/callback";
@@ -277,10 +278,4 @@ function respond(response: ServerResponse, status: number, message: string): voi
     "X-Content-Type-Options": "nosniff",
   });
   response.end(message);
-}
-
-function assertPositiveInteger(value: number | undefined, name: string): void {
-  if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
-    throw new Error(`${name} must be a positive integer.`);
-  }
 }

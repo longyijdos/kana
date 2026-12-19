@@ -15,7 +15,7 @@ import {
   collectKanaEnvironmentContext,
   formatKanaEnvironmentContext,
 } from "./context";
-import type { KanaGoalSnapshot } from "./conversation/goal-controller";
+import type { KanaGoalSnapshot } from "./goal-controller";
 import { formatKanaMemoryForPrompt } from "./memory/prompt";
 import { getKanaConfigPaths } from "./path";
 import { formatKanaSkillsForPrompt } from "./skills/prompt";

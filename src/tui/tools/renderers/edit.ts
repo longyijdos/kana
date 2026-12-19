@@ -4,26 +4,20 @@ import {
   color,
   renderHighlightedLine,
   splitLines,
-  truncateToWidth,
-  visibleWidth,
   wrapHighlightedLine,
 } from "../../render";
 import { tuiTheme } from "../../theme";
 import { highlightCodeSync, inferCodeLanguage } from "../../utils/syntax-highlighter";
-import { COMPACT_EDIT_LINE_LIMIT } from "../compact";
 import { getArrayProperty, getNumberProperty, getStringProperty } from "../properties";
-import type { ToolOutputDetail } from "../types";
 
 export function formatEditOutput(
   toolCall: ToolCallContent,
   result: object,
-  detail: ToolOutputDetail,
   width: number,
 ): string[] {
   const path = getStringProperty(result, "path");
   const replacements = getNumberProperty(result, "replacements");
-  const edits = parseEdits(toolCall.args);
-  const diffGroups = buildDiffGroups(edits);
+  const diffGroups = buildDiffGroups(parseEdits(toolCall.args));
   const lines: string[] = [];
 
   if (replacements !== undefined) {
@@ -32,48 +26,11 @@ export function formatEditOutput(
     );
   }
 
-  if (detail === "compact") {
-    let remaining = COMPACT_EDIT_LINE_LIMIT;
-
-    for (const group of diffGroups) {
-      const visible = group.lines.slice(0, remaining);
-      lines.push(
-        ...renderDiffLines(visible, group.marker, group.lineBackground, path, detail, width),
-      );
-      remaining -= visible.length;
-      if (remaining === 0) break;
-    }
-
-    const totalLines = diffGroups.reduce((total, group) => total + group.lines.length, 0);
-    const omittedLines = totalLines - COMPACT_EDIT_LINE_LIMIT;
-    if (omittedLines > 0) {
-      lines.push(color(`… ${omittedLines} more lines`, tuiTheme.textMuted));
-    }
-
-    return lines;
-  }
-
   for (const group of diffGroups) {
-    lines.push(
-      ...renderDiffLines(group.lines, group.marker, group.lineBackground, path, detail, width),
-    );
+    lines.push(...renderDiffLines(group.lines, group.marker, group.lineBackground, path, width));
   }
 
   return lines;
-}
-
-export function hasExpandableEditOutput(
-  toolCall: ToolCallContent,
-  width: number | undefined,
-): boolean {
-  const diffLines = buildDiffGroups(parseEdits(toolCall.args)).flatMap((group) => group.lines);
-
-  if (diffLines.length > COMPACT_EDIT_LINE_LIMIT) {
-    return true;
-  }
-
-  const contentWidth = width === undefined ? undefined : width - 2;
-  return contentWidth !== undefined && diffLines.some((line) => visibleWidth(line) > contentWidth);
 }
 
 export function summarizeEditLineChanges(
@@ -140,34 +97,13 @@ function renderDiffLines(
   marker: DiffGroup["marker"],
   lineBackground: DiffGroup["lineBackground"],
   path: string | undefined,
-  detail: ToolOutputDetail,
   width: number,
 ): string[] {
-  // Bound the source before highlighting so a compact preview never pays for
-  // highlighting a huge diff it then discards. Compact rows are truncated
-  // horizontally instead of wrapped.
-  const source =
-    detail === "full"
-      ? sourceLines.join("\n")
-      : sourceLines.map((line) => truncateToWidth(line, Math.max(1, width - 2))).join("\n");
-  const renderedSourceLines = splitLines(source);
+  const source = sourceLines.join("\n");
   const highlighted = highlightCodeSync(source, inferCodeLanguage(path));
   const rendered: string[] = [];
 
-  for (const tokens of highlighted ?? renderedSourceLines.map((text) => [{ text }])) {
-    if (detail === "compact") {
-      rendered.push(
-        renderHighlightedLine(tokens, {
-          prefix: `${marker} `,
-          background: lineBackground,
-          clearToEnd: true,
-        }),
-      );
-      continue;
-    }
-
-    // Full rows wrap to the viewer content width so overlong diff lines stay
-    // readable instead of being truncated again by the viewer.
+  for (const tokens of highlighted ?? sourceLines.map((text) => [{ text }])) {
     for (const wrapped of wrapHighlightedLine(tokens, Math.max(1, width - 2))) {
       rendered.push(
         renderHighlightedLine(wrapped, {

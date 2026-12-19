@@ -89,7 +89,6 @@ describe("tool call block", () => {
     block.updateResult({ kind: "text", locator, byteLength: 83 * 1_024 }, false);
 
     expect(block.render(100).map(stripAnsi)).toContain("Output stored · 83 KB");
-    expect(block.hasExpandableOutput()).toBe(true);
 
     const expanded = block.getToolDetailView().render(100).map(stripAnsi).join("\n");
     expect(expanded).toContain(`Full output locator: ${locator}`);
@@ -165,7 +164,6 @@ describe("tool call block", () => {
       "◆ Updated todos",
       "  └ 1 active · 1 pending · 1 completed · Implement persistence",
     ]);
-    expect(block.hasExpandableOutput()).toBe(false);
     expect(block.getToolDetailView().render(100).map(stripAnsi)).toEqual([
       "Output",
       "1 active · 1 pending · 1 completed",

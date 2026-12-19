@@ -1,26 +1,16 @@
+import { toContextWindowError } from "./run";
+
 const CONTEXT_WINDOW_STATUSES = new Set([400, 413, 422]);
 const DEFAULT_CONTEXT_MESSAGE_LIMIT = 4_096;
 
-export type ProviderErrorSignals = {
-  code?: string;
-  message: string;
-};
-
-export function readOpenAIErrorSignals(body: string): ProviderErrorSignals {
-  try {
-    const parsed = JSON.parse(body) as {
-      error?: {
-        code?: unknown;
-        message?: unknown;
-      };
-    };
-    return {
-      ...(typeof parsed.error?.code === "string" ? { code: parsed.error.code } : {}),
-      message: typeof parsed.error?.message === "string" ? parsed.error.message : body,
-    };
-  } catch {
-    return { message: body };
-  }
+export function normalizeOpenAIContextWindowError(error: unknown, providerLabel: string): unknown {
+  return toContextWindowError(error, providerLabel, (httpError) =>
+    isContextWindowFailure({
+      status: httpError.status,
+      code: httpError.providerCode,
+      message: httpError.providerMessage ?? httpError.body,
+    }),
+  );
 }
 
 export function isContextWindowFailure(options: {

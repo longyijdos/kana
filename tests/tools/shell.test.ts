@@ -20,7 +20,7 @@ describe("shell tool", () => {
     const shell = createShellTool();
     const deadlineMs = shell.execution?.deadlineMs;
 
-    expect(deadlineMs).toBe(301_000);
+    expect(deadlineMs).toBe(302_000);
     expect(shell.parameters.properties.timeoutMs).toMatchObject({
       description: expect.stringContaining("Defaults to 30000"),
     });
@@ -35,7 +35,7 @@ describe("shell tool", () => {
   test("uses a configured timeout ceiling for both validation and execution", async () => {
     const shell = createShellTool({ maxTimeoutMs: 1_800_000 });
     const command = "printf built; exit 7";
-    expect(shell.execution?.deadlineMs).toBe(1_801_000);
+    expect(shell.execution?.deadlineMs).toBe(1_802_000);
     expect(() => validateToolArguments(shell, { command, timeoutMs: 1_800_001 })).toThrow(
       "must be <= 1800000",
     );

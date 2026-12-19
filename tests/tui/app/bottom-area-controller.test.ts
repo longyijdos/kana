@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { AppLayout } from "../../../src/tui/app/app-layout";
 import { BottomAreaController } from "../../../src/tui/app/bottom-area-controller";
-import type { Component, Tui } from "../../../src/tui/runtime";
+import type { Component } from "../../../src/tui/runtime";
+import { createTuiStub } from "./app-fixture";
 
 class LinesComponent implements Component {
   constructor(private readonly lines: string[]) {}
@@ -55,15 +56,3 @@ describe("bottom area controller", () => {
     expect(tui.getFocus()).toBe(waitingPrompt);
   });
 });
-
-function createTuiStub(): Tui {
-  let focused: Component | undefined;
-
-  return {
-    getFocus: () => focused,
-    setFocus: (component: Component | undefined) => {
-      focused = component;
-    },
-    requestRender: () => {},
-  } as unknown as Tui;
-}

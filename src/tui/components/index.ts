@@ -7,7 +7,6 @@ export {
   AssistantMessageBlock,
   appendToolGroupItem,
   collectTranscriptToolBlocks,
-  findAppendableToolGroup,
   HostedToolBlock,
   MarkdownBlock,
   TextBlock,

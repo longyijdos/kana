@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   AssistantMessageBlock,
+  appendToolGroupItem,
   collectTranscriptToolBlocks,
-  findAppendableToolGroup,
   HostedToolBlock,
   ToolCallBlock,
   ToolGroupBlock,
@@ -207,14 +207,17 @@ describe("ToolGroupBlock", () => {
     ]);
   });
 
-  test("appends across empty assistant placeholders but splits after visible assistant text", () => {
+  test("appends consecutive tool items to one group and splits after visible assistant text", () => {
     const transcript = new Transcript();
-    const group = new ToolGroupBlock([completed("read", { path: "a.ts" }, { path: "a.ts" })]);
-    const emptyAssistant = new AssistantMessageBlock();
-    transcript.addChild(group);
-    transcript.addChild(emptyAssistant);
-
-    expect(findAppendableToolGroup(transcript)).toBe(group);
+    const first = appendToolGroupItem(
+      transcript,
+      completed("read", { path: "a.ts" }, { path: "a.ts" }),
+    );
+    const same = appendToolGroupItem(
+      transcript,
+      completed("read", { path: "b.ts" }, { path: "b.ts" }),
+    );
+    expect(same).toBe(first);
 
     const visibleAssistant = new AssistantMessageBlock();
     visibleAssistant.update({
@@ -224,7 +227,11 @@ describe("ToolGroupBlock", () => {
     });
     transcript.addChild(visibleAssistant);
 
-    expect(findAppendableToolGroup(transcript)).toBeUndefined();
+    const next = appendToolGroupItem(
+      transcript,
+      completed("read", { path: "c.ts" }, { path: "c.ts" }),
+    );
+    expect(next).not.toBe(first);
   });
 
   test("unifies interleaved hosted web actions and local tools in one collapsible group", () => {

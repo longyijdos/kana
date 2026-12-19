@@ -140,43 +140,66 @@ function findKanaSession(
   sessionId: string,
   options: FindKanaSessionOptions,
 ): KanaSessionMetadata | undefined {
+  const sessionsPath = getKanaConfigPaths(options.env).sessionsPath;
+  const sessionDirs = options.cwd
+    ? [getKanaSessionDir(options.cwd, options.env)]
+    : listDirectories(sessionsPath);
+  const suffix = `_${sessionId}.jsonl`;
+
+  for (const sessionDir of sessionDirs) {
+    if (!existsSync(sessionDir)) {
+      continue;
+    }
+    for (const entry of readdirSync(sessionDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(suffix)) {
+        continue;
+      }
+      try {
+        const metadata = loadKanaSessionMetadata(path.join(sessionDir, entry.name));
+        if (metadata.id === sessionId) {
+          return metadata;
+        }
+      } catch {
+        // Ignore malformed files matching the suffix.
+      }
+    }
+  }
+
   return listKanaSessions(options).find((session) => session.id === sessionId);
 }
 
 function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
-  let parsed = readKanaSessionFile(filePath);
+  const parsed = readKanaSessionFile(filePath);
   const truncatedTailBytes = parsed.truncatedTailBytes;
+  let timeline = parsed.timeline;
   let recoveredInterruptedTurn: LoadKanaSessionResult["recoveredInterruptedTurn"];
 
   const initialMetadata = headerToMetadata(
     parsed.header,
     filePath,
-    deriveUpdatedAt(parsed.timeline, parsed.header.createdAt),
+    deriveUpdatedAt(timeline, parsed.header.createdAt),
   );
-  const initialJournal = createKanaSessionJournal(initialMetadata, parsed.timeline);
-  if (initialJournal.activeTurnId) {
-    const recovered = initialJournal.recoverInterruptedTurn();
+  const journal = createKanaSessionJournal(initialMetadata, timeline);
+  if (journal.activeTurnId) {
+    const recovered = journal.recoverInterruptedTurn();
     recoveredInterruptedTurn = {
       turnId: recovered.turnId,
       unknownToolCallCount: recovered.unknownToolCallCount,
     };
-    parsed = readKanaSessionFile(filePath);
+    timeline = [...timeline, ...recovered.entries];
   }
 
   const metadata = headerToMetadata(
     parsed.header,
     filePath,
-    deriveUpdatedAt(parsed.timeline, parsed.header.createdAt),
+    deriveUpdatedAt(timeline, parsed.header.createdAt),
   );
-  // Validate ordering and references before exposing any recovered state.
-  createKanaSessionJournal(metadata, parsed.timeline);
   const messages: Message[] = [];
   const messageIds = new Map<string, number>();
-  const compactionIds = new Set<string>();
   let contextCheckpoint: ContextCheckpoint | undefined;
   let todoState = [] as LoadKanaSessionResult["todoState"];
 
-  for (const entry of parsed.timeline) {
+  for (const entry of timeline) {
     if (entry.type === "message") {
       messages.push(entry.message);
       messageIds.set(entry.id, messages.length);
@@ -190,26 +213,14 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
       continue;
     }
 
-    const coveredMessageCount = messageIds.get(entry.coversThroughId);
-    if (coveredMessageCount === undefined) {
-      throw new Error(
-        `Kana session compaction ${entry.id} references unknown message ${entry.coversThroughId}: ${filePath}`,
-      );
-    }
-    if (entry.baseCompactionId && !compactionIds.has(entry.baseCompactionId)) {
-      throw new Error(
-        `Kana session compaction ${entry.id} references unknown checkpoint ${entry.baseCompactionId}: ${filePath}`,
-      );
-    }
-
+    const coveredMessageCount = messageIds.get(entry.coversThroughId)!;
     contextCheckpoint = entryToContextCheckpoint(entry, coveredMessageCount, messages.length);
-    compactionIds.add(entry.id);
   }
 
   return {
     metadata,
     messages,
-    timeline: parsed.timeline,
+    timeline,
     todoState,
     contextCheckpoint,
     recoveredInterruptedTurn,

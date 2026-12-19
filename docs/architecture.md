@@ -25,7 +25,21 @@ Each top-level source module belongs to one layer in the diagram above and may i
 
 `bun run check:architecture` enforces this layering and detects runtime and type-only cycles. Imports within one top-level `src` directory are relative. Cross-directory imports use the target barrel, such as `@/core`, rather than deep aliases.
 
-Inside `src/kana`, domain directories remain distinct: `config`, `conversation`, `session`, `memory`, `skills`, `mcp`, `tools`, `auth`, and `update`. Shared `KANA_HOME` path construction stays at this product layer because several domains consume it.
+Inside `src/kana`, internal modules follow the same strict downward layering, also enforced by `bun run check:architecture`:
+
+```text
+K7  index.ts                                                          public product barrel
+K6  conversation                                                      conversation runtime and host assembly
+K5  agent.ts                                                          Kana Agent assembly
+K4  prompt.ts, tools                                                  system prompt assembly and built-in tools
+K3  memory, subagents                                                 composite domains
+K2  mcp, model.ts, model-management.ts, session, skills               domain capabilities and persistence
+K1  accounting, artifacts, auth, config, env.ts, prompts, update      configuration, credentials, and standalone stores
+K0  context.ts, file-lock.ts, frontmatter.ts, goal-controller.ts,     leaf primitives with no internal kana dependencies
+    path.ts, todo.ts, user-tasks.ts, wake-scheduler.ts
+```
+
+Shared `KANA_HOME` path construction stays in `path.ts` at K0 so every higher domain can consume it without cross-domain coupling.
 
 ## Composition roots
 

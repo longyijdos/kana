@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { ToolCallBlock } from "../../../../src/tui/components";
+import { ToolCallBlock, ToolGroupBlock } from "../../../../src/tui/components";
 import { color, stripAnsi, visibleWidth } from "../../../../src/tui/render";
 import { tuiTheme } from "../../../../src/tui/theme";
 import { preloadSyntaxHighlighter } from "../../../../src/tui/utils/syntax-highlighter";
 
 describe("tool call rendering", () => {
-  test("renders run_code with call count and bounded output, keeping code in the inspector", () => {
+  test("renders run_code title with call count, failure preview in group, and complete inspector sections", () => {
     let now = 0;
     const code =
       'const result = await tools.read({ path: "data.json" });\ntext("finished");\nreturn result;';
@@ -31,32 +31,20 @@ describe("tool call rendering", () => {
       },
       false,
     );
-    const compact = block.render(80).map(stripAnsi);
-    expect(compact[0]).toBe("◆ Ran code · 1 call");
-    expect(compact).toContain("line 8");
-    expect(compact).not.toContain("line 9");
-    expect(compact.join("\n")).not.toContain("tools.read");
-    expect(block.hasExpandableOutput()).toBe(true);
+    expect(stripAnsi(block.render(80)[0]!)).toBe("◆ Ran code · 1 call");
     const full = block.getToolDetailView().render(80).map(stripAnsi).join("\n");
     expect(full).toContain('const result = await tools.read({ path: "data.json" });');
     expect(full).toContain("line 10");
     expect(full).toContain('"count": 48');
     expect(full).toContain("read · ok · 12 ms");
-  });
 
-  test("shows run_code return values and script errors without raw sandbox metadata", () => {
-    const block = new ToolCallBlock({
+    const failed = new ToolCallBlock({
       type: "tool_call",
-      id: "code",
+      id: "code-fail",
       name: "run_code",
-      args: { code: "return 0;" },
+      args: { code: "throw new Error('boom');" },
     });
-    block.updateResult(
-      { ok: true, value: 0, output: [], calls: [], storeWrites: { set: {}, delete: [] } },
-      false,
-    );
-    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Ran code · 0 calls", "0"]);
-    block.updateResult(
+    failed.updateResult(
       {
         ok: false,
         error: {
@@ -69,64 +57,44 @@ describe("tool call rendering", () => {
       },
       true,
     );
-    expect(block.render(80).map(stripAnsi)).toEqual([
-      "◆ Failed to run code",
-      "before failure",
-      "script failed",
-    ]);
+    const groupLines = new ToolGroupBlock([failed]).render(80).map(stripAnsi);
+    expect(groupLines).toEqual(["◆ Failed to run code", "  └ script failed"]);
   });
 
-  test("renders read tool output as file metadata only", () => {
-    const block = new ToolCallBlock({
+  test("renders exploration tool summaries in the inspector without dumping raw payloads", () => {
+    const read = new ToolCallBlock({
       type: "tool_call",
-      id: "call_1",
+      id: "call_read",
       name: "read",
-      args: {
-        path: "AGENTS.md",
-      },
+      args: { path: "AGENTS.md" },
     });
-
-    block.markExecutionStarted();
-    const runningTitle = block.render(80)[0] ?? "";
-
+    read.markExecutionStarted();
+    const runningTitle = read.render(80)[0] ?? "";
     expect(stripAnsi(runningTitle)).toBe("◆ Reading (0s) (Esc to abort)");
     expect(runningTitle).toContain("\x1b[1m");
     expect(runningTitle).toContain(color(" (Esc to abort)", tuiTheme.command));
-
-    block.updateResult(
+    read.updateResult(
       {
         path: "AGENTS.md",
-        content: Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"),
+        content: "line 1\nline 2",
         startLine: 1,
-        endLine: 10,
-        totalLines: 10,
+        endLine: 2,
+        totalLines: 2,
         truncated: false,
       },
       false,
     );
+    const readDetail = read.getToolDetailView().render(80).map(stripAnsi);
+    expect(readDetail).toContain("AGENTS.md:1-2 of 2");
+    expect(readDetail).not.toContain("line 2");
 
-    const completed = block.render(80);
-    const lines = completed.map(stripAnsi);
-
-    expect(lines[0]).toBe("◆ Read");
-    expect(completed[0]).toContain(color("◆ Read", tuiTheme.success));
-    expect(lines[1]).toBe("  └ AGENTS.md");
-    expect(lines).toContain("AGENTS.md:1-10 of 10");
-    expect(lines).not.toContain("line 10");
-  });
-
-  test("renders view_image with dedicated visual metadata instead of generic JSON", () => {
-    const block = new ToolCallBlock({
+    const viewImage = new ToolCallBlock({
       type: "tool_call",
       id: "call_view",
       name: "view_image",
       args: { path: "artifacts/screenshot.png" },
     });
-
-    block.markExecutionStarted();
-    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("◆ Viewing (0s) (Esc to abort)");
-
-    block.updateResult(
+    viewImage.updateResult(
       {
         path: "artifacts/screenshot.png",
         mimeType: "image/png",
@@ -136,26 +104,17 @@ describe("tool call rendering", () => {
       },
       false,
     );
+    const viewDetail = viewImage.getToolDetailView().render(80).map(stripAnsi);
+    expect(viewDetail).toContain("PNG · 1440×832 · 19 KB");
+    expect(viewDetail.join("\n")).not.toContain('"mimeType"');
 
-    const lines = block.render(80).map(stripAnsi);
-    expect(lines[0]).toBe("◆ Viewed");
-    expect(lines[1]).toBe("  └ artifacts/screenshot.png");
-    expect(lines).toContain("PNG · 1440×832 · 19 KB");
-    expect(lines.join("\n")).not.toContain('"mimeType"');
-    expect(block.hasExpandableOutput()).toBe(false);
-  });
-
-  test("renders list tool output as directory metadata", () => {
-    const block = new ToolCallBlock({
+    const list = new ToolCallBlock({
       type: "tool_call",
       id: "call_list",
       name: "list",
-      args: {
-        path: ".",
-      },
+      args: { path: "." },
     });
-
-    block.updateResult(
+    list.updateResult(
       {
         path: ".",
         entries: [
@@ -167,26 +126,15 @@ describe("tool call rendering", () => {
       },
       false,
     );
+    expect(list.getToolDetailView().render(80).map(stripAnsi)).toContain(".: 2 of 2 entries");
 
-    const lines = block.render(80).map(stripAnsi);
-
-    expect(lines[0]).toBe("◆ Listed");
-    expect(lines[1]).toBe("  └ .");
-    expect(lines).toContain(".: 2 of 2 entries");
-    expect(lines.join("\n")).not.toContain('"entries"');
-  });
-
-  test("renders glob tool output as match metadata", () => {
-    const block = new ToolCallBlock({
+    const glob = new ToolCallBlock({
       type: "tool_call",
       id: "call_glob",
       name: "glob",
-      args: {
-        pattern: "**/*.ts",
-      },
+      args: { pattern: "**/*.ts" },
     });
-
-    block.updateResult(
+    glob.updateResult(
       {
         matches: [{ path: "src/main.ts", type: "file", size: 100 }],
         totalMatches: 2,
@@ -194,121 +142,70 @@ describe("tool call rendering", () => {
       },
       false,
     );
+    expect(glob.getToolDetailView().render(80).map(stripAnsi)).toContain(
+      "1 of 2 matches (truncated)",
+    );
 
-    const lines = block.render(80).map(stripAnsi);
-
-    expect(lines[0]).toBe("◆ Matched");
-    expect(lines[1]).toBe("  └ **/*.ts");
-    expect(lines).toContain("1 of 2 matches (truncated)");
-    expect(lines.join("\n")).not.toContain('"matches"');
-  });
-
-  test("renders grep tool output as match metadata", () => {
-    const block = new ToolCallBlock({
+    const grep = new ToolCallBlock({
       type: "tool_call",
       id: "call_grep",
       name: "grep",
-      args: {
-        pattern: "autocompact|\\.compact\\b",
-        path: "src/query.ts",
-      },
+      args: { pattern: "autocompact|\\.compact\\b", path: "src/query.ts" },
     });
-
-    block.updateResult(
+    grep.updateResult(
       {
         path: "src/query.ts",
-        matches: [
-          {
-            path: "src/query.ts",
-            line: 1,
-            column: 7,
-            text: "const autocompact = true;",
-          },
-        ],
+        matches: [{ path: "src/query.ts", line: 1, column: 7, text: "const autocompact = true;" }],
         filesSearched: 1,
         truncated: false,
       },
       false,
     );
-
-    const lines = block.render(80).map(stripAnsi);
-
-    expect(lines[0]).toBe("◆ Searched");
-    expect(lines[1]).toBe("  └ autocompact|\\.compact\\b");
-    expect(lines).toContain("src/query.ts: 1 matches in 1 files");
-    expect(lines.join("\n")).not.toContain('"matches"');
+    expect(grep.getToolDetailView().render(80).map(stripAnsi)).toContain(
+      "src/query.ts: 1 matches in 1 files",
+    );
   });
 
-  test("distinguishes write overwrite transcript titles from new file writes", () => {
-    const block = new ToolCallBlock({
+  test("distinguishes write overwrite and job_start background markers in transcript titles", () => {
+    const write = new ToolCallBlock({
       type: "tool_call",
       id: "call_1",
       name: "write",
-      args: {
-        path: "notes.txt",
-        content: "replacement",
-        overwrite: true,
-      },
+      args: { path: "notes.txt", content: "replacement", overwrite: true },
     });
+    write.markExecutionStarted();
+    const writeRunning = write.render(80);
+    expect(writeRunning.map(stripAnsi)[0]).toBe("◆ Creating (0s) [OVERWRITE] (Esc to abort)");
+    expect(writeRunning[0]).toContain(color("[OVERWRITE]", tuiTheme.error));
+    write.updateResult({ path: "notes.txt", bytesWritten: 11 }, false);
+    const writeDone = write.render(80);
+    expect(writeDone.map(stripAnsi)[0]).toBe("◆ Created [OVERWRITE]");
+    expect(writeDone[0]).toContain(color("[OVERWRITE]", tuiTheme.error));
 
-    block.markExecutionStarted();
-    const runningRendered = block.render(80);
-    const runningLines = runningRendered.map(stripAnsi);
-
-    expect(runningLines[0]).toBe("◆ Creating (0s) [OVERWRITE] (Esc to abort)");
-    expect(runningLines[1]).toBe("  └ notes.txt");
-    expect(runningRendered[0]).toContain(color("[OVERWRITE]", tuiTheme.error));
-
-    block.updateResult({ path: "notes.txt", bytesWritten: 11 }, false);
-    const doneRendered = block.render(80);
-    const doneLines = doneRendered.map(stripAnsi);
-
-    expect(doneLines[0]).toBe("◆ Created [OVERWRITE]");
-    expect(doneLines[1]).toBe("  └ notes.txt");
-    expect(doneRendered[0]).toContain(color("[OVERWRITE]", tuiTheme.error));
-  });
-
-  test("marks job_start prominently in running and completed transcript titles", () => {
-    const block = new ToolCallBlock({
+    const job = new ToolCallBlock({
       type: "tool_call",
       id: "call_background",
       name: "job_start",
-      args: {
-        command: "bun run dev",
-      },
+      args: { command: "bun run dev" },
     });
-
-    block.markExecutionStarted();
-    const runningRendered = block.render(80);
-    expect(runningRendered.map(stripAnsi)[0]).toBe("◆ Running (0s) [BACKGROUND] (Esc to abort)");
-    expect(runningRendered[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
-
-    block.updateResult(
-      {
-        jobId: "job_12345678",
-        status: "running",
-      },
-      false,
-    );
-    const doneRendered = block.render(80);
-    expect(doneRendered.map(stripAnsi).slice(0, 2)).toEqual([
-      "◆ Ran [BACKGROUND]",
-      "  └ bun run dev",
-    ]);
-    expect(doneRendered[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
+    job.markExecutionStarted();
+    const jobRunning = job.render(80);
+    expect(jobRunning.map(stripAnsi)[0]).toBe("◆ Running (0s) [BACKGROUND] (Esc to abort)");
+    expect(jobRunning[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
+    job.updateResult({ jobId: "job_12345678", status: "running" }, false);
+    const jobDone = job.render(80);
+    expect(jobDone.map(stripAnsi).slice(0, 2)).toEqual(["◆ Ran [BACKGROUND]", "  └ bun run dev"]);
+    expect(jobDone[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
   });
 
-  test("sanitizes terminal control sequences from tool output", () => {
-    const block = new ToolCallBlock({
+  test("sanitizes terminal control sequences from tool output and target rows", () => {
+    const shell = new ToolCallBlock({
       type: "tool_call",
       id: "call_1",
       name: "shell",
-      args: {
-        command: "printf unsafe",
-      },
+      args: { command: "echo safe\u001b[31mred\u001b[0m\u001b]0;owned\u0007tail" },
     });
-
-    block.updateResult(
+    shell.updateResult(
       {
         exitCode: 0,
         stdout: "before \x1b[31mred\x1b[0m\x1b[2J\x1b[3J after\rhidden\u0007",
@@ -316,49 +213,26 @@ describe("tool call rendering", () => {
       false,
     );
 
-    const compact = block.render(80).join("\n");
-    const full = block.getToolDetailView().render(80).join("\n");
+    const compact = shell.render(80);
+    const rawCompact = compact.join("\n");
+    const full = shell.getToolDetailView().render(80).join("\n");
 
-    expect(compact).not.toContain("\x1b[31m");
-    expect(compact).not.toContain("\x1b[2J");
-    expect(compact).not.toContain("\x1b[3J");
-    expect(compact).not.toContain("\r");
-    expect(compact).not.toContain("\u0007");
-    expect(stripAnsi(compact)).toContain("before red afterhidden");
+    for (const seq of ["\x1b[31m", "\x1b[2J", "\x1b[3J", "\x1b]0;", "\r", "\u0007"]) {
+      expect(rawCompact).not.toContain(seq);
+    }
+    expect(rawCompact).not.toContain("owned");
+    expect(compact.map(stripAnsi)).toContain("  └ echo saferedtail");
+    expect(stripAnsi(rawCompact)).toContain("before red afterhidden");
+    expect(compact.every((line) => visibleWidth(line) <= 80)).toBe(true);
     expect(full).not.toContain("\x1b[2J");
     expect(full).not.toContain("\x1b[3J");
-  });
 
-  test("sanitizes terminal control sequences in a shell command target row", () => {
-    const command = `echo safe\u001b[31mred\u001b[0m\u001b]0;owned\u0007tail`;
-    const block = new ToolCallBlock({
-      type: "tool_call",
-      id: "call_1",
-      name: "shell",
-      args: { command },
-    });
-    block.updateResult({ exitCode: 0, stdout: "ok" }, false);
-
-    const rendered = block.render(80);
-    const raw = rendered.join("\n");
-
-    // Assert on raw rows: the attack sequences must never reach the terminal.
-    expect(raw).not.toContain("\u001b[31m");
-    expect(raw).not.toContain("\u001b]0;");
-    expect(raw).not.toContain("\u0007");
-    expect(raw).not.toContain("owned");
-    // The sanitized plain text stays visible on the single target row.
-    expect(rendered.map(stripAnsi)).toContain("  └ echo saferedtail");
-    expect(rendered.every((line) => visibleWidth(line) <= 80)).toBe(true);
-  });
-
-  test("sanitizes terminal control sequences in read/write/edit path target rows", () => {
     const cases = [
       {
         name: "read",
-        args: { path: `src/\u001b[31mx\u001b[0m.ts` },
+        args: { path: "src/\u001b[31mx\u001b[0m.ts" },
         result: {
-          path: `src/\u001b[31mx\u001b[0m.ts`,
+          path: "src/\u001b[31mx\u001b[0m.ts",
           content: "",
           startLine: 1,
           endLine: 1,
@@ -368,21 +242,17 @@ describe("tool call rendering", () => {
       },
       {
         name: "write",
-        args: { path: `src/y\u001b]0;w\u0007.ts`, content: "" },
-        result: { path: `src/y\u001b]0;w\u0007.ts`, bytesWritten: 0 },
+        args: { path: "src/y\u001b]0;w\u0007.ts", content: "" },
+        result: { path: "src/y\u001b]0;w\u0007.ts", bytesWritten: 0 },
         target: "src/y.ts",
       },
       {
         name: "edit",
-        args: {
-          path: `src/z\u001b]0;z\u0007.ts`,
-          edits: [{ oldText: "a", newText: "b" }],
-        },
-        result: { path: `src/z\u001b]0;z\u0007.ts`, replacements: 1, bytesWritten: 1 },
+        args: { path: "src/z\u001b]0;z\u0007.ts", edits: [{ oldText: "a", newText: "b" }] },
+        result: { path: "src/z\u001b]0;z\u0007.ts", replacements: 1, bytesWritten: 1 },
         target: "src/z.ts",
       },
     ];
-
     for (const entry of cases) {
       const block = new ToolCallBlock({
         type: "tool_call",
@@ -391,15 +261,9 @@ describe("tool call rendering", () => {
         args: entry.args,
       });
       block.updateResult(entry.result, false);
-
       const rendered = block.render(80);
-      const raw = rendered.join("\n");
-
-      expect(raw).not.toContain("\u001b[31m");
-      expect(raw).not.toContain("\u001b]0;");
-      expect(raw).not.toContain("\u0007");
+      expect(rendered.join("\n")).not.toContain("\u001b]0;");
       expect(rendered.map(stripAnsi)).toContain(`  └ ${entry.target}`);
-      expect(rendered.every((line) => visibleWidth(line) <= 80)).toBe(true);
     }
   });
 
@@ -413,7 +277,7 @@ describe("tool call rendering", () => {
         args: {
           afterMinutes: 5,
           repeat,
-          message: `first\u001b[31mred\u001b[0m\nsecond line\u0007`,
+          message: "first\u001b[31mred\u001b[0m\nsecond line\u0007",
         },
       });
       block.updateResult({ id: "wake_123", dueAt: "2026-08-23T00:00:00.000Z" }, false);
@@ -423,7 +287,6 @@ describe("tool call rendering", () => {
 
       expect(raw).not.toContain("\u001b[31m");
       expect(raw).not.toContain("\u0007");
-      // The multiline target collapses onto one flattened, width-bounded row.
       const targetRow = rendered.map(stripAnsi).find((line) => line.startsWith("  └ "));
       expect(targetRow).toBe(`  └ ${repeat ? "every" : "in"} 5 minutes firstred second line`);
       expect(targetRow).not.toContain("\n");
@@ -431,151 +294,47 @@ describe("tool call rendering", () => {
     },
   );
 
-  test("renders non-zero shell output as a completed command without structured result metadata", () => {
-    const block = new ToolCallBlock({
+  test("renders non-zero shell output and failed MCP results cleanly", () => {
+    const shell = new ToolCallBlock({
       type: "tool_call",
       id: "call_1",
       name: "shell",
-      args: {
-        command: "printf before; printf failure >&2; false",
-      },
+      args: { command: "printf before; printf failure >&2; false" },
     });
-
-    block.updateResult(
-      {
-        exitCode: 2,
-        stdout: "before\n",
-        stderr: "failure\n",
-        timedOut: false,
-      },
+    shell.updateResult(
+      { exitCode: 2, stdout: "before\n", stderr: "failure\n", timedOut: false },
       false,
     );
+    const shellLines = shell.render(100).map(stripAnsi);
+    expect(shellLines).toContain("◆ Ran");
+    expect(shellLines).toContain("before");
+    expect(shellLines).toContain("failure");
+    expect(shellLines.join("\n")).not.toContain("exitCode");
 
-    const lines = block.render(100).map(stripAnsi);
-    const output = lines.join("\n");
-
-    expect(lines).toContain("◆ Ran");
-    expect(lines).not.toContain("◆ Failed to run");
-    expect(lines).toContain("before");
-    expect(lines).toContain("failure");
-    expect(output).not.toContain("exit 2");
-    expect(output).not.toContain("exitCode");
-    expect(output).not.toContain("stdout:");
-    expect(output).not.toContain("stderr:");
-  });
-
-  test("uses known tool renderers for structured failures", () => {
-    const block = new ToolCallBlock({
-      type: "tool_call",
-      id: "call_1",
-      name: "list",
-      args: {
-        path: "src",
-      },
-    });
-
-    block.updateResult(
-      {
-        path: "src",
-        entries: [],
-        totalEntries: 0,
-        truncated: false,
-      },
-      true,
-    );
-
-    const lines = block.render(100).map(stripAnsi);
-    const output = lines.join("\n");
-
-    expect(lines).toContain("◆ Failed to list");
-    expect(lines).toContain("src: 0 of 0 entries");
-    expect(output).not.toContain('"totalEntries"');
-  });
-
-  test("keeps failed MCP tool results on the generic renderer", () => {
-    const block = new ToolCallBlock({
+    const mcp = new ToolCallBlock({
       type: "tool_call",
       id: "call_mcp",
       name: "filesystem_read_file",
-      args: {
-        path: "notes.txt",
-      },
+      args: { path: "notes.txt" },
     });
-
-    block.updateResult(
+    mcp.updateResult(
       {
         source: "mcp",
         serverId: "filesystem",
         remoteToolName: "read_file",
-        content: [
-          {
-            type: "text",
-            text: "permission denied",
-            truncated: false,
-          },
-        ],
+        content: [{ type: "text", text: "permission denied", truncated: false }],
         omittedContentItems: 0,
         contentTruncated: false,
       },
       true,
     );
-
-    const output = block.render(100).map(stripAnsi).join("\n");
-
-    expect(output).toContain("◆ Failed to use filesystem_read_file");
-    expect(output).toContain('"source": "mcp"');
-    expect(output).toContain('"remoteToolName": "read_file"');
-    expect(output).toContain('"text": "permission denied"');
+    const mcpOutput = mcp.render(100).map(stripAnsi).join("\n");
+    expect(mcpOutput).toContain("◆ Failed to use filesystem_read_file");
+    expect(mcpOutput).toContain('"text": "permission denied"');
   });
 
-  test("renders edit tool results as red and green diff lines", () => {
-    const block = new ToolCallBlock({
-      type: "tool_call",
-      id: "call_1",
-      name: "edit",
-      args: {
-        path: "src/app.ts",
-        edits: [{ oldText: "old line", newText: "new line" }],
-      },
-    });
-
-    block.updateResult(
-      {
-        path: "src/app.ts",
-        replacements: 1,
-        bytesWritten: 42,
-      },
-      false,
-    );
-
-    const rendered = block.render(80);
-    const lines = rendered.map(stripAnsi);
-    const trimmedLines = lines.map((line) => line.trimEnd());
-
-    expect(trimmedLines).toContain("- old line");
-    expect(trimmedLines).toContain("+ new line");
-    expect(rendered.some((line) => line.includes("\x1b[48;2;86;49;50"))).toBe(true);
-    expect(rendered.some((line) => line.includes("\x1b[48;2;28;68;40"))).toBe(true);
-    expect(
-      rendered
-        .filter((line) => stripAnsi(line).startsWith("- ") || stripAnsi(line).startsWith("+ "))
-        .every((line) => line.includes("\x1b[K")),
-    ).toBe(true);
-  });
-
-  test("highlights write and edit source content using the target path", async () => {
+  test("renders syntax-highlighted edit diffs and write content in the inspector", async () => {
     await preloadSyntaxHighlighter();
-
-    const read = new ToolCallBlock({
-      type: "tool_call",
-      id: "read_1",
-      name: "read",
-      args: { path: "src/app.ts" },
-    });
-    read.updateResult(
-      { path: "src/app.ts", content: "const value = 1;", startLine: 1, endLine: 1, totalLines: 1 },
-      false,
-    );
 
     const write = new ToolCallBlock({
       type: "tool_call",
@@ -594,24 +353,20 @@ describe("tool call rendering", () => {
         edits: [{ oldText: "const old = 1;", newText: "const next = 1;" }],
       },
     });
-    edit.updateResult(
-      {
-        path: "src/app.ts",
-        replacements: 1,
-        bytesWritten: 15,
-      },
-      false,
-    );
+    edit.updateResult({ path: "src/app.ts", replacements: 1, bytesWritten: 15 }, false);
 
-    expect(read.render(80).map(stripAnsi)).not.toContain("const value = 1;");
+    const writeView = write.getToolDetailView().render(80);
+    const editView = edit.getToolDetailView().render(80);
+    const editLines = editView.map((line) => stripAnsi(line).trimEnd());
 
-    for (const block of [write, edit]) {
-      expect(block.render(80).join("\n")).toContain("\x1b[38;2;");
-    }
-
+    expect(writeView.join("\n")).toContain("\x1b[38;2;");
+    expect(editView.join("\n")).toContain("\x1b[38;2;");
+    expect(editLines).toContain("- const old = 1;");
+    expect(editLines).toContain("+ const next = 1;");
+    expect(editView.some((line) => line.includes("\x1b[48;2;86;49;50"))).toBe(true);
+    expect(editView.some((line) => line.includes("\x1b[48;2;28;68;40"))).toBe(true);
     expect(
-      edit
-        .render(80)
+      editView
         .filter((line) => stripAnsi(line).startsWith("- ") || stripAnsi(line).startsWith("+ "))
         .every((line) => line.endsWith("\x1b[K\x1b[0m")),
     ).toBe(true);

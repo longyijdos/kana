@@ -1,10 +1,16 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
+import { strictObject } from "@/utils";
 import { clampLimit } from "./limit";
-import { strictObject } from "./strict-object";
 import type { Tool } from "./tool";
-import { joinWorkspacePath, resolveExistingWorkspaceDirectory } from "./workspace-path";
+import {
+  joinWorkspacePath,
+  readEntryType,
+  readRelativeGlobPattern,
+  resolveExistingWorkspaceDirectory,
+  type WorkspaceEntryType,
+} from "./workspace-path";
 
 export const DEFAULT_GLOB_LIMIT = 200;
 const MAX_GLOB_LIMIT = 2000;
@@ -99,7 +105,7 @@ export function createGlobTool(
     },
     execute: async (args, context) => {
       const searchRoot = await resolveExistingWorkspaceDirectory(root, args.cwd ?? ".");
-      const pattern = readRelativeGlobPattern(args.pattern);
+      const pattern = readRelativeGlobPattern(args.pattern, "Invalid glob pattern.");
       const type = args.type ?? "file";
       const includeHidden = args.includeHidden ?? false;
       const limit = clampLimit(args.limit ?? DEFAULT_GLOB_LIMIT, MAX_GLOB_LIMIT);
@@ -145,26 +151,6 @@ export function createGlobTool(
   };
 }
 
-function readRelativeGlobPattern(pattern: string): string {
-  const normalized = pattern.trim();
-
-  if (
-    !normalized ||
-    normalized.includes("\0") ||
-    path.isAbsolute(normalized) ||
-    path.win32.isAbsolute(normalized) ||
-    hasParentPathSegment(normalized)
-  ) {
-    throw new Error("Invalid glob pattern.");
-  }
-
-  return normalized;
-}
-
-function hasParentPathSegment(inputPath: string): boolean {
-  return inputPath.split(/[\\/]+/).some((segment) => segment === "..");
-}
-
 async function readMatch(
   cwd: string,
   absoluteCwd: string,
@@ -180,24 +166,8 @@ async function readMatch(
   };
 }
 
-function readEntryType(stats: Awaited<ReturnType<typeof lstat>>): GlobEntryType {
-  if (stats.isSymbolicLink()) {
-    return "symlink";
-  }
-
-  if (stats.isDirectory()) {
-    return "directory";
-  }
-
-  if (stats.isFile()) {
-    return "file";
-  }
-
-  return "other";
-}
-
 function matchesType(
-  entryType: GlobEntryType,
+  entryType: WorkspaceEntryType,
   requestedType: (typeof GLOB_ENTRY_TYPES)[number],
 ): boolean {
   if (requestedType === "any") {

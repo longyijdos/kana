@@ -285,12 +285,14 @@ export class McpManager implements McpToolRegistry {
       return;
     }
 
-    this.stateData = "closing";
-    await this.closeClients();
-    this.stateData = "closed";
+    await this.closeAllClients();
   }
 
   private async closeAfterStartFailure(): Promise<void> {
+    await this.closeAllClients();
+  }
+
+  private async closeAllClients(): Promise<void> {
     this.stateData = "closing";
     await this.closeClients();
     this.stateData = "closed";

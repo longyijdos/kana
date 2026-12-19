@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { AgentEventRenderer } from "../../../src/tui/app/agent-event-renderer";
 import { ContextCompactController } from "../../../src/tui/app/context-compact-controller";
 import { Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
@@ -10,14 +11,17 @@ describe("context compact controller", () => {
     const pending = deferred();
     const transcript = new Transcript();
     let renderCount = 0;
+    const tui = {
+      requestRender: () => {
+        renderCount += 1;
+      },
+    } as unknown as Tui;
+    const renderer = new AgentEventRenderer({ transcript, tui });
     const controller = new ContextCompactController({
-      transcript,
-      tui: {
-        requestRender: () => {
-          renderCount += 1;
-        },
-      } as unknown as Tui,
+      tui,
       canCompact: () => true,
+      onStart: () => renderer.beginManualCompaction(),
+      onFinally: () => renderer.finishManualCompaction(),
       compact: () => pending.promise,
     });
 
@@ -26,7 +30,14 @@ describe("context compact controller", () => {
     expect(renderTranscript(transcript)).toBe("◉ Compacting context… (Esc to abort)");
     expect(renderCount).toBe(1);
 
-    expect(controller.handleCompacted("Context compacted · 60.8k → ~14.8k tokens")).toBe(true);
+    renderer.handle({
+      type: "context_compacted",
+      reason: "manual",
+      beforeTokens: 60_800,
+      estimatedAfterTokens: 14_800,
+      contextLimit: 128_000,
+      compactedMessageCount: 4,
+    });
     expect(renderTranscript(transcript)).toBe("Context compacted · 60.8k → ~14.8k tokens");
 
     pending.resolve();
@@ -34,17 +45,20 @@ describe("context compact controller", () => {
 
     expect(renderTranscript(transcript)).toBe("Context compacted · 60.8k → ~14.8k tokens");
     expect(transcript.children).toHaveLength(1);
-    expect(renderCount).toBe(2);
+    expect(renderCount).toBe(3);
   });
 
   test("settles the active row in place when compaction reports an error", async () => {
     const transcript = new Transcript();
+    const tui = { requestRender() {} } as unknown as Tui;
+    const renderer = new AgentEventRenderer({ transcript, tui });
     const controller = new ContextCompactController({
-      transcript,
-      tui: { requestRender() {} } as unknown as Tui,
+      tui,
       canCompact: () => true,
+      onStart: () => renderer.beginManualCompaction(),
+      onFinally: () => renderer.finishManualCompaction(),
       compact: async () => {
-        controller.handleError("compaction failed");
+        renderer.failManualCompaction("compaction failed");
         throw new Error("compaction failed");
       },
     });

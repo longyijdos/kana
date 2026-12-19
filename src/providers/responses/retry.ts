@@ -4,10 +4,11 @@ import {
   getExponentialBackoffDelayMs,
   getRetryAfterDelayMs,
   type ProviderRequestSignal,
+  readRequestId,
   waitForProviderRetry,
 } from "../http";
 import type { ProviderDiagnostics, ProviderRequestPhase } from "../lifecycle";
-import { emitProviderRetryStart, type ProviderRunResult } from "../run";
+import { createProviderRetryHooks, emitProviderRetryStart, type ProviderRunResult } from "../run";
 import { readSseJson } from "../sse";
 import {
   isRetryableResponsesStreamError,
@@ -51,6 +52,10 @@ export async function streamResponsesWithRetries(
   let retriesUsed = 0;
   let started = false;
   let pendingRecoveryAttempt: number | undefined;
+  const retryHooks = createProviderRetryHooks(stream, diagnostics, maxRetries, () => {
+    retriesUsed += 1;
+    return retriesUsed;
+  });
   const markStreamStarted = (): void => {
     if (pendingRecoveryAttempt !== undefined) {
       diagnostics.streamRecoveryEnded(pendingRecoveryAttempt);
@@ -66,21 +71,7 @@ export async function streamResponsesWithRetries(
     setPhase("http_request");
     const response = await sendRequest({
       maxRetries: maxRetries - retriesUsed,
-      onRetry: (details) => {
-        retriesUsed += 1;
-        diagnostics.retrying({ ...details, attempt: retriesUsed });
-        emitProviderRetryStart(stream, {
-          attempt: retriesUsed,
-          maxRetries,
-          delayMs: details.delayMs,
-          errorCode: details.errorCode,
-          httpStatus: details.httpStatus,
-          error: details.error,
-        });
-      },
-      onRetryEnd: () => {
-        stream.push({ type: "retry_end", attempt: retriesUsed });
-      },
+      ...retryHooks,
     });
     requestSignal.refresh();
 
@@ -101,19 +92,17 @@ export async function streamResponsesWithRetries(
       markStreamStarted();
       return { stopReason: state.stopReason, usage: state.usage };
     } catch (error) {
-      if (error instanceof ResponsesStreamError) {
-        error.requestId =
-          response.headers.get("x-request-id") ??
-          response.headers.get("openai-request-id") ??
-          undefined;
-      }
+      const normalized =
+        error instanceof ResponsesStreamError
+          ? error.withRequestId(readRequestId(response))
+          : error;
       if (
         requestSignal.signal?.aborted ||
-        !isRetryableResponsesStreamError(error) ||
+        !isRetryableResponsesStreamError(normalized) ||
         processor.hasStartedOutput ||
         retriesUsed >= maxRetries
       ) {
-        throw error;
+        throw normalized;
       }
       const delayMs = getRetryAfterDelayMs(response) ?? getExponentialBackoffDelayMs(retriesUsed);
       retriesUsed += 1;
@@ -121,17 +110,17 @@ export async function streamResponsesWithRetries(
       diagnostics.streamRecoveryStarted({
         attempt: retriesUsed,
         delayMs,
-        error,
+        error: normalized,
         errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
-        eventType: error.eventType,
-        ...(error.providerCode === undefined ? {} : { providerCode: error.providerCode }),
+        eventType: normalized.eventType,
+        ...(normalized.providerCode === undefined ? {} : { providerCode: normalized.providerCode }),
       });
       emitProviderRetryStart(stream, {
         attempt: retriesUsed,
         maxRetries,
         delayMs,
         errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
-        error,
+        error: normalized,
       });
       await waitForProviderRetry(delayMs, requestSignal.signal);
       stream.push({ type: "retry_end", attempt: retriesUsed });

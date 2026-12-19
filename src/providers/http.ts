@@ -1,13 +1,57 @@
+import type { Logger } from "@/logging";
 import { isRecord } from "@/utils";
 import { isAbortError, type ProviderRetryDetails } from "./lifecycle";
 
 export const MAX_PROVIDER_HTTP_ERROR_BODY_LENGTH = 16_384;
 const MAX_PROVIDER_HTTP_ERROR_PREVIEW_LENGTH = 512;
 
+export type CustomProviderModelConfigBase = {
+  provider: string;
+  model: string;
+  baseUrl: string;
+  apiKey?: string;
+  headers?: Readonly<Record<string, string>>;
+  // Extra top-level request fields; they never replace Kana-managed fields.
+  requestParams?: Readonly<Record<string, unknown>>;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  maxRetries?: number;
+  reasoningEffort?: string;
+  logger?: Logger;
+};
+
+export function createCustomProviderRequestInit(
+  config: Pick<CustomProviderModelConfigBase, "apiKey" | "headers">,
+  body: string,
+  signal: AbortSignal | undefined,
+): RequestInit {
+  return {
+    method: "POST",
+    headers: {
+      ...config.headers,
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
+    },
+    body,
+    signal,
+    // Redirects can forward authorization headers to a different
+    // origin, so compatible endpoints must expose their final URL.
+    redirect: "error",
+  };
+}
+
+export function readRequestId(response: Response): string | undefined {
+  return (
+    response.headers.get("x-request-id") ?? response.headers.get("openai-request-id") ?? undefined
+  );
+}
+
 export class ProviderHttpError extends Error {
   readonly body: string;
   readonly providerCode?: string;
   readonly providerParam?: string;
+  readonly providerMessage?: string;
 
   constructor(
     label: string,
@@ -20,16 +64,20 @@ export class ProviderHttpError extends Error {
   ) {
     const boundedBody = boundProviderHttpErrorBody(body);
     const details = readErrorDetails(body);
-    const message = details.message?.trim() || previewErrorBody(boundedBody, contentType);
+    const boundedProviderMessage = details.message
+      ? boundProviderHttpErrorBody(details.message)
+      : undefined;
+    const message = boundedProviderMessage?.trim() || previewErrorBody(boundedBody, contentType);
     super(
       `${label} request failed with ${status} ${statusText}` +
-        (message ? `: ${boundProviderHttpErrorBody(message)}` : "") +
+        (message ? `: ${message}` : "") +
         (describeCode?.(details.code) ?? "") +
         (requestId ? ` Request ID: ${requestId}.` : ""),
     );
     this.body = boundedBody;
     this.providerCode = details.code;
     this.providerParam = details.param;
+    this.providerMessage = boundedProviderMessage;
   }
 }
 
@@ -89,9 +137,7 @@ export async function fetchWithRetries(
         response.status,
         response.statusText,
         body,
-        response.headers.get("x-request-id") ??
-          response.headers.get("openai-request-id") ??
-          undefined,
+        readRequestId(response),
         options.describeCode,
         response.headers.get("content-type") ?? undefined,
       );

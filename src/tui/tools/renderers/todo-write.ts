@@ -1,5 +1,5 @@
 import { countKanaTodos, type KanaTodoItem } from "@/kana";
-import { color, visibleWidth, wrapPlainText } from "../../render";
+import { color, singleLine, visibleWidth, wrapPlainText } from "../../render";
 import { tuiTheme } from "../../theme";
 
 const STATUS_MARKERS: Record<KanaTodoItem["status"], string> = {
@@ -14,7 +14,7 @@ export function formatTodoTarget(items: readonly KanaTodoItem[]): string | undef
   }
 
   const active = items.find((item) => item.status === "in_progress");
-  return [formatTodoCounts(items), active?.content.replace(/\s+/g, " ").trim()]
+  return [formatTodoCounts(items), active ? singleLine(active.content) : undefined]
     .filter((part): part is string => part !== undefined)
     .join(" · ");
 }
@@ -32,7 +32,7 @@ export function renderTodoState(items: readonly KanaTodoItem[], width: number): 
   ];
   for (const item of items) {
     const prefix = `${STATUS_MARKERS[item.status]} `;
-    const content = item.content.replace(/\s+/g, " ").trim();
+    const content = singleLine(item.content);
     const wrapped = wrapPlainText(content, Math.max(1, width - visibleWidth(prefix)));
     lines.push(color(`${prefix}${wrapped[0] ?? ""}`, tuiTheme.textSecondary));
     for (const continuation of wrapped.slice(1)) {

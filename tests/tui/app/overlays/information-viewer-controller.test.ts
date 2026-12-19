@@ -6,7 +6,7 @@ import { ContentViewerController } from "../../../../src/tui/app/overlays/conten
 import { InformationViewerController } from "../../../../src/tui/app/overlays/information-viewer-controller";
 import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
-import type { Component, Tui } from "../../../../src/tui/runtime";
+import { createTuiStub } from "../app-fixture";
 
 describe("information viewer controller", () => {
   test("opens command help without adding transcript content", () => {
@@ -158,16 +158,4 @@ function createUsageSummary(scope: KanaUsageScope): KanaUsageSummary {
     },
     models: [],
   };
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender() {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

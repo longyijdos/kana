@@ -59,14 +59,11 @@ export {
   type ConversationScheduledInputCancellation,
   type ConversationSessionSnapshot,
   createKanaConversationHost,
-  createWakeScheduler,
   type KanaConversationHostSession,
-  type KanaGoalSnapshot,
   type KanaLaunchMode,
-  type WakeEvent,
-  type WakeEventOrigin,
 } from "./conversation";
 export { loadKanaEnvironment } from "./env";
+export type { KanaGoalSnapshot } from "./goal-controller";
 export {
   createKanaMcpManager,
   createKanaMcpRuntime,
@@ -160,3 +157,8 @@ export {
   updateKana,
 } from "./update";
 export { KanaUserTaskManager } from "./user-tasks";
+export {
+  createWakeScheduler,
+  type WakeEvent,
+  type WakeEventOrigin,
+} from "./wake-scheduler";

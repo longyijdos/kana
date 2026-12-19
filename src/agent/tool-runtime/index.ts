@@ -1,2 +1,6 @@
 export { ToolRuntime } from "./runtime";
-export type { BeforeToolExecutionHook, BeforeToolExecutionResult } from "./types";
+export type {
+  AgentEventSink,
+  BeforeToolExecutionHook,
+  BeforeToolExecutionResult,
+} from "./types";

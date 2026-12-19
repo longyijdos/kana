@@ -26,6 +26,17 @@ type ActiveMcpOperation = {
   readonly controller: AbortController;
 };
 
+type McpOperationConfig = {
+  readonly label: string;
+  readonly cancelledMessage: string;
+  readonly failurePrefix: string;
+  readonly initialLoad: boolean;
+  readonly run: (
+    onProgress: (status: string) => void,
+    signal: AbortSignal,
+  ) => Promise<McpLoadResult>;
+};
+
 export class McpLifecycleController {
   private loaded: boolean;
   private loadPromise?: Promise<boolean>;
@@ -58,42 +69,13 @@ export class McpLifecycleController {
       return this.loadPromise;
     }
 
-    const operation = this.beginLoading("Starting MCP servers...");
-    const signal = operation.controller.signal;
-
-    this.loadPromise = this.options
-      .load((status) => this.updateProgress(operation, status), signal)
-      .then((result) => {
-        if (this.options.isStopping()) {
-          this.endLoading(operation);
-          return false;
-        }
-        if (signal.aborted) {
-          return this.finishCancellation(operation, "MCP startup cancelled.", true);
-        }
-
-        this.loaded = true;
-        this.endLoading(operation);
-        this.settleResult(operation.block, result);
-        this.options.onMcpChanged();
-        this.options.focusEditor();
-        this.options.tui.requestRender();
-        this.options.onReady();
-        return true;
-      })
-      .catch((error) => {
-        if (signal.aborted) {
-          return this.finishCancellation(operation, "MCP startup cancelled.", true);
-        }
-        this.endLoading(operation);
-        if (!this.options.isStopping()) {
-          operation.block.setSettled(`Failed to start MCP servers: ${formatError(error)}`, "error");
-          this.options.focusEditor();
-          this.options.tui.requestRender();
-        }
-        return false;
-      });
-
+    this.loadPromise = this.runOperation({
+      label: "Starting MCP servers...",
+      cancelledMessage: "MCP startup cancelled.",
+      failurePrefix: "Failed to start MCP servers",
+      initialLoad: true,
+      run: this.options.load,
+    });
     return this.loadPromise;
   }
 
@@ -103,44 +85,59 @@ export class McpLifecycleController {
       return;
     }
 
-    const operation = this.beginLoading("Reloading MCP servers...");
+    await this.runOperation({
+      label: "Reloading MCP servers...",
+      cancelledMessage: "MCP reload cancelled.",
+      failurePrefix: "Failed to reload MCP servers",
+      initialLoad: false,
+      run: reload,
+    });
+  }
+
+  private async runOperation(config: McpOperationConfig): Promise<boolean> {
+    const operation = this.beginLoading(config.label);
     const signal = operation.controller.signal;
 
     try {
-      const result = await reload((status) => this.updateProgress(operation, status), signal);
+      const result = await config.run((status) => this.updateProgress(operation, status), signal);
       if (this.options.isStopping()) {
-        return;
+        this.endLoading(operation);
+        return false;
       }
       if (signal.aborted) {
-        this.finishCancellation(operation, "MCP reload cancelled.", false);
-        return;
+        return this.finishCancellation(operation, config.cancelledMessage, config.initialLoad);
       }
 
+      if (config.initialLoad) {
+        this.loaded = true;
+      }
+      this.endLoading(operation);
       this.settleResult(operation.block, result);
       this.options.onMcpChanged();
       this.options.focusEditor();
       this.options.tui.requestRender();
+      this.options.onReady();
+      return true;
     } catch (error) {
-      if (this.options.isStopping()) {
-        return;
-      }
       if (signal.aborted) {
-        this.finishCancellation(operation, "MCP reload cancelled.", false);
-        return;
+        return this.finishCancellation(operation, config.cancelledMessage, config.initialLoad);
       }
-
-      operation.block.setSettled(`Failed to reload MCP servers: ${formatError(error)}`, "error");
-      // Runtime failure clears the registry. Recreate the idle Agent so its
-      // gateways cannot retain the manager that was just closed.
-      this.options.onMcpChanged();
-      this.options.focusEditor();
-      this.options.tui.requestRender();
-    } finally {
-      const shouldNotifyReady = this.activeOperation === operation;
+      const wasActive = this.activeOperation === operation;
       this.endLoading(operation);
-      if (shouldNotifyReady && !this.options.isStopping()) {
-        this.options.onReady();
+      if (!this.options.isStopping()) {
+        operation.block.setSettled(`${config.failurePrefix}: ${formatError(error)}`, "error");
+        if (!config.initialLoad) {
+          // Runtime failure clears the registry. Recreate the idle Agent so its
+          // gateways cannot retain the manager that was just closed.
+          this.options.onMcpChanged();
+        }
+        this.options.focusEditor();
+        this.options.tui.requestRender();
+        if (!config.initialLoad && wasActive) {
+          this.options.onReady();
+        }
       }
+      return false;
     }
   }
 

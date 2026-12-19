@@ -9,6 +9,7 @@ import type {
   ToolCallContent,
 } from "@/core";
 import { isRecord } from "@/utils";
+import { ProviderStreamError } from "../run";
 import { parseToolArguments } from "../tool-arguments";
 
 export type ResponsesStreamState = {
@@ -16,18 +17,49 @@ export type ResponsesStreamState = {
   usage?: ModelUsage;
 };
 
-export class ResponsesStreamError extends Error {
+export class ResponsesStreamError extends ProviderStreamError {
   readonly name = "ResponsesStreamError";
 
   constructor(
-    readonly eventType: "error" | "response.failed",
-    readonly retryable: boolean,
+    override readonly eventType: "error" | "response.failed",
+    retryable: boolean,
     message: string,
-    readonly providerCode?: string,
-    readonly providerParam?: string,
-    public requestId?: string,
+    providerCode?: string,
+    providerParam?: string,
+    requestId?: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(eventType, retryable, message, providerCode, providerParam, requestId, options);
+  }
+
+  withRequestId(requestId: string | undefined): ResponsesStreamError {
+    if (!requestId || requestId === this.requestId) {
+      return this;
+    }
+    return new ResponsesStreamError(
+      this.eventType,
+      this.retryable,
+      this.message,
+      this.providerCode,
+      this.providerParam,
+      requestId,
+      { cause: this },
+    );
+  }
+
+  withMessage(message: string): ResponsesStreamError {
+    if (message === this.message) {
+      return this;
+    }
+    return new ResponsesStreamError(
+      this.eventType,
+      this.retryable,
+      message,
+      this.providerCode,
+      this.providerParam,
+      this.requestId,
+      { cause: this },
+    );
   }
 }
 
@@ -40,6 +72,8 @@ export type ResponsesStreamProcessorOptions = {
   providerLabel: string;
   // Called once when the first output item or terminal completion begins.
   onOutputStarted?: () => void;
+  // Provider adapters may override stream error retryability for provider-specific codes.
+  isRetryableError?: (details: { message: string; code?: string }) => boolean | undefined;
   // Provider adapters may remove transport-only metadata from the semantic
   // action while the processor still preserves the raw item for replay.
   normalizeHostedToolAction?: (
@@ -53,6 +87,8 @@ export type ResponsesStreamProcessorOptions = {
 type PendingItem = {
   kind: "reasoning" | "message" | "function_call" | "web_search_call";
   contentIndex: number;
+  outputIndex: number;
+  itemId?: string;
   item: Record<string, unknown>;
 };
 
@@ -122,12 +158,14 @@ export class ResponsesStreamProcessor {
           event,
           "response.failed",
           readResponseError(event) ?? `${this.options.providerLabel} response failed.`,
+          this.options.isRetryableError,
         );
       case "error":
         throw createResponsesStreamError(
           event,
           "error",
           readEventError(event) ?? `${this.options.providerLabel} stream returned an error.`,
+          this.options.isRetryableError,
         );
       default:
         return;
@@ -136,7 +174,7 @@ export class ResponsesStreamProcessor {
 
   private addItem(event: Record<string, unknown>): void {
     const item = requireRecord(event.item, `${this.options.providerLabel} output item`);
-    const outputIndex = readOutputIndex(event, this.nextSyntheticIndex++);
+    const outputIndex = readOptionalOutputIndex(event) ?? this.nextSyntheticIndex++;
     const itemId = readString(item.id);
     if (itemId !== undefined && this.completedItemIds.has(itemId)) {
       return;
@@ -156,7 +194,7 @@ export class ResponsesStreamProcessor {
     }
     this.markOutputStarted();
     const contentIndex = this.message.add(this.createContent(type, item));
-    const pending: PendingItem = { kind: type, contentIndex, item };
+    const pending: PendingItem = { kind: type, contentIndex, outputIndex, itemId, item };
     this.stream.push({
       type: START_EVENT[type],
       contentIndex,
@@ -287,10 +325,11 @@ export class ResponsesStreamProcessor {
 
   private completeItem(event: Record<string, unknown>): void {
     const item = requireRecord(event.item, `${this.options.providerLabel} completed output item`);
-    let pending = this.findPending({ ...event, item_id: item.id });
+    const lookup = { ...event, item_id: item.id };
+    let pending = this.findPending(lookup);
     if (pending === undefined) {
       this.addItem({ ...event, item });
-      pending = this.findPending({ ...event, item_id: item.id });
+      pending = this.findPending(lookup);
     }
     if (pending === undefined) {
       return;
@@ -370,15 +409,11 @@ export class ResponsesStreamProcessor {
       });
     }
 
-    for (const [index, candidate] of this.pendingByIndex) {
-      if (candidate === pending) {
-        this.pendingByIndex.delete(index);
-      }
+    if (this.pendingByIndex.get(pending.outputIndex) === pending) {
+      this.pendingByIndex.delete(pending.outputIndex);
     }
-    for (const [id, candidate] of this.pendingById) {
-      if (candidate === pending) {
-        this.pendingById.delete(id);
-      }
+    if (pending.itemId !== undefined && this.pendingById.get(pending.itemId) === pending) {
+      this.pendingById.delete(pending.itemId);
     }
     if (itemId !== undefined) {
       this.completedItemIds.add(itemId);
@@ -521,6 +556,7 @@ function createResponsesStreamError(
   event: Record<string, unknown>,
   eventType: "error" | "response.failed",
   message: string,
+  isRetryableError?: ResponsesStreamProcessorOptions["isRetryableError"],
 ): ResponsesStreamError {
   const providerCode = readResponsesErrorCode(event);
   const response = isRecord(event.response) ? event.response : undefined;
@@ -530,9 +566,12 @@ function createResponsesStreamError(
       : isRecord(event.error)
         ? event.error
         : event;
+  const retryable =
+    isRetryableError?.({ message, code: providerCode }) ??
+    isTransientResponsesError(message, providerCode);
   return new ResponsesStreamError(
     eventType,
-    isTransientResponsesError(message, providerCode),
+    retryable,
     message,
     providerCode,
     readString(error.param),
@@ -570,17 +609,6 @@ const RETRYABLE_RESPONSES_ERROR_CODES = new Set([
 ]);
 
 function isTransientResponsesError(message: string, code?: string): boolean {
-  if (
-    code === "subscription_sharing_usage_limit_exceeded" ||
-    code === "subscription_sharing_user_not_eligible" ||
-    code === "subscription_sharing_unsupported_capability"
-  )
-    return false;
-  if (
-    code === "subscription_sharing_usage_unavailable" ||
-    code === "subscription_sharing_user_unavailable"
-  )
-    return true;
   const normalizedCode = code
     ?.trim()
     .toLowerCase()
@@ -627,10 +655,6 @@ function readHostedToolAction(value: unknown): HostedToolAction | undefined {
     ...(url === undefined ? {} : { url }),
     ...(pattern === undefined ? {} : { pattern }),
   };
-}
-
-function readOutputIndex(event: Record<string, unknown>, fallback: number): number {
-  return readOptionalOutputIndex(event) ?? fallback;
 }
 
 function readOptionalOutputIndex(event: Record<string, unknown>): number | undefined {

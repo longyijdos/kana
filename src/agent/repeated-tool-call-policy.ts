@@ -75,7 +75,7 @@ function validateExcludedTools(values: readonly string[]): string[] {
   const tools = new Set<string>();
 
   for (const value of values) {
-    if (typeof value !== "string" || value.length === 0 || value !== value.trim()) {
+    if (value.length === 0 || value !== value.trim()) {
       throw new Error("excludedTools must contain non-empty trimmed tool names.");
     }
     if (tools.has(value)) {
@@ -132,14 +132,9 @@ function canonicalizeJson(value: unknown, ancestors: Set<object>): string {
         ancestors.delete(value);
       }
     }
-    case "bigint":
-    case "function":
-    case "symbol":
-    case "undefined":
+    default:
       throw new Error("Tool arguments must be valid JSON values.");
   }
-
-  throw new Error("Tool arguments must be valid JSON values.");
 }
 
 function isPlainJsonObject(value: object): value is Record<string, unknown> {

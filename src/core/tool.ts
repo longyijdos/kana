@@ -3,15 +3,15 @@ import type { TSchema } from "typebox";
 export type ToolConcurrency = "parallel" | "exclusive";
 
 type ToolExecutionPolicy = {
-  concurrency?: ToolConcurrency;
-  deadlineMs?: number;
+  readonly concurrency?: ToolConcurrency;
+  readonly deadlineMs?: number;
 };
 
 export type ToolSpec<T extends TSchema = TSchema> = {
-  name: string;
-  description: string;
+  readonly name: string;
+  readonly description: string;
   // TypeBox schemas are JSON Schema objects, so provider adapters can pass them
   // through as function parameters without a schema conversion step.
-  parameters: T;
-  execution?: ToolExecutionPolicy;
+  readonly parameters: T;
+  readonly execution?: ToolExecutionPolicy;
 };

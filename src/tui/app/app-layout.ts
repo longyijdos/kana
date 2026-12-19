@@ -21,7 +21,7 @@ export class AppLayout implements Component {
   private main: Component;
   private bottom: Component;
   private readonly editor?: Component;
-  private activity?: Component;
+  private readonly activity?: Component;
   private overlayNotice?: EditorNotice;
 
   constructor(options: AppLayoutOptions) {
@@ -30,10 +30,6 @@ export class AppLayout implements Component {
     this.bottom = options.bottom;
     this.editor = options.editor;
     this.activity = options.activity;
-  }
-
-  setActivity(component: Component | undefined): void {
-    this.activity = component;
   }
 
   setOverlayNotice(notice: EditorNotice | undefined): void {

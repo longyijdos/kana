@@ -8,6 +8,7 @@ import {
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
 import {
+  describeOAuthErrorIdentity,
   isOAuthTokenEndpointAuthMethod,
   needsOAuthTokenRefresh,
   type OAuthCallbackServer,
@@ -28,6 +29,16 @@ import {
   type McpProtectedResourceMetadata,
 } from "./authorization";
 import { McpAuthorizationError } from "./errors";
+
+const RESERVED_MCP_AUTHORIZATION_PARAMS: ReadonlySet<string> = new Set([
+  "response_type",
+  "client_id",
+  "redirect_uri",
+  "scope",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+]);
 
 export type McpOAuthClientRegistration = {
   issuer: string;
@@ -192,20 +203,24 @@ export class McpOAuthHttpAuthorizer {
       },
       saveTokens: (tokens, ctx) => this.saveTokens(tokens, ctx),
       redirectToAuthorization: async (url) => {
-        this.assertScopes(url.searchParams.get("scope") ?? "");
-        this.authorizationScopes = (url.searchParams.get("scope") ?? "")
-          .split(/\s+/)
-          .filter(Boolean);
+        const scope = url.searchParams.get("scope") ?? "";
+        this.assertScopes(scope);
+        this.authorizationScopes = scope.split(/\s+/).filter(Boolean);
         for (const [key, value] of Object.entries(
           this.options.additionalAuthorizationParameters ?? {},
         )) {
+          if (RESERVED_MCP_AUTHORIZATION_PARAMS.has(key)) {
+            throw new McpAuthorizationError(
+              `MCP OAuth additionalAuthorizationParameters cannot override reserved parameter "${key}".`,
+            );
+          }
           url.searchParams.set(key, value);
         }
         this.interactiveAuthorization = true;
         this.emit({
           event: "oauth.authorization_started",
           level: "info",
-          scopeCount: (url.searchParams.get("scope") ?? "").split(/\s+/).filter(Boolean).length,
+          scopeCount: this.authorizationScopes.length,
         });
         this.callbackPromise = this.callbackServer!.waitForCallback(
           url.searchParams.get("state")!,
@@ -345,7 +360,7 @@ export class McpOAuthHttpAuthorizer {
         this.emit({
           event: "mcp.oauth_preparation_failed",
           level: "warn",
-          errorIdentity: error instanceof Error ? error.name : "Error",
+          errorIdentity: describeOAuthErrorIdentity(error),
         });
       throw error;
     }
@@ -504,7 +519,7 @@ export class McpOAuthHttpAuthorizer {
         this.emit({
           event: "oauth.authorization_failed",
           level: "warn",
-          errorIdentity: error instanceof Error ? error.name : "Error",
+          errorIdentity: describeOAuthErrorIdentity(error),
         });
       throw error;
     } finally {

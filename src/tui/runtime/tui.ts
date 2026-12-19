@@ -362,29 +362,17 @@ export class Tui extends Container {
     width: number,
     height: number,
   ): void {
-    if (!cursor) {
+    const sequence = this.formatHardwareCursorSequence(
+      cursor,
+      this.hardwareCursorRow,
+      width,
+      height,
+    );
+    if (!sequence || !cursor) {
       this.terminal.write("\x1b[?25l");
       return;
     }
-
-    const viewportBottom = this.previousViewportTop + height - 1;
-
-    if (cursor.row < this.previousViewportTop || cursor.row > viewportBottom) {
-      this.terminal.write("\x1b[?25l");
-      return;
-    }
-
-    const rowDelta = cursor.row - this.hardwareCursorRow;
-    let buffer = "";
-
-    if (rowDelta > 0) {
-      buffer += `\x1b[${rowDelta}B`;
-    } else if (rowDelta < 0) {
-      buffer += `\x1b[${-rowDelta}A`;
-    }
-
-    buffer += `\x1b[${Math.min(cursor.column, width - 1) + 1}G\x1b[?25h`;
-    this.terminal.write(buffer);
+    this.terminal.write(sequence);
     this.hardwareCursorRow = cursor.row;
   }
 
@@ -395,29 +383,31 @@ export class Tui extends Container {
     width: number,
     height: number,
   ): { buffer: string; row: number } {
-    if (!cursor) {
+    const sequence = this.formatHardwareCursorSequence(cursor, currentRow, width, height);
+    if (!sequence || !cursor) {
       return { buffer, row: currentRow };
+    }
+    // Keep the cursor hidden while repainting, then reveal it at its final
+    // position before releasing synchronized output.
+    return { buffer: `${buffer}${sequence}`, row: cursor.row };
+  }
+
+  private formatHardwareCursorSequence(
+    cursor: { row: number; column: number } | undefined,
+    currentRow: number,
+    width: number,
+    height: number,
+  ): string | undefined {
+    if (!cursor) {
+      return undefined;
     }
 
     const viewportBottom = this.previousViewportTop + height - 1;
-
     if (cursor.row < this.previousViewportTop || cursor.row > viewportBottom) {
-      return { buffer, row: currentRow };
+      return undefined;
     }
 
-    const rowDelta = cursor.row - currentRow;
-
-    if (rowDelta > 0) {
-      buffer += `\x1b[${rowDelta}B`;
-    } else if (rowDelta < 0) {
-      buffer += `\x1b[${-rowDelta}A`;
-    }
-
-    // Keep the cursor hidden while repainting, then reveal it at its final
-    // position before releasing synchronized output.
-    buffer += `\x1b[${Math.min(cursor.column, width - 1) + 1}G\x1b[?25h`;
-
-    return { buffer, row: cursor.row };
+    return `${moveToRow("", currentRow, cursor.row)}\x1b[${Math.min(cursor.column, width - 1) + 1}G\x1b[?25h`;
   }
 
   private syncAnimationTimer(needsAnimation: boolean, now: number): void {

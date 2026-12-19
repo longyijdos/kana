@@ -266,15 +266,14 @@ export class ToolInvoker {
       resolveInterruption(value);
     };
 
-    const runSignals = [
-      ...new Set([config.signal, groupSignal].filter((signal) => signal !== undefined)),
-    ];
+    const runSignal = combineAbortSignals(config.signal, groupSignal);
     const onRunAbort = (): void => interrupt({ reason: "run_aborted" });
-    for (const signal of runSignals) {
-      signal.addEventListener("abort", onRunAbort, { once: true });
-    }
-    if (runSignals.some((signal) => signal.aborted)) {
-      onRunAbort();
+    if (runSignal) {
+      if (runSignal.aborted) {
+        onRunAbort();
+      } else {
+        runSignal.addEventListener("abort", onRunAbort, { once: true });
+      }
     }
 
     let remainingDeadlineMs = deadlineMs;
@@ -353,9 +352,7 @@ export class ToolInvoker {
       interruption,
       dispose: () => {
         this.approvalWaitHandlers.delete(toolCall.id);
-        for (const signal of runSignals) {
-          signal.removeEventListener("abort", onRunAbort);
-        }
+        runSignal?.removeEventListener("abort", onRunAbort);
         clearTimeout(deadlineTimer);
       },
     };

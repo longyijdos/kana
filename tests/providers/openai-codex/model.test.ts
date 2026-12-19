@@ -3,6 +3,7 @@ import type { Logger } from "@/logging";
 import { OpenAICodexModel } from "../../../src/providers/openai-codex/model";
 import { createRecordingLogger, type RecordedLog } from "../../helpers/logging";
 import { messageIdentityForTest } from "../../helpers/messages";
+import { assistantMessageItem, completedTextEvents, responsesSse } from "../responses-sse";
 
 describe("OpenAI Codex model", () => {
   test("does not retry a ChatGPT plan limit and preserves HTTP diagnostic details", async () => {
@@ -37,9 +38,9 @@ describe("OpenAI Codex model", () => {
 
   test("reports a plan limit after streaming starts instead of accepting partial text", async () => {
     const model = createModel(async () =>
-      sseResponse(
+      responsesSse(
         [
-          assistantOutputItem(),
+          assistantMessageItem(),
           { type: "response.output_text.delta", output_index: 0, delta: "partial" },
           {
             type: "response.failed",
@@ -67,7 +68,7 @@ describe("OpenAI Codex model", () => {
     const model = createModel(async () => {
       attempts += 1;
       return attempts === 1
-        ? sseResponse(
+        ? responsesSse(
             [
               {
                 type: "response.failed",
@@ -81,7 +82,7 @@ describe("OpenAI Codex model", () => {
             ],
             { "retry-after": "0" },
           )
-        : sseResponse(completedTextEvents("hello"));
+        : responsesSse(completedTextEvents("hello"));
     }, 1);
     expect((await model.generate(createInput())).stopReason).toBe("stop");
     expect(attempts).toBe(2);
@@ -89,7 +90,7 @@ describe("OpenAI Codex model", () => {
 
   test("requires the public Responses terminal event", async () => {
     const model = createModel(async () =>
-      sseResponse([{ type: "response.done", response: { status: "completed", output: [] } }]),
+      responsesSse([{ type: "response.done", response: { status: "completed", output: [] } }]),
     );
     await expect(model.generate(createInput())).rejects.toThrow("terminal response event");
   });
@@ -116,7 +117,7 @@ describe("OpenAI Codex model", () => {
         expect(headers.get("session_id")).toBe(sessionId);
         expect(headers.get("x-client-request-id")).toBe(sessionId);
         requests.push(request);
-        return sseResponse(completedTextEvents("hello"));
+        return responsesSse(completedTextEvents("hello"));
       }) as typeof globalThis.fetch,
     };
     const model = new OpenAICodexModel(config);
@@ -169,37 +170,7 @@ describe("OpenAI Codex model", () => {
         if (authorizationHeaders.length === 1) {
           return new Response("", { status: 401 });
         }
-        return sseResponse([
-          {
-            type: "response.output_item.added",
-            output_index: 0,
-            item: { id: "message-1", type: "message", role: "assistant", content: [] },
-          },
-          {
-            type: "response.output_text.delta",
-            output_index: 0,
-            delta: "hello",
-          },
-          {
-            type: "response.output_item.done",
-            output_index: 0,
-            item: {
-              id: "message-1",
-              type: "message",
-              role: "assistant",
-              status: "completed",
-              content: [{ type: "output_text", text: "hello", annotations: [] }],
-            },
-          },
-          {
-            type: "response.completed",
-            response: {
-              status: "completed",
-              output: [],
-              usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-            },
-          },
-        ]);
+        return responsesSse(completedTextEvents("hello"));
       }) as typeof globalThis.fetch,
     });
 
@@ -226,9 +197,9 @@ describe("OpenAI Codex model", () => {
       stopReason: "stop",
       content: [{ type: "text", text: "hello" }],
       usage: {
-        promptTokens: 2,
-        completionTokens: 1,
-        totalTokens: 3,
+        promptTokens: 4,
+        completionTokens: 2,
+        totalTokens: 6,
       },
     });
     expect(logs.map((record) => record.event)).toEqual([
@@ -301,139 +272,6 @@ describe("OpenAI Codex model", () => {
     });
     expect(logs.at(-1)?.metadata?.error).toMatchObject({ message: "refresh endpoint unavailable" });
   });
-
-  test("retries a transient Responses overload before output starts", async () => {
-    let requestCount = 0;
-    const logs: RecordedLog[] = [];
-    const model = createModel(
-      async () => {
-        requestCount += 1;
-        return requestCount === 1
-          ? sseResponse([overloadEvent()], { "retry-after": "0" })
-          : sseResponse(completedTextEvents("hello"));
-      },
-      1,
-      createRecordingLogger(logs),
-    );
-
-    const message = await model.generate(createInput());
-
-    expect(requestCount).toBe(2);
-    expect(message).toMatchObject({
-      stopReason: "stop",
-      content: [{ type: "text", text: "hello" }],
-    });
-    expect(logs.map((record) => record.event)).toEqual([
-      "provider.request_started",
-      "provider.stream_recovery_started",
-      "provider.stream_recovery_ended",
-      "provider.request_completed",
-    ]);
-    expect(logs[1]?.metadata).toMatchObject({
-      provider: "openai-codex",
-      model: "gpt-5.6-luna",
-      protocol: "responses",
-      phase: "response_stream",
-      outcome: "retrying",
-      attempt: 1,
-      delayMs: 0,
-      errorCode: "PROVIDER_STREAM_TRANSIENT_ERROR",
-      error: expect.objectContaining({ name: "ResponsesStreamError" }),
-      eventType: "error",
-      providerCode: "server_error",
-    });
-  });
-
-  test("does not retry a transient stream error after assistant output starts", async () => {
-    let requestCount = 0;
-    const model = createModel(async () => {
-      requestCount += 1;
-      return requestCount === 1
-        ? sseResponse([assistantOutputItem(), overloadEvent()], { "retry-after": "0" })
-        : sseResponse(completedTextEvents("duplicate"));
-    });
-
-    await expect(model.generate(createInput())).rejects.toThrow(
-      "Our servers are currently overloaded. Please try again later.",
-    );
-    expect(requestCount).toBe(1);
-  });
-
-  test("does not retry a transient stream error after hosted search starts", async () => {
-    let requestCount = 0;
-    const model = createModel(async () => {
-      requestCount += 1;
-      return requestCount === 1
-        ? sseResponse([hostedSearchItem(), overloadEvent()], { "retry-after": "0" })
-        : sseResponse(completedTextEvents("duplicate"));
-    });
-
-    await expect(model.generate(createInput())).rejects.toThrow(
-      "Our servers are currently overloaded. Please try again later.",
-    );
-    expect(requestCount).toBe(1);
-  });
-
-  test("does not retry non-transient Responses stream errors", async () => {
-    let requestCount = 0;
-    const logs: RecordedLog[] = [];
-    const model = createModel(
-      async () => {
-        requestCount += 1;
-        return sseResponse([
-          {
-            type: "error",
-            error: {
-              code: "invalid_request_error",
-              message: "The request is invalid.",
-            },
-          },
-        ]);
-      },
-      1,
-      createRecordingLogger(logs),
-    );
-
-    await expect(model.generate(createInput())).rejects.toThrow("The request is invalid.");
-    expect(requestCount).toBe(1);
-    expect(logs.at(-1)).toMatchObject({
-      level: "error",
-      event: "provider.request_failed",
-      metadata: {
-        provider: "openai-codex",
-        model: "gpt-5.6-luna",
-        protocol: "responses",
-        phase: "response_stream",
-        outcome: "failed",
-        errorCode: "PROVIDER_STREAM_ERROR",
-        error: expect.objectContaining({
-          name: "ResponsesStreamError",
-          message: expect.stringContaining("The request is invalid."),
-        }),
-        eventType: "error",
-        providerCode: "invalid_request_error",
-      },
-    });
-  });
-
-  test("shares the retry budget between HTTP and stream failures", async () => {
-    let requestCount = 0;
-    const model = createModel(async () => {
-      requestCount += 1;
-      if (requestCount === 1) {
-        return new Response("temporarily unavailable", {
-          status: 503,
-          headers: { "retry-after": "0" },
-        });
-      }
-      return sseResponse([overloadEvent()], { "retry-after": "0" });
-    });
-
-    await expect(model.generate(createInput())).rejects.toThrow(
-      "Our servers are currently overloaded. Please try again later.",
-    );
-    expect(requestCount).toBe(2);
-  });
 });
 
 function createModel(
@@ -464,65 +302,4 @@ function createInput() {
     tools: [],
     parallelToolCalls: false,
   };
-}
-
-function overloadEvent(): Record<string, unknown> {
-  return {
-    type: "error",
-    error: {
-      type: "server_error",
-      message: "Our servers are currently overloaded. Please try again later.",
-    },
-  };
-}
-
-function assistantOutputItem(): Record<string, unknown> {
-  return {
-    type: "response.output_item.added",
-    output_index: 0,
-    item: { id: "message-1", type: "message", role: "assistant", content: [] },
-  };
-}
-
-function hostedSearchItem(): Record<string, unknown> {
-  return {
-    type: "response.output_item.added",
-    output_index: 0,
-    item: { id: "search-1", type: "web_search_call", status: "in_progress" },
-  };
-}
-
-function completedTextEvents(text: string): Record<string, unknown>[] {
-  return [
-    assistantOutputItem(),
-    { type: "response.output_text.delta", output_index: 0, delta: text },
-    {
-      type: "response.output_item.done",
-      output_index: 0,
-      item: {
-        id: "message-1",
-        type: "message",
-        role: "assistant",
-        status: "completed",
-        content: [{ type: "output_text", text, annotations: [] }],
-      },
-    },
-    {
-      type: "response.completed",
-      response: {
-        status: "completed",
-        output: [],
-        usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-      },
-    },
-  ];
-}
-
-function sseResponse(
-  events: Record<string, unknown>[],
-  extraHeaders: Record<string, string> = {},
-): Response {
-  return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
-    headers: { "content-type": "text/event-stream", ...extraHeaders },
-  });
 }

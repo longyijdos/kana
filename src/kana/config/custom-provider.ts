@@ -3,12 +3,13 @@ import path from "node:path";
 import { type Static, Type } from "typebox";
 import type { ModelMetadata, ModelReasoningMetadata } from "@/core";
 import {
+  OPENAI_COMPATIBLE_MANAGED_ASSISTANT_FIELDS,
   OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS,
   OPENAI_RESPONSES_MANAGED_REQUEST_FIELDS,
 } from "@/providers";
-import { formatError, parseWithSchema, positiveInteger, strictObject } from "@/utils";
-import { isKanaCustomModelProvider, type KanaCustomModelProvider } from "./config/contracts";
-import { getKanaConfigPaths } from "./path";
+import { errorCode, formatError, parseWithSchema, positiveInteger, strictObject } from "@/utils";
+import { getKanaConfigPaths } from "../path";
+import { isKanaCustomModelProvider, type KanaCustomModelProvider } from "./contracts";
 
 export type KanaCustomProviderModel = {
   name: string;
@@ -106,7 +107,7 @@ export function loadKanaCustomProviderSnapshot(
       }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+    if (errorCode(error) !== "ENOENT") {
       const directoryError = new Error(
         `Could not read Custom providers at ${directory}: ${formatError(error)}`,
         {
@@ -254,7 +255,7 @@ function parseCustomModel(
     throw new Error(`${path}.assistant_replay_fields requires protocol "chat-completions".`);
   }
   const managedField = model.assistant_replay_fields?.find((field) =>
-    ["role", "content", "tool_calls"].includes(field),
+    OPENAI_COMPATIBLE_MANAGED_ASSISTANT_FIELDS.has(field),
   );
   if (managedField !== undefined) {
     throw new Error(

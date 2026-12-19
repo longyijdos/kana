@@ -1,7 +1,6 @@
 import { createNoopLogger, type Logger } from "@/logging";
 import { formatError, SerialTaskQueue } from "@/utils";
-import type { KanaConfig } from "../config";
-import type { KanaCustomProviderSnapshot } from "../custom-provider";
+import type { KanaConfig, KanaCustomProviderSnapshot } from "../config";
 import {
   type MemoryConsolidationResult,
   runIncrementalMemoryConsolidation,

@@ -184,6 +184,22 @@ describe("Kana skill sync", () => {
     expect(existsSync(path.join(targetSkill, "node_modules"))).toBe(false);
   });
 
+  test("does not copy .git when syncing a single-skill repository", () => {
+    const env = createTempEnv();
+    const repoPath = path.join(env.KANA_HOME, "skills", "kana-skills");
+    writeFile(
+      path.join(repoPath, "SKILL.md"),
+      ["---", "name: kana-skills", "description: Root skill.", "---", "", "# root", ""].join("\n"),
+    );
+    initGitRepository(env);
+    const targetSkill = path.join(env.HOME, ".codex", "skills", "kana-skills");
+
+    syncKanaSkills(env, { targetAgent: "codex" });
+
+    expect(readFileSync(path.join(targetSkill, "SKILL.md"), "utf8")).toContain("Root skill.");
+    expect(existsSync(path.join(targetSkill, ".git"))).toBe(false);
+  });
+
   test("copies to a custom target directory", () => {
     const env = createTempEnv();
     const targetDir = path.join(env.HOME, "other-agent", "skills");

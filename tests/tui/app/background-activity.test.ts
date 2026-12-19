@@ -4,6 +4,7 @@ import type { KanaSubagentClient, KanaSubagentSummary } from "@/kana";
 import { KanaTuiApp } from "../../../src/tui/app/app";
 import type { Editor } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
+import { waitFor } from "../../helpers/async-control";
 import {
   type BackgroundClientStub,
   createBackgroundClient,
@@ -81,15 +82,4 @@ function createSessionClients(): SessionClients {
     subagents: createBackgroundClient<KanaSubagentSummary>(),
     jobs: createBackgroundClient<BackgroundJobSummary>(),
   };
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await Promise.resolve();
-  }
-
-  throw new Error("Condition was not met.");
 }

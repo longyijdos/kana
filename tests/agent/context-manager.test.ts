@@ -7,7 +7,6 @@ import {
   createModelCompactPolicy,
 } from "@/agent";
 import {
-  AssistantEventStream,
   type AssistantMessage,
   ContextWindowExceededError,
   type Message,
@@ -20,6 +19,7 @@ import { estimateContextTokens, estimateTextTokens } from "../../src/agent/token
 import type { Tool } from "../../src/tools/tool";
 import { runTestLoop } from "../helpers/agent-loop";
 import { messageIdentityForTest } from "../helpers/messages";
+import { emitStreamError, emitTextMessage, TestModel } from "../helpers/test-model";
 
 const MODEL_METADATA: ModelMetadata = {
   provider: "test",
@@ -53,6 +53,20 @@ describe("ContextManager budgets and checkpoints", () => {
     });
 
     expect(manager.maxSummaryTokens).toBe(37);
+  });
+
+  test("preserves exact token budgets across repeated forks", () => {
+    const manager = new ContextManager({
+      contextLimit: 807,
+      maxOutputTokens: 500,
+    });
+    const firstFork = manager.fork();
+    const secondFork = firstFork.fork();
+
+    expect(secondFork.promptBudget).toBe(manager.promptBudget);
+    expect(secondFork.triggerTokens).toBe(manager.triggerTokens);
+    expect(secondFork.targetTokens).toBe(manager.targetTokens);
+    expect(secondFork.maxSummaryTokens).toBe(manager.maxSummaryTokens);
   });
 
   test("uses the Agent output ceiling for compaction generation", async () => {
@@ -1322,55 +1336,14 @@ describe("context-limit recovery", () => {
   });
 });
 
-class ContextLimitThenTextModel implements Model {
-  readonly metadata = MODEL_METADATA;
-  readonly contexts: ModelContext[] = [];
-
-  stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push(structuredClone(context));
-    const stream = new AssistantEventStream();
-    const attempt = this.contexts.length;
-
-    queueMicrotask(() => {
+class ContextLimitThenTextModel extends TestModel {
+  constructor() {
+    super((stream, _context, attempt) => {
       if (attempt === 1) {
-        stream.error({
-          type: "error",
-          reason: "error",
-          error: new ContextWindowExceededError(),
-          snapshot: {
-            ...messageIdentityForTest("assistant"),
-            role: "assistant",
-            content: [],
-          },
-        });
+        emitStreamError(stream, "error", new ContextWindowExceededError());
         return;
       }
-
-      const message: AssistantMessage = {
-        ...messageIdentityForTest("assistant"),
-        role: "assistant",
-        content: [{ type: "text", text: "Recovered response" }],
-      };
-      stream.push({
-        type: "start",
-        snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-      });
-      stream.push({
-        type: "text_start",
-        contentIndex: 0,
-        snapshot: structuredClone(message),
-      });
-      stream.end({
-        type: "done",
-        reason: "stop",
-        message,
-      });
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+      emitTextMessage(stream, "Recovered response");
+    }, MODEL_METADATA);
   }
 }

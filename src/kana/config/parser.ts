@@ -2,7 +2,6 @@ import { type TObject, type TSchema, Type } from "typebox";
 import { LOG_LEVELS } from "@/logging";
 import { DEFAULT_TIMEOUT_MS, SHELL_MAX_TIMEOUT_LIMIT_MS } from "@/tools";
 import { isRecord, parseWithSchema } from "@/utils";
-import { KANA_CONFIGURABLE_BUILT_IN_TOOL_NAMES } from "../tools/names";
 import {
   KANA_BUILT_IN_MODEL_PROVIDERS,
   KANA_CUSTOM_MODEL_PROVIDER_PATTERN,
@@ -13,6 +12,7 @@ import {
   type KanaConfigDraft,
 } from "./contracts";
 import { DEFAULT_KANA_CONFIG } from "./defaults";
+import { KANA_CONFIGURABLE_BUILT_IN_TOOL_NAMES } from "./tool-names";
 
 // config.toml uses snake_case keys for the camelCase fields of KanaConfig.
 // Every field is optional; missing ones keep DEFAULT_KANA_CONFIG values.

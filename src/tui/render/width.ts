@@ -1,6 +1,7 @@
 import stringWidth from "string-width";
 import { stripCursorMarker } from "../runtime/cursor";
 import { type HighlightedLineToken, RESET } from "./ansi";
+import { type GraphemeSegment, iterGraphemeSegments } from "./graphemes";
 import { CLOSE_TERMINAL_HYPERLINK, terminalHyperlinkState } from "./hyperlink";
 import { isLineBreak, splitLines } from "./lines";
 
@@ -55,7 +56,7 @@ export function truncateToWidth(value: string, width: number, suffix = "…"): s
 
   // Iterate graphemes lazily so truncating a huge single line stays O(width)
   // instead of re-segmenting the remaining string on every step.
-  const graphemeIterator = graphemeSegments(value);
+  const graphemeIterator = iterGraphemeSegments(value);
 
   while (index < value.length) {
     const ansi = readAnsi(value, index);
@@ -115,7 +116,7 @@ export function wrapAnsiText(value: string, width: number): string[] {
   };
 
   const appendText = (text: string) => {
-    for (const { segment } of graphemeSegments(text)) {
+    for (const { segment } of iterGraphemeSegments(text)) {
       if (isLineBreak(segment)) {
         finishLine();
         continue;
@@ -163,7 +164,7 @@ export function wrapPlainText(value: string, width: number): string[] {
     let line = "";
     let lineWidth = 0;
 
-    for (const { segment } of graphemeSegments(rawLine)) {
+    for (const { segment } of iterGraphemeSegments(rawLine)) {
       const segmentWidth = visibleWidth(segment);
 
       if (line && lineWidth + segmentWidth > columns) {
@@ -195,7 +196,7 @@ export function wrapHighlightedLine(
   let lineWidth = 0;
 
   for (const token of tokens) {
-    for (const { segment } of graphemeSegments(token.text.replace(/\t/g, "   "))) {
+    for (const { segment } of iterGraphemeSegments(token.text.replace(/\t/g, "   "))) {
       const segmentWidth = visibleWidth(segment);
 
       if (line.length > 0 && lineWidth + segmentWidth > columns) {
@@ -215,38 +216,9 @@ export function wrapHighlightedLine(
   return lines;
 }
 
-function graphemeSegments(value: string): IterableIterator<{ segment: string; index: number }> {
-  const Segmenter = (
-    Intl as typeof Intl & {
-      Segmenter?: new (
-        locale: string,
-        options: { granularity: "grapheme" },
-      ) => {
-        segment(value: string): Iterable<{ segment: string; index: number }>;
-      };
-    }
-  ).Segmenter;
-
-  if (!Segmenter) {
-    return codePointSegments(value);
-  }
-
-  return new Segmenter("en", { granularity: "grapheme" }).segment(value)[Symbol.iterator]();
-}
-
-/** Fallback without Intl.Segmenter: iterate code points instead of grapheme clusters. */
-function* codePointSegments(value: string): IterableIterator<{ segment: string; index: number }> {
-  let index = 0;
-
-  for (const segment of value) {
-    yield { segment, index };
-    index += segment.length;
-  }
-}
-
 /** Consumes the iterator up to the grapheme at or after `index`. */
 function nextGraphemeAt(
-  iterator: IterableIterator<{ segment: string; index: number }>,
+  iterator: IterableIterator<GraphemeSegment>,
   index: number,
 ): string | undefined {
   for (;;) {

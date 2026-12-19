@@ -1,7 +1,7 @@
 import type { AgentConfig } from "@/agent";
 import type { LogLevel } from "@/logging";
 import type { OpenAICodexReasoningSummary } from "@/providers";
-import type { KanaConfigurableBuiltInToolName } from "../tools/names";
+import type { KanaConfigurableBuiltInToolName } from "./tool-names";
 
 export const KANA_BUILT_IN_MODEL_PROVIDERS = ["deepseek", "openai-codex"] as const;
 export const KANA_CUSTOM_MODEL_PROVIDER_PATTERN = "^custom:[a-z0-9][a-z0-9_-]{0,63}$";
@@ -126,9 +126,10 @@ export type KanaTuiConfig = {
 };
 
 export const KANA_TUI_THEME_NAME_PATTERN = "^[a-z0-9][a-z0-9_-]{0,63}$";
+const KANA_TUI_THEME_NAME_REGEX = new RegExp(KANA_TUI_THEME_NAME_PATTERN);
 
 export function isKanaTuiThemeName(value: string): boolean {
-  return new RegExp(KANA_TUI_THEME_NAME_PATTERN).test(value);
+  return KANA_TUI_THEME_NAME_REGEX.test(value);
 }
 
 type KanaMemoryConfig = {

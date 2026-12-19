@@ -2,147 +2,39 @@ import type { ModelMetadata } from "@/core";
 
 export type OpenAICodexModelMetadata = ModelMetadata;
 
+const CODEX_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+function defineCodexModel<const TModel extends string>(
+  model: TModel,
+  defaultEffort: "low" | "medium",
+) {
+  return {
+    provider: "openai-codex",
+    model,
+    protocol: "responses",
+    contextWindow: 872_000,
+    maxOutputTokens: 128_000,
+    supportsParallelToolCalls: true,
+    supportsHostedWebSearch: true,
+    supportsImageInput: true,
+    reasoning: {
+      efforts: CODEX_REASONING_EFFORTS,
+      defaultEffort,
+    },
+  } as const satisfies OpenAICodexModelMetadata;
+}
+
 export const OPENAI_CODEX_MODELS = {
-  "gpt-6.2-sol": {
-    provider: "openai-codex",
-    model: "gpt-6.2-sol",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "low",
-    },
-  },
-  "gpt-6.2-astra": {
-    provider: "openai-codex",
-    model: "gpt-6.2-astra",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "low",
-    },
-  },
-  "gpt-6.1-terra": {
-    provider: "openai-codex",
-    model: "gpt-6.1-terra",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "low",
-    },
-  },
-  "gpt-6.1-sol": {
-    provider: "openai-codex",
-    model: "gpt-6.1-sol",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "low",
-    },
-  },
-  "gpt-6-astra": {
-    provider: "openai-codex",
-    model: "gpt-6-astra",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "low",
-    },
-  },
-  "gpt-6-sol": {
-    provider: "openai-codex",
-    model: "gpt-6-sol",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "medium",
-    },
-  },
-  "gpt-6-luna": {
-    provider: "openai-codex",
-    model: "gpt-6-luna",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "medium",
-    },
-  },
-  "gpt-5.6-sol": {
-    provider: "openai-codex",
-    model: "gpt-5.6-sol",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "low",
-    },
-  },
-  "gpt-5.6-terra": {
-    provider: "openai-codex",
-    model: "gpt-5.6-terra",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "medium",
-    },
-  },
-  "gpt-5.6-luna": {
-    provider: "openai-codex",
-    model: "gpt-5.6-luna",
-    protocol: "responses",
-    contextWindow: 872_000,
-    maxOutputTokens: 128_000,
-    supportsParallelToolCalls: true,
-    supportsHostedWebSearch: true,
-    supportsImageInput: true,
-    reasoning: {
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "medium",
-    },
-  },
+  "gpt-6.2-sol": defineCodexModel("gpt-6.2-sol", "low"),
+  "gpt-6.2-astra": defineCodexModel("gpt-6.2-astra", "low"),
+  "gpt-6.1-terra": defineCodexModel("gpt-6.1-terra", "low"),
+  "gpt-6.1-sol": defineCodexModel("gpt-6.1-sol", "low"),
+  "gpt-6-astra": defineCodexModel("gpt-6-astra", "low"),
+  "gpt-6-sol": defineCodexModel("gpt-6-sol", "medium"),
+  "gpt-6-luna": defineCodexModel("gpt-6-luna", "medium"),
+  "gpt-5.6-sol": defineCodexModel("gpt-5.6-sol", "low"),
+  "gpt-5.6-terra": defineCodexModel("gpt-5.6-terra", "medium"),
+  "gpt-5.6-luna": defineCodexModel("gpt-5.6-luna", "medium"),
 } as const satisfies Record<string, OpenAICodexModelMetadata>;
 
 export function getOpenAICodexModelMetadata(model: string): OpenAICodexModelMetadata {

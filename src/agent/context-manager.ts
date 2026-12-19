@@ -14,6 +14,7 @@ import { isRuntimeContextMessage, resolveRuntimeContextMessages } from "./prompt
 import {
   estimateContextTokens,
   estimateMessagesTokens,
+  estimateMessageTokens,
   estimateTextTokens,
 } from "./token-estimate";
 
@@ -112,6 +113,8 @@ export class ContextManager {
   readonly maxToolContentTokens: number;
   readonly maxToolContentBytes: number;
 
+  private readonly compactAtRatio: number;
+  private readonly targetRatio: number;
   private readonly compactPolicy?: CompactPolicy;
   private readonly logger: Logger;
   private checkpointData?: ContextCheckpoint;
@@ -132,6 +135,8 @@ export class ContextManager {
 
     this.contextLimit = config.contextLimit;
     this.maxOutputTokens = config.maxOutputTokens;
+    this.compactAtRatio = compactAtRatio;
+    this.targetRatio = targetRatio;
     this.safetyReserve = safetyReserve;
     this.promptBudget = promptBudget;
     this.triggerTokens = Math.floor(promptBudget * compactAtRatio);
@@ -152,10 +157,10 @@ export class ContextManager {
   }
 
   get checkpoint(): ContextCheckpoint | undefined {
-    return this.checkpointData === undefined ? undefined : this.checkpointData;
+    return this.checkpointData;
   }
 
-  get compactions(): ContextCheckpoint[] {
+  get compactions(): readonly ContextCheckpoint[] {
     return this.compactionData;
   }
 
@@ -166,12 +171,11 @@ export class ContextManager {
       maxToolContentTokens: this.maxToolContentTokens,
       compactPolicy: this.compactPolicy,
       checkpoint: this.checkpointData,
-      compactAtRatio: this.triggerTokens / this.promptBudget,
-      targetRatio: this.targetTokens / this.promptBudget,
+      compactAtRatio: this.compactAtRatio,
+      targetRatio: this.targetRatio,
       logger: this.logger,
     });
-    manager.usageMeasurement =
-      this.usageMeasurement === undefined ? undefined : { ...this.usageMeasurement };
+    manager.usageMeasurement = this.usageMeasurement;
     return manager;
   }
 
@@ -183,8 +187,7 @@ export class ContextManager {
       throw new Error("Cannot adopt context state from a manager with a different budget.");
     }
     this.checkpointData = manager.checkpoint;
-    this.usageMeasurement =
-      manager.usageMeasurement === undefined ? undefined : { ...manager.usageMeasurement };
+    this.usageMeasurement = manager.usageMeasurement;
   }
 
   reset(): void {
@@ -225,7 +228,6 @@ export class ContextManager {
     // prompt must reserve. The safety reserve absorbs estimation drift; the
     // remaining verified capacity becomes this request's completion limit.
     const maxOutputTokens = Math.min(this.maxOutputTokens, this.promptBudget - estimatedTokens);
-    prepared.maxOutputTokens = maxOutputTokens;
     if (maxOutputTokens < this.maxOutputTokens) {
       this.logger.debug("context.output_limit_adjusted", {
         configuredMaxOutputTokens: this.maxOutputTokens,
@@ -235,7 +237,7 @@ export class ContextManager {
     }
 
     return {
-      context: prepared,
+      context: { ...prepared, maxOutputTokens },
       estimatedTokens,
       compaction,
     };
@@ -375,13 +377,12 @@ export class ContextManager {
         createdAt: new Date().toISOString(),
       };
       // The estimate projects the context through the new checkpoint itself.
-      this.checkpointData = draft;
-      this.usageMeasurement = undefined;
       const checkpoint: ContextCheckpoint = {
         ...draft,
-        estimatedAfterTokens: estimateContextTokens(this.createModelContext(context)),
+        estimatedAfterTokens: estimateContextTokens(this.createModelContext(context, draft)),
       };
       this.checkpointData = checkpoint;
+      this.usageMeasurement = undefined;
 
       if (checkpoint.estimatedAfterTokens >= this.promptBudget) {
         throw new Error(
@@ -417,11 +418,14 @@ export class ContextManager {
     }
   }
 
-  private createModelContext(context: ModelContext): ModelContext {
-    const coveredMessageCount = this.checkpointData?.coveredMessageCount ?? 0;
+  private createModelContext(
+    context: ModelContext,
+    checkpoint: ContextCheckpoint | undefined = this.checkpointData,
+  ): ModelContext {
+    const coveredMessageCount = checkpoint?.coveredMessageCount ?? 0;
     const messages = context.messages.slice(coveredMessageCount);
 
-    if (this.checkpointData) {
+    if (checkpoint) {
       // Runtime snapshots are authoritative state rather than conversation to
       // summarize. Re-project the state at the boundary, then retain every
       // later transition so the latest message for each source remains current.
@@ -431,7 +435,7 @@ export class ContextManager {
       ).map(({ message }) => message);
       messages.unshift(
         createUserMessage({
-          content: formatSummaryForModel(this.checkpointData.summary),
+          content: formatSummaryForModel(checkpoint.summary),
           provenance: { kind: "context_summary" },
         }),
         ...coveredRuntimeContext,
@@ -466,28 +470,31 @@ export class ContextManager {
 
   private selectCoveredMessageCount(context: ModelContext): number {
     const previousCoveredCount = this.checkpointData?.coveredMessageCount ?? 0;
+    const messages = context.messages;
     let lastValidBoundary = previousCoveredCount;
+    const summaryTokens = estimateMessageTokens(
+      createUserMessage({
+        content: formatSummaryForModel("x".repeat(this.maxSummaryTokens * 3)),
+        provenance: { kind: "context_summary" },
+      }),
+    );
+    const suffixTokens = new Array<number>(messages.length + 1).fill(0);
+    for (let index = messages.length - 1; index >= previousCoveredCount; index -= 1) {
+      const message = messages[index]!;
+      suffixTokens[index] =
+        suffixTokens[index + 1]! +
+        (isRuntimeContextMessage(message) ? 0 : estimateMessageTokens(message));
+    }
 
     // Only complete assistant turns or complete tool-call/result groups can
     // move behind the checkpoint. This keeps provider message pairing valid.
-    for (
-      let boundary = previousCoveredCount + 1;
-      boundary <= context.messages.length;
-      boundary += 1
-    ) {
-      if (!isCompleteTurnBoundary(context.messages, boundary)) {
+    for (let boundary = previousCoveredCount + 1; boundary <= messages.length; boundary += 1) {
+      if (!isCompleteTurnBoundary(messages, boundary)) {
         continue;
       }
       lastValidBoundary = boundary;
 
-      const tailMessages: Message[] = [
-        createUserMessage({
-          content: formatSummaryForModel("x".repeat(this.maxSummaryTokens * 3)),
-          provenance: { kind: "context_summary" },
-        }),
-        ...context.messages.slice(boundary).filter((message) => !isRuntimeContextMessage(message)),
-      ];
-      if (estimateMessagesTokens(tailMessages) <= this.targetTokens) {
+      if (summaryTokens + suffixTokens[boundary]! <= this.targetTokens) {
         return boundary;
       }
     }

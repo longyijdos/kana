@@ -36,15 +36,14 @@ export async function startServer(options: StartServerOptions = {}): Promise<voi
   process.once("SIGTERM", onSignal);
 
   try {
+    host.getLogger().info("server.starting", { port });
+    const mcp = await host.startMcp();
+    if (stopping) return;
     runtime = host.createRuntime({
       backgroundJobCompletionRuns: true,
       subagentCompletionRuns: true,
       scheduledRuns: true,
     });
-    host.getLogger().info("server.starting", { port });
-    const mcp = await host.startMcp();
-    if (stopping) return;
-    runtime.reconfigure();
     for (const diagnostic of mcp.diagnostics) {
       if (diagnostic.status !== "ready") {
         console.error(`MCP server ${diagnostic.id}: ${diagnostic.status}`);

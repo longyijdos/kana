@@ -1,7 +1,7 @@
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from "@/agent";
 import { DEFAULT_RUN_CODE_DEADLINE_MS, DEFAULT_SHELL_MAX_TIMEOUT_MS } from "@/tools";
-import { KANA_CONFIGURABLE_BUILT_IN_TOOL_NAMES } from "../tools/names";
 import type { KanaConfig } from "./contracts";
+import { KANA_CONFIGURABLE_BUILT_IN_TOOL_NAMES } from "./tool-names";
 
 // Tools that own a longer runtime, such as shell, declare their own
 // execution.deadlineMs, so this only bounds tools without one.

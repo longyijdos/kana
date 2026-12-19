@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 
-import { strictObject, type Tool } from "@/tools";
+import type { Tool } from "@/tools";
+import { strictObject } from "@/utils";
 import type { KanaUserTaskManager } from "../user-tasks";
 
 export const delegateUserTaskParameters = strictObject({

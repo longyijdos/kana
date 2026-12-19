@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { KanaGoalController } from "../../../src/kana/conversation/goal-controller";
+import { KanaGoalController } from "../../../src/kana/goal-controller";
 
 describe("KanaGoalController", () => {
   test("admits bounded continuations and closes at the configured limit", () => {

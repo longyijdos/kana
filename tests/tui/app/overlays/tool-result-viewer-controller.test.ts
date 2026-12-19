@@ -10,6 +10,7 @@ import {
 } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
 import type { Component, Tui } from "../../../../src/tui/runtime";
+import { createTuiStub } from "../app-fixture";
 
 class LinesComponent implements Component {
   constructor(private readonly lines: string[]) {}
@@ -317,17 +318,4 @@ function completedBlock(name: string, args: unknown, result: unknown): ToolCallB
 
 function longOutput(prefix: string, count = 10): string {
   return Array.from({ length: count }, (_, index) => `${prefix} line ${index + 1}`).join("\n");
-}
-
-function createTuiStub(): Tui & { getFocusedComponent: () => Component | undefined } {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-    getFocusedComponent: () => focusedComponent,
-  } as unknown as Tui & { getFocusedComponent: () => Component | undefined };
 }

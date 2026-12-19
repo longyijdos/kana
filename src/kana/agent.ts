@@ -25,12 +25,15 @@ import {
   type Tool,
 } from "@/tools";
 import { createKanaToolResultArtifactPolicy, type KanaSessionArtifactStore } from "./artifacts";
-import type { KanaAgentConfig, KanaProviderConfig } from "./config";
-import type { KanaGoalSnapshot, KanaGoalUpdate } from "./conversation/goal-controller";
-import type { WakeScheduler } from "./conversation/wake-scheduler";
-import type { KanaCustomProviderSnapshot } from "./custom-provider";
+import {
+  KANA_WORKSPACE_TOOL_NAMES,
+  type KanaAgentConfig,
+  type KanaCustomProviderSnapshot,
+  type KanaProviderConfig,
+} from "./config";
+import type { KanaGoalSnapshot, KanaGoalUpdate } from "./goal-controller";
 import type { KanaMemoryEntry } from "./memory";
-import { createKanaAgentModelRuntime } from "./model";
+import { createKanaAgentModelRuntime, resolveKanaModelMetadata } from "./model";
 import { buildKanaPromptAssembly } from "./prompt";
 import type { KanaSkill } from "./skills/types";
 import type {
@@ -54,10 +57,10 @@ import {
   createUpdateGoalTool,
   createWaitSubagentTool,
 } from "./tools";
-import { KANA_WORKSPACE_TOOL_NAMES } from "./tools/names";
 import type { KanaUserTaskManager } from "./user-tasks";
+import type { WakeScheduler } from "./wake-scheduler";
 
-export { KANA_BUILT_IN_TOOL_NAMES } from "./tools/names";
+export { KANA_BUILT_IN_TOOL_NAMES } from "./config";
 
 export type KanaAgentOptions = Pick<
   AgentConfig,
@@ -180,27 +183,11 @@ export function createKanaAgent(
       if (!profile.model) return runtime.imageInput;
       const cached = subagentImageInput.get(profile.digest);
       if (cached !== undefined) return cached;
-      let supported = false;
-      try {
-        supported = createKanaAgentModelRuntime(
-          {
-            ...config,
-            model: {
-              provider: profile.model.provider,
-              name: profile.model.name,
-              reasoningEffort: profile.model.reasoningEffort,
-            },
-          },
-          dependencies.providers,
-          {
-            env: options.env,
-            logger: options.logger,
-            customProviderSnapshot: options.customProviderSnapshot,
-          },
-        ).imageInput;
-      } catch {
-        supported = false;
-      }
+      const metadata = resolveKanaModelMetadata(profile.model.provider, profile.model.name, {
+        env: options.env,
+        customProviderSnapshot: options.customProviderSnapshot,
+      });
+      const supported = config.imageInput && metadata?.supportsImageInput === true;
       subagentImageInput.set(profile.digest, supported);
       return supported;
     };

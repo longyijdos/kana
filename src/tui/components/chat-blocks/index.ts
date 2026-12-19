@@ -8,7 +8,6 @@ export { ToolCallBlock } from "./tool-call-block";
 export {
   appendToolGroupItem,
   collectTranscriptToolBlocks,
-  findAppendableToolGroup,
   ToolGroupBlock,
 } from "./tool-group-block";
 export { Transcript } from "./transcript";

@@ -4,7 +4,8 @@ import { BottomAreaController } from "../../../../src/tui/app/bottom-area-contro
 import { McpServerManagerController } from "../../../../src/tui/app/overlays/mcp-server-manager-controller";
 import { Editor, TextBlock, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
-import type { Component, Tui } from "../../../../src/tui/runtime";
+import { waitFor } from "../../../helpers/async-control";
+import { createTuiStub } from "../app-fixture";
 
 describe("MCP server manager controller", () => {
   test("saves and reloads once when an edited draft closes", () => {
@@ -177,26 +178,4 @@ function createHarness(save?: (serverIds: string[]) => void) {
   });
 
   return { controller, editor, transcript, layout, tui, saved, closed };
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error("Timed out waiting for MCP OAuth controller state.");
 }

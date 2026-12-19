@@ -229,14 +229,8 @@ export function cleanupOrphanedKanaSessionArtifacts(options: {
   let artifactEntries: Dirent[];
 
   try {
-    const artifactRootStats = lstatSync(path.dirname(artifactDirectory));
-    if (!artifactRootStats.isDirectory() || artifactRootStats.isSymbolicLink()) {
-      throw new Error("Artifact root is not a managed directory.");
-    }
-    const artifactStats = lstatSync(artifactDirectory);
-    if (!artifactStats.isDirectory() || artifactStats.isSymbolicLink()) {
-      throw new Error("Workspace artifact path is not a managed directory.");
-    }
+    assertManagedDirectory(path.dirname(artifactDirectory), "Artifact root");
+    assertManagedDirectory(artifactDirectory, "Workspace artifact path");
     sessionFilePaths = listJournalPaths(sessionDirectory);
     artifactEntries = readdirSync(artifactDirectory, { withFileTypes: true });
   } catch (error) {
@@ -360,10 +354,7 @@ function validateSourceArtifacts(
   artifacts: ReadonlyMap<string, ToolResultArtifact>,
   sourceDirectory: string,
 ): void {
-  const directoryStats = lstatSync(sourceDirectory);
-  if (!directoryStats.isDirectory() || directoryStats.isSymbolicLink()) {
-    throw new Error("Source session artifact path is not a private directory.");
-  }
+  assertManagedDirectory(sourceDirectory, "Source session artifact path", "private");
   chmodSync(sourceDirectory, 0o700);
 
   for (const artifact of artifacts.values()) {
@@ -414,17 +405,18 @@ function rewriteArtifactLocators(
 
 function ensurePrivateDirectorySync(directory: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stats = lstatSync(directory);
-  if (!stats.isDirectory() || stats.isSymbolicLink()) {
-    throw new Error(`Artifact storage path is not a private directory: ${directory}`);
-  }
+  assertManagedDirectory(directory, `Artifact storage path ${directory}`, "private");
   chmodSync(directory, 0o700);
 }
 
-function assertManagedDirectory(directory: string, name: string): void {
+function assertManagedDirectory(
+  directory: string,
+  name: string,
+  kind: "managed" | "private" = "managed",
+): void {
   const stats = lstatSync(directory);
   if (!stats.isDirectory() || stats.isSymbolicLink()) {
-    throw new Error(`${name} is not a managed directory.`);
+    throw new Error(`${name} is not a ${kind} directory.`);
   }
 }
 
@@ -433,10 +425,7 @@ function removeArtifactDirectory(directory: string): KanaArtifactCleanupResult {
     return { removedDirectoryCount: 0, removedFileCount: 0, failures: [] };
   }
   try {
-    const stats = lstatSync(directory);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
-      throw new Error("Artifact cleanup target is not a managed directory.");
-    }
+    assertManagedDirectory(directory, "Artifact cleanup target");
     rmSync(directory, { recursive: true, force: true });
     return { removedDirectoryCount: 1, removedFileCount: 0, failures: [] };
   } catch (error) {
@@ -455,10 +444,7 @@ function cleanupUnreferencedArtifactFiles(
   result: KanaArtifactCleanupResult,
 ): void {
   try {
-    const directoryStats = lstatSync(directory);
-    if (!directoryStats.isDirectory() || directoryStats.isSymbolicLink()) {
-      throw new Error("Session artifact path is not a managed directory.");
-    }
+    assertManagedDirectory(directory, "Session artifact path");
     const journal = readFileSync(journalPath, "utf8");
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!entry.isFile()) {

@@ -7,7 +7,7 @@ import {
   isBuiltInToolName,
   sanitizeToolOutput,
 } from "./detail";
-import { formatToolOutput } from "./format";
+import { formatFullToolOutput } from "./format";
 import { getArrayProperty } from "./properties";
 import { buildRunCodeResultSections, isRunCodeResult } from "./renderers/run-code";
 import type { ToolState } from "./types";
@@ -67,7 +67,7 @@ export function formatToolInspector(
   }
 
   // Full output rows already soft-wrap to the viewer content width.
-  const output = formatToolOutput(toolCall, result, isError, "full", width);
+  const output = formatFullToolOutput(toolCall, result, isError, width);
 
   if (output.length > 0) {
     if (lines.length > 0) {

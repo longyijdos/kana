@@ -1,12 +1,13 @@
 import type { ModelReasoningMetadata } from "@/core";
 import { DEEPSEEK_MODELS, OPENAI_CODEX_MODELS } from "@/providers";
-import type { KanaConfig, KanaModelProvider } from "./config";
-import { KANA_BUILT_IN_MODEL_PROVIDERS, type KanaCustomModelProvider } from "./config/contracts";
 import {
   getKanaCustomProviderEntry,
+  type KanaConfig,
   type KanaCustomProviderSnapshot,
+  type KanaModelProvider,
   loadKanaCustomProviderSnapshot,
-} from "./custom-provider";
+} from "./config";
+import { KANA_BUILT_IN_MODEL_PROVIDERS, type KanaCustomModelProvider } from "./config/contracts";
 
 type KanaManagedModel = {
   name: string;

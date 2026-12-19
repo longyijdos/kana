@@ -8,11 +8,12 @@ import type {
 import type { Message, MessageId, UserMessage } from "@/core";
 import type { BackgroundJobClient } from "@/jobs";
 import { createNoopLogger, type Logger } from "@/logging";
+import type { KanaGoalSnapshot, KanaGoalUpdate } from "../goal-controller";
 import type { KanaSessionMetadata, KanaSessionTimelineEntry } from "../session";
 import type { KanaSubagentClient } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
 import type { KanaUserTaskManager } from "../user-tasks";
-import type { KanaGoalSnapshot, KanaGoalUpdate } from "./goal-controller";
+import { createWakeScheduler, type WakeEvent, type WakeScheduler } from "../wake-scheduler";
 import {
   ConversationInputCoordinator,
   type ConversationInputDisposition,
@@ -22,7 +23,6 @@ import {
   type ConversationInputRunSource,
   type ConversationScheduledInputCancellation,
 } from "./input-coordinator";
-import { createWakeScheduler, type WakeEvent, type WakeScheduler } from "./wake-scheduler";
 
 export type {
   ConversationInputDisposition,
@@ -122,7 +122,12 @@ export type ConversationRuntimeOptions<TConfiguration> = {
     messages: readonly Message[],
     contextCheckpoint: ContextCheckpoint | undefined,
     prompt: string,
-  ) => { id: string; todoState?: readonly KanaTodoItem[] };
+  ) => {
+    id: string;
+    messages?: readonly Message[];
+    contextCheckpoint?: ContextCheckpoint;
+    todoState?: readonly KanaTodoItem[];
+  };
   loadSession: (sessionId: string) => ConversationSessionSnapshot;
   listSessions?: () => KanaSessionMetadata[];
   deleteSession?: (sessionId: string) => Promise<boolean> | boolean;
@@ -334,10 +339,11 @@ export class ConversationRuntime<TConfiguration = never> {
     const created = this.options.forkSession(state.messages, state.contextCheckpoint, prompt);
     const session: ConversationSessionSnapshot = {
       id: created.id,
-      messages: state.messages,
+      messages: created.messages ?? state.messages,
       timeline: [],
       todoState: created.todoState ?? this.sessionData?.todoState ?? [],
-      contextCheckpoint: state.contextCheckpoint,
+      contextCheckpoint:
+        "contextCheckpoint" in created ? created.contextCheckpoint : state.contextCheckpoint,
     };
     await this.replaceSession("fork", session);
     return this.session as ConversationSessionSnapshot;

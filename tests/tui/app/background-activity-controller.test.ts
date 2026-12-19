@@ -9,7 +9,6 @@ import { type KanaSubagentClient, type KanaSubagentSummary, KanaUserTaskManager 
 import { BackgroundActivityController } from "../../../src/tui/app/background-activity-controller";
 import { Editor } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
-import type { Component, Tui } from "../../../src/tui/runtime";
 import { deferred, waitFor } from "../../helpers/async-control";
 import {
   type BackgroundClientStub,
@@ -17,6 +16,7 @@ import {
   jobSummary,
   subagentSummary,
 } from "../../helpers/background-activity";
+import { createTuiStub } from "./app-fixture";
 
 describe("background activity controller", () => {
   test("lists running session work below the editor and ignores terminal records", () => {
@@ -197,16 +197,4 @@ function createHarness() {
     userTasks: session.userTasks,
     renderEditor: () => stripAnsi(editor.render(96).join("\n")),
   };
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

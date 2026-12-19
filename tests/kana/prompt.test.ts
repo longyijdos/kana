@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { getKanaConfigPaths, saveKanaMemory } from "@/kana";
 import { BackgroundJobManager } from "../../src/jobs";
-import type { KanaGoalSnapshot } from "../../src/kana/conversation/goal-controller";
+import type { KanaGoalSnapshot } from "../../src/kana/goal-controller";
 import {
   type BuildKanaPromptAssemblyOptions,
   buildKanaPromptAssembly,

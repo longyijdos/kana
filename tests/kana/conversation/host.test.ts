@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Message, ToolResultArtifact } from "@/core";
 import { Agent } from "../../../src/agent";
 import {
   appendKanaMemory,
@@ -1185,6 +1186,60 @@ describe("Kana conversation host", () => {
     expect(loadedFork.todoState).toEqual(todoState);
     expect(loadedFork.timeline.some((entry) => entry.type === "todo_state")).toBe(true);
 
+    await host.close();
+  });
+
+  test("rewrites forked artifact locators on the live runtime Agent", async () => {
+    const env = createTempEnv();
+    let saveArtifact: (() => Promise<ToolResultArtifact>) | undefined;
+    let seedMessages: Message[] | undefined;
+    const host = createKanaConversationHost({
+      env,
+      createAgent: (_config, options = {}) => {
+        if (options.artifactStore) {
+          const artifactStore = options.artifactStore;
+          saveArtifact = () => artifactStore.saveText("forked artifact payload", "shell");
+        }
+        const messages =
+          seedMessages && options.messages?.length === 0 ? seedMessages : options.messages;
+        seedMessages = undefined;
+        return new Agent({
+          model: new MockModel({ provider: "mock", model: "mock", response: "Done." }),
+          messages,
+          beforeToolExecution: options.beforeToolExecution,
+          journal: options.journal,
+          onRunCommitted: options.onRunCommitted,
+          onCompactionCommitted: options.onCompactionCommitted,
+        });
+      },
+    });
+    const runtime = createRuntime(host);
+    const sourceSessionId = runtime.sessionId;
+    const saved = await saveArtifact?.();
+    if (!saved) {
+      throw new Error("Expected artifact store to save an artifact.");
+    }
+    seedMessages = [
+      {
+        ...messageIdentityForTest("tool"),
+        role: "tool",
+        toolCallId: "call-1",
+        toolName: "shell",
+        content: `Output saved to ${saved.locator}`,
+        artifact: saved,
+        isError: false,
+      },
+    ];
+    await runtime.reconfigure();
+
+    const fork = await runtime.forkSession("Continue with artifact.");
+    const liveMessage = runtime.state.messages.find((message) => message.role === "tool");
+
+    expect(liveMessage?.role).toBe("tool");
+    expect(liveMessage?.artifact?.locator).toContain(fork.id);
+    expect(liveMessage?.artifact?.locator).not.toContain(sourceSessionId ?? "");
+
+    await runtime.close();
     await host.close();
   });
 

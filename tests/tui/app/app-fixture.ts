@@ -1,12 +1,13 @@
+import type { ModelMetadata } from "@/core";
 import type { Agent } from "../../../src/agent";
 import { DEFAULT_KANA_CONFIG } from "../../../src/kana";
 import type { KanaTuiAppOptions } from "../../../src/tui/app/app";
-import type { Terminal } from "../../../src/tui/runtime";
+import type { Component, Terminal, Tui } from "../../../src/tui/runtime";
 import { withAgentInboxForTest } from "../../helpers/agent-inbox";
 
 type TerminalInputHandler = Parameters<Terminal["start"]>[0];
 
-export function createTuiAgentStub(): Agent {
+export function createTuiAgentStub(metadata: Partial<ModelMetadata> = {}): Agent {
   return withAgentInboxForTest({
     state: {
       messages: [],
@@ -16,6 +17,7 @@ export function createTuiAgentStub(): Agent {
           model: "test-model",
           contextWindow: 1,
           maxOutputTokens: 1,
+          ...metadata,
         },
       },
     },
@@ -100,4 +102,21 @@ export function createTerminalStub(
     write: () => {},
     notify: () => {},
   };
+}
+
+export function createTuiStub(
+  onRender?: () => void,
+): Tui & { getFocusedComponent: () => Component | undefined } {
+  let focusedComponent: Component | undefined;
+
+  return {
+    requestRender: () => {
+      onRender?.();
+    },
+    getFocus: () => focusedComponent,
+    setFocus: (component: Component | undefined) => {
+      focusedComponent = component;
+    },
+    getFocusedComponent: () => focusedComponent,
+  } as unknown as Tui & { getFocusedComponent: () => Component | undefined };
 }

@@ -1,7 +1,10 @@
 import { Agent, type AgentEvent, type AgentState, createModelCompactPolicy } from "@/agent";
 import { createNoopLogger, type Logger } from "@/logging";
-import { type KanaConfig, resolveKanaMemoryAgentConfig } from "../config";
-import type { KanaCustomProviderSnapshot } from "../custom-provider";
+import {
+  type KanaConfig,
+  type KanaCustomProviderSnapshot,
+  resolveKanaMemoryAgentConfig,
+} from "../config";
 import { createKanaAgentModelRuntime } from "../model";
 import { buildMemoryConsolidationPrompt } from "./consolidation-prompt";
 import {
@@ -33,10 +36,10 @@ export type CreateMemoryConsolidationAgentOptions = {
 
 type MemoryConsolidationOutcome = "updated" | "unchanged" | "aborted" | "length" | "turn_limit";
 
-export type MemoryConsolidationResult = { state: AgentState } & (
-  | { outcome: MemoryConsolidationOutcome }
-  | { outcome: "error"; error: string }
-);
+export type MemoryConsolidationResult =
+  | { state?: AgentState; outcome: "aborted" }
+  | { state: AgentState; outcome: Exclude<MemoryConsolidationOutcome, "aborted"> }
+  | { state: AgentState; outcome: "error"; error: string };
 
 export function createMemoryConsolidationAgent(
   config: KanaConfig,
@@ -218,13 +221,12 @@ export async function runFullMemoryConsolidation(
     logger,
   });
   if (!lock) {
-    const agent = createMemoryConsolidationAgent(config, { ...options, mode: "full" });
     logger.info("memory_consolidation.ended", {
       scope: options.scope,
       mode: "full",
       outcome: "aborted",
     });
-    return { state: agent.state, outcome: "aborted" };
+    return { outcome: "aborted" };
   }
 
   try {

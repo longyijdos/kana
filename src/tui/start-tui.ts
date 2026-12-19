@@ -6,7 +6,7 @@ import {
   openKanaOAuthAuthorizationUrl,
 } from "@/kana";
 import type { Logger } from "@/logging";
-import { KanaTuiApp } from "./app/app";
+import { KanaTuiApp, type KanaTuiAppOptions } from "./app/app";
 import { applyTuiModelSelection, type TuiModelSelection } from "./app/model-selection";
 import {
   formatMcpLifecycleStatus,
@@ -40,6 +40,8 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
     : options.resumeSessionId
       ? { type: "resume", sessionId: options.resumeSessionId }
       : { type: "new" };
+  const openAuthorizationUrl = (url: string): Promise<void> =>
+    openKanaOAuthAuthorizationUrl(url, { getLogger: () => host.getLogger() });
   const host = createKanaConversationHost<TuiModelSelection>({
     launchMode: options.launchMode,
     enableUserTasks: true,
@@ -48,9 +50,7 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
     applyAgentConfiguration: applyTuiModelSelection,
     openMcpOAuthAuthorizationUrl: async (serverId, url) => {
       app?.showMcpOAuthAuthorization(serverId, url);
-      await openKanaOAuthAuthorizationUrl(url, {
-        getLogger: () => host.getLogger(),
-      });
+      await openAuthorizationUrl(url);
     },
     onMcpOAuthDiagnostic: (serverId, event) => {
       app?.handleMcpOAuthDiagnostic(serverId, event);
@@ -87,31 +87,115 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
     removeProcessSignals();
     await host.close();
   };
-  const runMcpRuntimeOperation = async (
-    operation: "start" | "reload",
-    onProgress: (status: string) => void,
-    signal: AbortSignal,
-  ): Promise<{ status?: string; warnings: string[] }> => {
-    updateMcpLifecycleStatus = onProgress;
-    try {
-      const snapshot = await (operation === "start"
-        ? host.startMcp(signal)
-        : host.reloadMcp(signal));
-      return {
-        status:
-          operation === "start"
-            ? formatMcpStartupSummary(snapshot.diagnostics)
-            : formatMcpReloadSummary(snapshot.diagnostics),
-        warnings: formatMcpStartupWarnings(snapshot.diagnostics),
-      };
-    } finally {
-      updateMcpLifecycleStatus = undefined;
-    }
+  const runMcpOperation =
+    (operation: "start" | "reload") =>
+    async (
+      onProgress: (status: string) => void,
+      signal: AbortSignal,
+    ): Promise<{ status?: string; warnings: string[] }> => {
+      updateMcpLifecycleStatus = onProgress;
+      try {
+        const snapshot = await (operation === "start"
+          ? host.startMcp(signal)
+          : host.reloadMcp(signal));
+        return {
+          status:
+            operation === "start"
+              ? formatMcpStartupSummary(snapshot.diagnostics)
+              : formatMcpReloadSummary(snapshot.diagnostics),
+          warnings: formatMcpStartupWarnings(snapshot.diagnostics),
+        };
+      } finally {
+        updateMcpLifecycleStatus = undefined;
+      }
+    };
+
+  const appOptions: KanaTuiAppOptions = {
+    launch: {
+      mode: options.launchMode,
+      initialPrompt: options.initialPrompt,
+      startInResumePicker: options.showResumePicker,
+    },
+    conversation: {
+      ...host.runtimeOptions,
+      getResumeSessionId: () => host.resumeSessionId,
+      loadSubagentProfiles: () => host.loadSubagentProfiles(),
+    },
+    skills: {
+      load: () => host.loadSkills(),
+      saveEnabledGlobalNames: (names) => host.saveEnabledGlobalSkillNames(names),
+    },
+    toolApproval: {
+      config: host.approvalConfig,
+      approvals: host.toolApprovals,
+      addTrustedShellCommand: (command) => host.addTrustedShellCommand(command),
+      resolveToolSource: (toolCall) => {
+        const source = host.getMcpToolSource(toolCall);
+        return source === undefined ? undefined : { kind: "mcp", ...source };
+      },
+    },
+    ui: {
+      notification: host.notificationConfig,
+      config: host.tuiConfig,
+      promptTemplates: promptTemplateResult.templates,
+      syntaxTheme: theme.syntaxTheme,
+      theme: {
+        list: listAvailableTuiThemes,
+        load: loadTuiTheme,
+        save: (name) => host.saveTuiTheme(name),
+      },
+    },
+    memory: {
+      activity: {
+        getActivity: () => host.getMemoryActivity(),
+        subscribe: (listener) => host.subscribeMemoryActivity(listener),
+      },
+      compact: (target, userRequest, signal) => host.compactMemory(target, userRequest, signal),
+      load: (target) => host.loadMemory(target),
+    },
+    usage: {
+      load: (scope) => host.loadUsage(scope),
+    },
+    models: {
+      getSettings: () => host.getModelManagement(),
+    },
+    // Clean mode must not parse MCP configuration or create external
+    // processes, including during later session and Agent rebuilds.
+    ...(cleanMode
+      ? {}
+      : {
+          mcp: {
+            load: runMcpOperation("start"),
+            management: {
+              loadServers: () => host.loadMcpServers(),
+              saveEnabledServerIds: (serverIds: string[]) =>
+                host.saveEnabledMcpServerIds(serverIds),
+              authorizeServer: (serverId, onAuthorizationUrl, signal) =>
+                host.authorizeMcpServer(
+                  serverId,
+                  async (url) => {
+                    onAuthorizationUrl(url);
+                    await openAuthorizationUrl(url);
+                  },
+                  signal,
+                ),
+              signOutServer: (serverId: string) => host.signOutMcpServer(serverId),
+              reload: runMcpOperation("reload"),
+            },
+          },
+        }),
+    diagnostics: {
+      getLogger: () => host.getLogger(),
+    },
+    lifecycle: {
+      stop: closeHostRuntime,
+      forceStop: () => {
+        removeProcessSignals();
+        terminal.stop();
+        process.kill(process.pid, "SIGINT");
+      },
+    },
   };
-  const startMcp = (onProgress: (status: string) => void, signal: AbortSignal) =>
-    runMcpRuntimeOperation("start", onProgress, signal);
-  const restartMcp = (onProgress: (status: string) => void, signal: AbortSignal) =>
-    runMcpRuntimeOperation("reload", onProgress, signal);
 
   app = await createTuiAppWithCleanup(
     closeHostRuntime,
@@ -121,98 +205,7 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
         configuration: agentOptions.modelSelection,
       }),
     terminal,
-    {
-      launch: {
-        mode: options.launchMode,
-        initialPrompt: options.initialPrompt,
-        startInResumePicker: options.showResumePicker,
-      },
-      conversation: {
-        ...host.runtimeOptions,
-        getResumeSessionId: () => host.resumeSessionId,
-        loadSubagentProfiles: () => host.loadSubagentProfiles(),
-      },
-      skills: {
-        load: () => host.loadSkills(),
-        saveEnabledGlobalNames: (names) => host.saveEnabledGlobalSkillNames(names),
-      },
-      toolApproval: {
-        config: host.approvalConfig,
-        approvals: host.toolApprovals,
-        addTrustedShellCommand: (command) => host.addTrustedShellCommand(command),
-        resolveToolSource: (toolCall) => {
-          const source = host.getMcpToolSource(toolCall);
-          return source === undefined ? undefined : { kind: "mcp", ...source };
-        },
-      },
-      ui: {
-        notification: host.notificationConfig,
-        config: host.tuiConfig,
-        promptTemplates: promptTemplateResult.templates,
-        syntaxTheme: theme.syntaxTheme,
-        theme: {
-          list: () => listAvailableTuiThemes(),
-          load: (name) => loadTuiTheme(name),
-          save: (name) => host.saveTuiTheme(name),
-        },
-      },
-      memory: {
-        activity: {
-          getActivity: () => host.getMemoryActivity(),
-          subscribe: (listener) => host.subscribeMemoryActivity(listener),
-        },
-        compact: (target, userRequest, signal) => host.compactMemory(target, userRequest, signal),
-        load: (target) => host.loadMemory(target),
-      },
-      usage: {
-        load: (scope) => host.loadUsage(scope),
-      },
-      models: {
-        getSettings: () => host.getModelManagement(),
-      },
-      // Clean mode must not parse MCP configuration or create external
-      // processes, including during later session and Agent rebuilds.
-      ...(cleanMode
-        ? {}
-        : {
-            mcp: {
-              load: startMcp,
-              management: {
-                loadServers: () => host.loadMcpServers(),
-                saveEnabledServerIds: (serverIds: string[]) =>
-                  host.saveEnabledMcpServerIds(serverIds),
-                authorizeServer: (
-                  serverId: string,
-                  onAuthorizationUrl: (url: string) => void,
-                  signal: AbortSignal,
-                ) =>
-                  host.authorizeMcpServer(
-                    serverId,
-                    async (url) => {
-                      onAuthorizationUrl(url);
-                      await openKanaOAuthAuthorizationUrl(url, {
-                        getLogger: () => host.getLogger(),
-                      });
-                    },
-                    signal,
-                  ),
-                signOutServer: (serverId: string) => host.signOutMcpServer(serverId),
-                reload: restartMcp,
-              },
-            },
-          }),
-      diagnostics: {
-        getLogger: () => host.getLogger(),
-      },
-      lifecycle: {
-        stop: closeHostRuntime,
-        forceStop: () => {
-          removeProcessSignals();
-          terminal.stop();
-          process.kill(process.pid, "SIGINT");
-        },
-      },
-    },
+    appOptions,
   );
 
   removeProcessSignals = registerTuiProcessSignals((signal) => {

@@ -1,20 +1,15 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import path from "node:path";
-
-import lockfile from "proper-lockfile";
+import { existsSync, readFileSync } from "node:fs";
+import { withSyncFileLock } from "../file-lock";
 
 const LOCK_ATTEMPTS = 10;
 const LOCK_RETRY_DELAY_MS = 20;
-const LOCK_RETRY_SIGNAL = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 
 export function withLockedConfigFile<T>(filePath: string, update: () => T): T {
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  const release = acquireConfigFileLock(filePath);
-  try {
-    return update();
-  } finally {
-    release();
-  }
+  return withSyncFileLock(
+    filePath,
+    { attempts: LOCK_ATTEMPTS, retryDelayMs: LOCK_RETRY_DELAY_MS, label: "configuration file" },
+    update,
+  );
 }
 
 export function readOptionalConfigFile(filePath: string): string | undefined {
@@ -40,28 +35,4 @@ export function mergeConfigStringSet(
   }
 
   return merged;
-}
-
-function acquireConfigFileLock(filePath: string): () => void {
-  for (let attempt = 1; attempt <= LOCK_ATTEMPTS; attempt += 1) {
-    try {
-      return lockfile.lockSync(filePath, { realpath: false });
-    } catch (error) {
-      if (!isLockedError(error) || attempt === LOCK_ATTEMPTS) {
-        throw error;
-      }
-      Atomics.wait(LOCK_RETRY_SIGNAL, 0, 0, LOCK_RETRY_DELAY_MS);
-    }
-  }
-
-  throw new Error(`Could not lock configuration file ${filePath}.`);
-}
-
-function isLockedError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "ELOCKED"
-  );
 }

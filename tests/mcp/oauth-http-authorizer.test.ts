@@ -315,6 +315,37 @@ describe("MCP OAuth HTTP authorizer", () => {
 
     authorizer.close();
   });
+
+  test("rejects reserved OAuth parameters in additionalAuthorizationParameters", async () => {
+    const tokenStore = createMemoryTokenStore();
+    const authorizer = new McpOAuthHttpAuthorizer({
+      resource: RESOURCE,
+      storageKey: "mcp:github",
+      client: { clientId: "kana-client" },
+      tokenStore,
+      additionalAuthorizationParameters: { state: "hijacked" },
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        if (url.href === "https://api.example.com/.well-known/oauth-protected-resource/mcp") {
+          return protectedResourceMetadata();
+        }
+        if (url.href === "https://auth.example.com/.well-known/oauth-authorization-server") {
+          return authorizationServerMetadata();
+        }
+        throw new Error(`Unexpected OAuth test request: ${request.method} ${url.href}`);
+      },
+      openAuthorizationUrl: async () => {
+        throw new Error("openAuthorizationUrl should not run for reserved parameters.");
+      },
+    });
+
+    await expect(authorizer.authorize()).rejects.toThrow(
+      'MCP OAuth additionalAuthorizationParameters cannot override reserved parameter "state".',
+    );
+
+    authorizer.close();
+  });
 });
 
 function storedToken(): OAuthStoredToken {

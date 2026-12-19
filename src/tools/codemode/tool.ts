@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-codemode";
 import { type Static, Type } from "typebox";
 import type { UserImage } from "@/core";
-import { strictObject } from "../strict-object";
+import { strictObject } from "@/utils";
 import type { Tool, ToolContext, ToolResult } from "../tool";
 import { createCodemodeSandbox } from "./index";
 

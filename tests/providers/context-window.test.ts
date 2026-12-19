@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { isContextWindowFailure, readOpenAIErrorSignals } from "../../src/providers/context-window";
+import { ContextWindowExceededError } from "@/core";
+import {
+  isContextWindowFailure,
+  normalizeOpenAIContextWindowError,
+} from "../../src/providers/context-window";
+import { ProviderHttpError } from "../../src/providers/http";
 
 describe("provider context-window classification", () => {
   test("recognizes shared structured and plain-text signals only for eligible statuses", () => {
-    const structured = readOpenAIErrorSignals(
+    const structuredError = new ProviderHttpError(
+      "OpenAI",
+      400,
+      "Bad Request",
       JSON.stringify({
         error: {
           code: "context_length_exceeded",
@@ -12,14 +20,22 @@ describe("provider context-window classification", () => {
       }),
     );
 
-    expect(isContextWindowFailure({ status: 400, ...structured })).toBe(true);
+    expect(normalizeOpenAIContextWindowError(structuredError, "OpenAI")).toBeInstanceOf(
+      ContextWindowExceededError,
+    );
     expect(
       isContextWindowFailure({
         status: 413,
         message: "The prompt token length is too large.",
       }),
     ).toBe(true);
-    expect(isContextWindowFailure({ status: 500, ...structured })).toBe(false);
+    expect(
+      isContextWindowFailure({
+        status: 500,
+        code: structuredError.providerCode,
+        message: structuredError.providerMessage ?? structuredError.body,
+      }),
+    ).toBe(false);
     expect(
       isContextWindowFailure({ status: 400, code: "invalid_request", message: "Bad temperature" }),
     ).toBe(false);

@@ -65,8 +65,12 @@ export function describeOAuthErrorIdentity(error: unknown): string {
 }
 
 export function assertOAuthMaxResponseBytes(value: number | undefined): void {
+  assertPositiveInteger(value, "maxResponseBytes");
+}
+
+export function assertPositiveInteger(value: number | undefined, name: string): void {
   if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
-    throw new Error("maxResponseBytes must be a positive integer.");
+    throw new Error(`${name} must be a positive integer.`);
   }
 }
 

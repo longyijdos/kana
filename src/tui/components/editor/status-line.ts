@@ -1,5 +1,5 @@
 import type { KanaToolApprovalMode } from "@/kana";
-import { color, stripTerminalControlSequences, truncateToWidth, visibleWidth } from "../../render";
+import { color, singleLine, truncateToWidth, visibleWidth } from "../../render";
 import { tuiTheme } from "../../theme";
 import { type ContextUsageSnapshot, formatCompactTokens } from "../../utils/context-usage";
 import { STATUS_SEPARATOR } from "../chrome";
@@ -122,7 +122,7 @@ function sanitizeBranch(branch: string | undefined): string | undefined {
   if (!branch) {
     return undefined;
   }
-  const clean = stripTerminalControlSequences(branch).replace(/\s+/g, " ").trim();
+  const clean = singleLine(branch);
   return clean || undefined;
 }
 

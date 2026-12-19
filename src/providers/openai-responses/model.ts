@@ -1,9 +1,14 @@
 import { BaseModel, type ModelContext } from "@/core";
-import { isContextWindowFailure, readOpenAIErrorSignals } from "../context-window";
-import { createProviderRequestSignal, fetchWithRetries, joinUrl } from "../http";
+import { normalizeOpenAIContextWindowError } from "../context-window";
+import {
+  createCustomProviderRequestInit,
+  createProviderRequestSignal,
+  fetchWithRetries,
+  joinUrl,
+} from "../http";
 import { createProviderDiagnostics, type ProviderDiagnostics } from "../lifecycle";
 import { streamResponsesWithRetries } from "../responses";
-import { assertOutputLimit, streamProviderRequest, toContextWindowError } from "../run";
+import { assertOutputLimit, streamProviderRequest } from "../run";
 import { buildOpenAIResponsesRequest, getOpenAIResponsesReplayOwner } from "./request";
 import type { OpenAIResponsesModelConfig } from "./types";
 
@@ -34,13 +39,7 @@ export class OpenAIResponsesModel extends BaseModel {
       context,
       {
         diagnostics: this.diagnostics,
-        normalizeError: (error) =>
-          toContextWindowError(error, config.provider, (httpError) =>
-            isContextWindowFailure({
-              status: httpError.status,
-              ...readOpenAIErrorSignals(httpError.body),
-            }),
-          ),
+        normalizeError: (error) => normalizeOpenAIContextWindowError(error, config.provider),
       },
       async ({ stream, message, setPhase }) => {
         assertOutputLimit(
@@ -57,20 +56,7 @@ export class OpenAIResponsesModel extends BaseModel {
         try {
           setPhase("request_build");
           const body = JSON.stringify(buildOpenAIResponsesRequest(context, config));
-          const requestInit: RequestInit = {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "text/event-stream",
-              ...config.headers,
-              ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
-            },
-            body,
-            signal: requestSignal.signal,
-            // Redirects can forward authorization headers to a different
-            // origin, so compatible endpoints must expose their final URL.
-            redirect: "error",
-          };
+          const requestInit = createCustomProviderRequestInit(config, body, requestSignal.signal);
           return await streamResponsesWithRetries({
             stream,
             message,

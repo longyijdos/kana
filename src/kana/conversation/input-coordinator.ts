@@ -1,17 +1,31 @@
 import type { Agent, AgentEvent, AgentInboxItem, AgentInputDelivery } from "@/agent";
 import { createUserMessage, type MessageId, type UserMessage } from "@/core";
-import type { BackgroundJobClient, BackgroundJobSummary, OwnedTaskEvent } from "@/jobs";
+import type { BackgroundJobClient } from "@/jobs";
 import type { Logger } from "@/logging";
 import { shortId } from "@/utils";
-import type { KanaSubagentClient, KanaSubagentSummary } from "../subagents";
-import type { KanaUserTaskManager } from "../user-tasks";
 import {
   type KanaGoalContinuationAdmission,
   KanaGoalController,
   type KanaGoalSnapshot,
   type KanaGoalUpdate,
-} from "./goal-controller";
-import type { WakeEvent, WakeEventOrigin, WakeScheduler } from "./wake-scheduler";
+} from "../goal-controller";
+import type { KanaSubagentClient } from "../subagents";
+import type { KanaUserTaskManager } from "../user-tasks";
+import type { WakeEvent, WakeEventOrigin, WakeScheduler } from "../wake-scheduler";
+import {
+  COMPLETION_ID_FIELDS,
+  COMPLETION_LABELS,
+  COMPLETION_LOG_NAMES,
+  type Completion,
+  type CompletionKind,
+  type CompletionSource,
+  createCompletionInput,
+  formatBackgroundJobCompletion,
+  formatSubagentCompletion,
+  ownedTaskCompletions,
+  readCompletionId,
+  userTaskCompletions,
+} from "./completion-bridge";
 
 export type ConversationInputRunSource =
   | "user"
@@ -510,24 +524,20 @@ export class ConversationInputCoordinator {
         round: goal.admittedRounds,
       },
     });
-    this.queueAutomaticInput(
-      input,
-      {
-        kind: "goal",
-        displayContent: `Goal continuation · round ${goal.admittedRounds}/${goal.maxRounds}`,
-        goalId: goal.id,
-        round: goal.admittedRounds,
-        maxRounds: goal.maxRounds,
-      },
-      "goal",
-    );
+    const delivery: AgentInputDelivery = {
+      kind: "goal",
+      displayContent: `Goal continuation · round ${goal.admittedRounds}/${goal.maxRounds}`,
+      goalId: goal.id,
+      round: goal.admittedRounds,
+      maxRounds: goal.maxRounds,
+    };
     this.options.onGoalChanged("round_admitted", goal);
     this.options.getLogger().info("conversation.goal_round_admitted", {
       goalId: goal.id,
       admittedRounds: goal.admittedRounds,
       maxRounds: goal.maxRounds,
     });
-    return this.agent.shiftNextTurnInput();
+    return { message: input, delivery };
   }
 
   private handleGoalRoundLimit(
@@ -541,22 +551,7 @@ export class ConversationInputCoordinator {
   }
 
   private resolveRunSource(delivery: AgentInputDelivery): ConversationInputRunSource {
-    if (delivery.kind === "scheduled") {
-      return "scheduled";
-    }
-    if (delivery.kind === "goal") {
-      return "goal";
-    }
-    if (delivery.kind === "job") {
-      return "job";
-    }
-    if (delivery.kind === "subagent") {
-      return "subagent";
-    }
-    if (delivery.kind === "user_task") {
-      return "user_task";
-    }
-    return "user";
+    return delivery.kind === "steering" || delivery.kind === "queued" ? "user" : delivery.kind;
   }
 
   private async drain(): Promise<void> {
@@ -723,152 +718,5 @@ export class ConversationInputCoordinator {
     }
     const { displayContent, ...details } = delivery;
     return { id: message.id, content: displayContent, ...details };
-  }
-}
-
-function formatBackgroundJobCompletion(job: BackgroundJobSummary): string {
-  return [
-    "[Background Job completion]",
-    `Job ${job.id} reached ${job.status}.`,
-    `exitCode: ${job.exitCode}`,
-    "Use job_output to consume any remaining output before deciding the next action.",
-  ].join("\n");
-}
-
-function formatSubagentCompletion(subagent: KanaSubagentSummary): string {
-  return [
-    "[Subagent completion]",
-    `Subagent ${subagent.id} (${subagent.profile}) run ${subagent.runNumber} reached ${subagent.status}.`,
-    "Use wait_subagent to read its latest result before deciding the next action.",
-  ].join("\n");
-}
-
-type CompletionKind = "job" | "subagent" | "user_task";
-
-type Completion = {
-  readonly id: string;
-  readonly outcome: string;
-  readonly content: string;
-  readonly runNumber?: number;
-};
-
-// A producer of asynchronous results that are reported back to the Agent as
-// queued input. `observed` fires when the owner consumed a result directly.
-type CompletionSource = {
-  readonly kind: CompletionKind;
-  subscribe(handlers: {
-    settled(completion: Completion): void;
-    observed(id: string, runNumber?: number): void;
-  }): () => void;
-  observe(id: string, runNumber?: number): void;
-};
-
-const COMPLETION_LABELS: Record<CompletionKind, string> = {
-  job: "Background Job",
-  subagent: "Subagent",
-  user_task: "User task",
-};
-
-const COMPLETION_LOG_NAMES: Record<CompletionKind, string> = {
-  job: "background_job",
-  subagent: "subagent",
-  user_task: "user_task",
-};
-
-const COMPLETION_ID_FIELDS: Record<CompletionKind, string> = {
-  job: "jobId",
-  subagent: "agentId",
-  user_task: "taskId",
-};
-
-function ownedTaskCompletions<
-  TSummary extends { readonly id: string; readonly status: string; readonly runNumber?: number },
->(
-  kind: CompletionKind,
-  client: {
-    subscribe(listener: (event: OwnedTaskEvent<unknown, TSummary>) => void): () => void;
-    observe(id: string, runNumber?: number): void;
-  },
-  format: (summary: TSummary) => string,
-): CompletionSource {
-  return {
-    kind,
-    observe: (id, runNumber) => client.observe(id, runNumber),
-    subscribe: (handlers) =>
-      client.subscribe((event) => {
-        if (event.type === "settled") {
-          handlers.settled({
-            id: event.task.id,
-            outcome: event.task.status,
-            content: format(event.task),
-            runNumber: event.task.runNumber,
-          });
-        } else if (event.type === "observed") {
-          handlers.observed(event.task.id, event.task.runNumber);
-        }
-      }),
-  };
-}
-
-function userTaskCompletions(tasks: KanaUserTaskManager): CompletionSource {
-  return {
-    kind: "user_task",
-    observe: (id) => tasks.observe(id),
-    subscribe: (handlers) =>
-      tasks.subscribe(({ task, response }) =>
-        handlers.settled({
-          id: task.id,
-          outcome: task.status,
-          content: [
-            "[User task update]",
-            `Task ${task.id} was ${task.status} by the user.`,
-            `Task:\n${task.task}`,
-            response ? `User response:\n${response}` : "The user returned the task to you.",
-          ].join("\n"),
-        }),
-      ),
-  };
-}
-
-function createCompletionInput(
-  kind: CompletionKind,
-  { id, content, runNumber }: Completion,
-  displayContent: string,
-): { message: UserMessage; delivery: AgentInputDelivery } {
-  switch (kind) {
-    case "job":
-      return {
-        message: createUserMessage({ content, provenance: { kind: "job_completion", jobId: id } }),
-        delivery: { kind, displayContent, jobId: id },
-      };
-    case "subagent":
-      return {
-        message: createUserMessage({
-          content,
-          provenance: { kind: "subagent_completion", agentId: id, runNumber },
-        }),
-        delivery: { kind, displayContent, agentId: id },
-      };
-    case "user_task":
-      return {
-        message: createUserMessage({
-          content,
-          provenance: { kind: "user_task_completion", taskId: id },
-        }),
-        delivery: { kind, displayContent, taskId: id },
-      };
-  }
-}
-
-function readCompletionId(delivery: AgentInputDelivery): string | undefined {
-  switch (delivery.kind) {
-    case "job":
-      return delivery.jobId;
-    case "subagent":
-      return delivery.agentId;
-    case "user_task":
-      return delivery.taskId;
-    default:
-      return undefined;
   }
 }

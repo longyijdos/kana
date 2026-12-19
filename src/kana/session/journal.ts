@@ -45,6 +45,7 @@ type JournalState = {
   activeTurn?: KanaSessionTurnStartEntry;
   activeTurnMessages: Message[];
   messageIds: string[];
+  messageIdSet: Set<string>;
   logicalMessageIds: Set<MessageId>;
   compactionIds: Set<string>;
   todoToolCallIds: Set<string>;
@@ -60,6 +61,7 @@ export class KanaSessionJournal {
     turnIds: new Set<string>(),
     activeTurnMessages: [],
     messageIds: [],
+    messageIdSet: new Set<string>(),
     logicalMessageIds: new Set<MessageId>(),
     compactionIds: new Set<string>(),
     todoToolCallIds: new Set<string>(),
@@ -478,12 +480,13 @@ export class KanaSessionJournal {
           throw new Error(`Duplicate Kana logical message id: ${entry.message.id}`);
         }
         this.state.messageIds.push(entry.id);
+        this.state.messageIdSet.add(entry.id);
         this.state.logicalMessageIds.add(entry.message.id);
         this.state.activeTurnMessages.push(entry.message);
         break;
 
       case "context_compaction":
-        if (!this.state.messageIds.includes(entry.coversThroughId)) {
+        if (!this.state.messageIdSet.has(entry.coversThroughId)) {
           throw new Error(
             `Kana session compaction ${entry.id} references unknown message ${entry.coversThroughId}.`,
           );
@@ -532,15 +535,15 @@ export class KanaSessionJournal {
   }
 
   private assertLogicalMessageIdsAvailable(entries: readonly KanaSessionTimelineEntry[]): void {
-    const ids = new Set(this.state.logicalMessageIds);
+    const batchIds = new Set<MessageId>();
     for (const entry of entries) {
       if (entry.type !== "message") {
         continue;
       }
-      if (ids.has(entry.message.id)) {
+      if (this.state.logicalMessageIds.has(entry.message.id) || batchIds.has(entry.message.id)) {
         throw new Error(`Duplicate Kana logical message id: ${entry.message.id}`);
       }
-      ids.add(entry.message.id);
+      batchIds.add(entry.message.id);
     }
   }
 
