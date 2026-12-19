@@ -1,34 +1,33 @@
-export function graphemeSegments(value: string): Array<{ segment: string; index: number }> {
+export type GraphemeSegment = { segment: string; index: number };
+
+export function iterGraphemeSegments(value: string): IterableIterator<GraphemeSegment> {
   const Segmenter = (
     Intl as typeof Intl & {
       Segmenter?: new (
         locale: string,
         options: { granularity: "grapheme" },
       ) => {
-        segment(value: string): Iterable<{ segment: string; index: number }>;
+        segment(value: string): Iterable<GraphemeSegment>;
       };
     }
   ).Segmenter;
 
-  if (Segmenter) {
-    return Array.from(
-      new Segmenter("en", { granularity: "grapheme" }).segment(value),
-      (segment) => ({
-        segment: segment.segment,
-        index: segment.index,
-      }),
-    );
+  if (!Segmenter) {
+    return codePointSegments(value);
   }
 
+  return new Segmenter("en", { granularity: "grapheme" }).segment(value)[Symbol.iterator]();
+}
+
+export function graphemeSegments(value: string): GraphemeSegment[] {
+  return Array.from(iterGraphemeSegments(value), ({ segment, index }) => ({ segment, index }));
+}
+
+function* codePointSegments(value: string): IterableIterator<GraphemeSegment> {
   let index = 0;
 
-  return Array.from(value, (segment) => {
-    const current = {
-      segment,
-      index,
-    };
+  for (const segment of value) {
+    yield { segment, index };
     index += segment.length;
-
-    return current;
-  });
+  }
 }

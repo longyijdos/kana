@@ -11,78 +11,96 @@ type ToolWording = {
   runningActivity: string;
 };
 
+type StaticWordingSpec = readonly [
+  action: string,
+  approvalPhrase: string,
+  doneTitle: string,
+  runningActivity: string,
+];
+
+const STATIC_TOOL_WORDING: Readonly<Record<string, StaticWordingSpec>> = {
+  run_code: ["run code", "run code?", "Ran code", "running code"],
+  list: ["list", "list directory?", "Listed", "listing"],
+  glob: ["match", "find paths?", "Matched", "matching"],
+  grep: ["search", "search files?", "Searched", "searching"],
+  read: ["read", "read file?", "Read", "reading"],
+  view_image: ["view", "view image?", "Viewed", "viewing"],
+  edit: ["edit", "edit file?", "Edited", "editing"],
+  job_start: [
+    `run ${backgroundMarker}`,
+    `start background job? ${backgroundMarker}`,
+    `Ran ${backgroundMarker}`,
+    `running ${backgroundMarker}`,
+  ],
+  job_list: [
+    "list background jobs",
+    "list background jobs?",
+    "Listed background jobs",
+    "listing background jobs",
+  ],
+  job_output: ["read job", "read background job output?", "Read job", "reading job"],
+  job_kill: ["stop job", "stop background job?", "Stopped job", "stopping job"],
+  spawn_subagent: ["spawn subagent", "spawn subagent?", "Spawned subagent", "spawning subagent"],
+  wait_subagent: ["check subagent", "check subagent?", "Checked subagent", "checking subagent"],
+  continue_subagent: [
+    "continue subagent",
+    "continue subagent?",
+    "Continued subagent",
+    "continuing subagent",
+  ],
+  cancel_subagent: ["stop subagent", "stop subagent?", "Stopped subagent", "stopping subagent"],
+  delegate_user_task: ["delegate task", "delegate a task?", "Delegated task", "delegating task"],
+  shell: ["run", "run shell?", "Ran", "running"],
+  remember: ["save memory", "save memory?", "Saved memory", "saving memory"],
+  schedule_wake: ["schedule wake", "schedule a wake?", "Scheduled wake", "scheduling wake"],
+  list_wakes: [
+    "list scheduled wakes",
+    "list scheduled wakes?",
+    "Listed scheduled wakes",
+    "listing scheduled wakes",
+  ],
+  cancel_wake: ["remove wake", "cancel scheduled wake?", "Removed wake", "removing wake"],
+};
+
 // Target-free per-tool wording for transcript rows and approval prompts.
 export function toolText(toolName: string, args?: unknown, requesterName = "Kana"): ToolWording {
+  const staticSpec = STATIC_TOOL_WORDING[toolName];
+  if (staticSpec) {
+    return buildWording(staticSpec, requesterName);
+  }
+
   switch (toolName) {
-    case "run_code":
-      return {
-        action: "run code",
-        approvalTitle: `Allow ${requesterName} to run code?`,
-        doneTitle: "Ran code",
-        runningActivity: "running code",
-      };
     case "mcp_call": {
-      const name = `${getStringProperty(args, "server") ?? "?"}/${getStringProperty(args, "tool") ?? "?"}`;
-      return {
-        action: `call MCP ${name}`,
-        approvalTitle: `Allow ${requesterName} to use MCP tool?`,
-        doneTitle: `Called MCP ${name}`,
-        runningActivity: `calling MCP ${name}`,
-      };
+      const name = mcpToolName(args);
+      return buildWording(
+        [`call MCP ${name}`, "use MCP tool?", `Called MCP ${name}`, `calling MCP ${name}`],
+        requesterName,
+      );
     }
     case "mcp_get_tool": {
-      const name = `${getStringProperty(args, "server") ?? "?"}/${getStringProperty(args, "tool") ?? "?"}`;
-      return {
-        action: `describe MCP ${name}`,
-        approvalTitle: `Allow ${requesterName} to read MCP tool details?`,
-        doneTitle: `Described MCP ${name}`,
-        runningActivity: `describing MCP ${name}`,
-      };
+      const name = mcpToolName(args);
+      return buildWording(
+        [
+          `describe MCP ${name}`,
+          "read MCP tool details?",
+          `Described MCP ${name}`,
+          `describing MCP ${name}`,
+        ],
+        requesterName,
+      );
     }
     case "mcp_list_tools": {
       const name = getStringProperty(args, "name") ?? "?";
-      return {
-        action: `list MCP tools for ${name}`,
-        approvalTitle: `Allow ${requesterName} to read MCP catalog?`,
-        doneTitle: `Listed MCP tools for ${name}`,
-        runningActivity: `listing MCP tools for ${name}`,
-      };
+      return buildWording(
+        [
+          `list MCP tools for ${name}`,
+          "read MCP catalog?",
+          `Listed MCP tools for ${name}`,
+          `listing MCP tools for ${name}`,
+        ],
+        requesterName,
+      );
     }
-    case "list":
-      return {
-        action: "list",
-        approvalTitle: `Allow ${requesterName} to list directory?`,
-        doneTitle: "Listed",
-        runningActivity: "listing",
-      };
-    case "glob":
-      return {
-        action: "match",
-        approvalTitle: `Allow ${requesterName} to find paths?`,
-        doneTitle: "Matched",
-        runningActivity: "matching",
-      };
-    case "grep":
-      return {
-        action: "search",
-        approvalTitle: `Allow ${requesterName} to search files?`,
-        doneTitle: "Searched",
-        runningActivity: "searching",
-      };
-    case "read":
-      return {
-        action: "read",
-        approvalTitle: `Allow ${requesterName} to read file?`,
-        doneTitle: "Read",
-        runningActivity: "reading",
-      };
-    case "view_image":
-      return {
-        action: "view",
-        approvalTitle: `Allow ${requesterName} to view image?`,
-        doneTitle: "Viewed",
-        runningActivity: "viewing",
-      };
     case "write":
       return {
         action: withOverwriteMarker("create", args),
@@ -90,130 +108,43 @@ export function toolText(toolName: string, args?: unknown, requesterName = "Kana
         doneTitle: withOverwriteMarker("Created", args),
         runningActivity: withOverwriteMarker("creating", args),
       };
-    case "edit":
-      return {
-        action: "edit",
-        approvalTitle: `Allow ${requesterName} to edit file?`,
-        doneTitle: "Edited",
-        runningActivity: "editing",
-      };
-    case "job_start":
-      return {
-        action: `run ${backgroundMarker}`,
-        approvalTitle: `Allow ${requesterName} to start background job? ${backgroundMarker}`,
-        doneTitle: `Ran ${backgroundMarker}`,
-        runningActivity: `running ${backgroundMarker}`,
-      };
-    case "job_list":
-      return {
-        action: "list background jobs",
-        approvalTitle: `Allow ${requesterName} to list background jobs?`,
-        doneTitle: "Listed background jobs",
-        runningActivity: "listing background jobs",
-      };
-    case "job_output":
-      return {
-        action: "read job",
-        approvalTitle: `Allow ${requesterName} to read background job output?`,
-        doneTitle: "Read job",
-        runningActivity: "reading job",
-      };
-    case "job_kill":
-      return {
-        action: "stop job",
-        approvalTitle: `Allow ${requesterName} to stop background job?`,
-        doneTitle: "Stopped job",
-        runningActivity: "stopping job",
-      };
-    case "spawn_subagent":
-      return {
-        action: "spawn subagent",
-        approvalTitle: `Allow ${requesterName} to spawn subagent?`,
-        doneTitle: "Spawned subagent",
-        runningActivity: "spawning subagent",
-      };
-    case "wait_subagent":
-      return {
-        action: "check subagent",
-        approvalTitle: `Allow ${requesterName} to check subagent?`,
-        doneTitle: "Checked subagent",
-        runningActivity: "checking subagent",
-      };
-    case "continue_subagent":
-      return {
-        action: "continue subagent",
-        approvalTitle: `Allow ${requesterName} to continue subagent?`,
-        doneTitle: "Continued subagent",
-        runningActivity: "continuing subagent",
-      };
-    case "cancel_subagent":
-      return {
-        action: "stop subagent",
-        approvalTitle: `Allow ${requesterName} to stop subagent?`,
-        doneTitle: "Stopped subagent",
-        runningActivity: "stopping subagent",
-      };
-    case "delegate_user_task":
-      return {
-        action: "delegate task",
-        approvalTitle: `Allow ${requesterName} to delegate a task?`,
-        doneTitle: "Delegated task",
-        runningActivity: "delegating task",
-      };
-    case "shell":
-      return {
-        action: "run",
-        approvalTitle: `Allow ${requesterName} to run shell?`,
-        doneTitle: "Ran",
-        runningActivity: "running",
-      };
-    case "remember":
-      return {
-        action: "save memory",
-        approvalTitle: `Allow ${requesterName} to save memory?`,
-        doneTitle: "Saved memory",
-        runningActivity: "saving memory",
-      };
-    case "schedule_wake":
-      return {
-        action: "schedule wake",
-        approvalTitle: `Allow ${requesterName} to schedule a wake?`,
-        doneTitle: "Scheduled wake",
-        runningActivity: "scheduling wake",
-      };
-    case "list_wakes":
-      return {
-        action: "list scheduled wakes",
-        approvalTitle: `Allow ${requesterName} to list scheduled wakes?`,
-        doneTitle: "Listed scheduled wakes",
-        runningActivity: "listing scheduled wakes",
-      };
-    case "cancel_wake":
-      return {
-        action: "remove wake",
-        approvalTitle: `Allow ${requesterName} to cancel scheduled wake?`,
-        doneTitle: "Removed wake",
-        runningActivity: "removing wake",
-      };
     case "update_goal":
-      return {
-        action: "update goal",
-        approvalTitle: `Allow ${requesterName} to update the goal?`,
-        doneTitle:
+      return buildWording(
+        [
+          "update goal",
+          "update the goal?",
           getStringProperty(args, "status") === "completed" ? "Completed goal" : "Blocked goal",
-        runningActivity: "updating goal",
-      };
+          "updating goal",
+        ],
+        requesterName,
+      );
     default:
-      return {
-        action: `use ${toolName}`,
-        // Custom/unknown tool names are model/MCP-provided; only the
-        // approval title sanitizes the identity because it renders on a
-        // fixed row.
-        approvalTitle: `Allow ${requesterName} to use ${sanitizeToolDetailLabel(toolName)}?`,
-        doneTitle: `Used ${toolName}`,
-        runningActivity: `using ${toolName}`,
-      };
+      // Custom/unknown tool names are model/MCP-provided; only the
+      // approval title sanitizes the identity because it renders on a
+      // fixed row.
+      return buildWording(
+        [
+          `use ${toolName}`,
+          `use ${sanitizeToolDetailLabel(toolName)}?`,
+          `Used ${toolName}`,
+          `using ${toolName}`,
+        ],
+        requesterName,
+      );
   }
+}
+
+function buildWording(spec: StaticWordingSpec, requesterName: string): ToolWording {
+  return {
+    action: spec[0],
+    approvalTitle: `Allow ${requesterName} to ${spec[1]}`,
+    doneTitle: spec[2],
+    runningActivity: spec[3],
+  };
+}
+
+function mcpToolName(args: unknown): string {
+  return `${getStringProperty(args, "server") ?? "?"}/${getStringProperty(args, "tool") ?? "?"}`;
 }
 
 function withOverwriteMarker(text: string, args: unknown): string {

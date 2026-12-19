@@ -199,33 +199,6 @@ export function styleSpans(
   return rendered;
 }
 
-export function wrapPlainLine(value: string, width: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-  let lineWidth = 0;
-
-  if (!value) {
-    return [""];
-  }
-
-  for (const { segment } of graphemeSegments(value)) {
-    const segmentWidth = visibleWidth(segment);
-
-    if (line && lineWidth + segmentWidth > width) {
-      lines.push(line);
-      line = "";
-      lineWidth = 0;
-    }
-
-    line += segment;
-    lineWidth += segmentWidth;
-  }
-
-  lines.push(line);
-
-  return lines;
-}
-
 export function parseInline(value: string, options: { renderLatex?: boolean } = {}): InlineSpan[] {
   return inlineTokensToSpans(lexMarkdownInline(value), {}, options);
 }

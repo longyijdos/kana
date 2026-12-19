@@ -6,6 +6,7 @@ import {
   splitLines,
   truncateToWidth,
   visibleWidth,
+  wrapPlainText,
 } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
@@ -14,7 +15,6 @@ import {
   renderWrappedInline,
   renderWrappedInlineTokens,
   styleSpans,
-  wrapPlainLine,
   wrapSpans,
 } from "./markdown-inline";
 import { renderMarkdownMermaid } from "./markdown-mermaid";
@@ -302,7 +302,7 @@ export class MarkdownBlock implements Component {
   private renderLiteralBlock(raw: string, width: number, defaultColor: Color): string[] {
     const source = raw.replace(/(?:\r\n|\r|\n)$/, "");
     return splitLines(source).flatMap((line) =>
-      wrapPlainLine(line, Math.max(1, width)).map((wrapped) =>
+      wrapPlainText(line, Math.max(1, width)).map((wrapped) =>
         truncateToWidth(color(wrapped, defaultColor), width),
       ),
     );
@@ -399,10 +399,8 @@ export class MarkdownBlock implements Component {
         : renderLatex(token.text, { display: true });
     const output = rendered ?? token.raw.trim();
 
-    return splitLines(output).flatMap((line) =>
-      wrapPlainLine(line, safeWidth).map((wrapped) =>
-        truncateToWidth(color(wrapped, this.options.color ?? tuiTheme.text), safeWidth),
-      ),
+    return wrapPlainText(output, safeWidth).map((wrapped) =>
+      truncateToWidth(color(wrapped, this.options.color ?? tuiTheme.text), safeWidth),
     );
   }
 
@@ -447,7 +445,7 @@ export class MarkdownBlock implements Component {
     }
 
     for (const line of lines) {
-      const wrapped = wrapPlainLine(line.replace(/\t/g, "   "), contentWidth);
+      const wrapped = wrapPlainText(line, contentWidth);
 
       for (const [index, wrappedLine] of wrapped.entries()) {
         const codePrefix = index === 0 ? prefix : " ".repeat(visibleWidth(prefix));
@@ -461,7 +459,7 @@ export class MarkdownBlock implements Component {
   private renderMermaidWarning(warning: string, width: number): string[] {
     const safeWidth = Math.max(1, width);
 
-    return wrapPlainLine(warning, safeWidth).map((line) =>
+    return wrapPlainText(warning, safeWidth).map((line) =>
       truncateToWidth(color(line, tuiTheme.warning), safeWidth),
     );
   }

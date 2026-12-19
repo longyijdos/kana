@@ -36,6 +36,37 @@ export type SlashCommandControllerOptions = {
   openUsage: () => void;
 };
 
+type NoArgHandler = (options: SlashCommandControllerOptions) => void;
+
+const RAW_FALLBACK_HANDLERS: Partial<Record<SlashCommand["name"], NoArgHandler>> = {
+  quit: (options) => options.stop(),
+  clear: (options) => options.clear(),
+  new: (options) => options.startNewSession(),
+};
+
+const NO_ARG_HANDLERS: Partial<Record<SlashCommand["name"], NoArgHandler>> = {
+  help: (options) => options.showHelp(),
+  skills: (options) => options.openSkillManager(),
+  mcp: (options) => options.openMcpServerManager(),
+  schedule: (options) => options.openScheduledMessageManager(),
+  jobs: (options) =>
+    runOptional(options, options.openBackgroundJobManager, "Background Job management"),
+  agents: (options) => runOptional(options, options.openSubagentManager, "Subagent management"),
+  todo: (options) => runOptional(options, options.openTodo, "Todo viewer"),
+  task: (options) => options.openTask?.(),
+  tools: (options) => options.openToolHistory(),
+  approval: (options) => options.openApproval(),
+  model: (options) => {
+    if (!options.openModel()) options.showError(new Error("Model management is unavailable."));
+  },
+  theme: (options) => {
+    if (!options.openTheme?.()) options.showError(new Error("Theme selection is unavailable."));
+  },
+  memory: (options) => options.openMemory(),
+  compact: (options) => options.compactContext(),
+  usage: (options) => options.openUsage(),
+};
+
 export class SlashCommandController {
   constructor(private readonly options: SlashCommandControllerOptions) {}
 
@@ -46,40 +77,29 @@ export class SlashCommandController {
       return;
     }
 
+    const rawFallback = RAW_FALLBACK_HANDLERS[command.name];
+    if (rawFallback) {
+      if (command.arguments) {
+        this.options.submitRaw(command.raw);
+      } else {
+        rawFallback(this.options);
+      }
+      return;
+    }
+
+    const noArg = NO_ARG_HANDLERS[command.name];
+    if (noArg) {
+      if (command.arguments.trim()) {
+        this.showUsage(command);
+      } else {
+        noArg(this.options);
+      }
+      return;
+    }
+
     switch (command.name) {
-      case "quit":
-        if (command.arguments) {
-          this.options.submitRaw(command.raw);
-        } else {
-          this.options.stop();
-        }
-        break;
-      case "help":
-        this.runWithoutArguments(command, () => this.options.showHelp());
-        break;
       case "btw":
         this.options.openBtw(command.arguments);
-        break;
-      case "clear":
-        if (command.arguments) {
-          this.options.submitRaw(command.raw);
-        } else {
-          this.options.clear();
-        }
-        break;
-      case "new":
-        if (command.arguments) {
-          this.options.submitRaw(command.raw);
-        } else {
-          this.options.startNewSession();
-        }
-        break;
-      case "fork":
-        if (!command.arguments) {
-          this.showUsage(command);
-        } else {
-          this.options.forkSession(command.arguments);
-        }
         break;
       case "resume":
         if (command.arguments) {
@@ -88,103 +108,45 @@ export class SlashCommandController {
           this.options.openResumePicker();
         }
         break;
-      case "skills":
-        this.runWithoutArguments(command, () => this.options.openSkillManager());
-        break;
-      case "mcp":
-        this.runWithoutArguments(command, () => this.options.openMcpServerManager());
-        break;
-      case "schedule":
-        this.runWithoutArguments(command, () => this.options.openScheduledMessageManager());
-        break;
-      case "jobs":
-        this.runWithoutArguments(command, () => {
-          if (this.options.openBackgroundJobManager) {
-            this.options.openBackgroundJobManager();
-          } else {
-            this.options.showError(new Error("Background Job management is unavailable."));
-          }
-        });
-        break;
-      case "agents":
-        this.runWithoutArguments(command, () => {
-          if (this.options.openSubagentManager) {
-            this.options.openSubagentManager();
-          } else {
-            this.options.showError(new Error("Subagent management is unavailable."));
-          }
-        });
-        break;
-      case "goal":
-        if (!command.arguments) {
-          this.showUsage(command);
-        } else if (!this.options.startGoal) {
-          this.options.showError(new Error("Goal continuation is unavailable."));
-        } else {
-          this.options.startGoal(command.arguments);
-        }
-        break;
-      case "todo":
-        this.runWithoutArguments(command, () => {
-          if (this.options.openTodo) {
-            this.options.openTodo();
-          } else {
-            this.options.showError(new Error("Todo viewer is unavailable."));
-          }
-        });
-        break;
-      case "task":
-        this.runWithoutArguments(command, () => this.options.openTask?.());
-        break;
-      case "tools":
-        this.runWithoutArguments(command, () => this.options.openToolHistory());
+      case "fork":
+        this.runWithRequiredArgument(command, (value) => this.options.forkSession(value));
         break;
       case "image":
-        if (!command.arguments) {
-          this.showUsage(command);
-        } else {
-          this.options.attachImageFile(command.arguments);
-        }
+        this.runWithRequiredArgument(command, (value) => this.options.attachImageFile(value));
         break;
-      case "approval":
-        this.runWithoutArguments(command, () => this.options.openApproval());
-        break;
-      case "model":
-        this.runWithoutArguments(command, () => {
-          if (!this.options.openModel()) {
-            this.options.showError(new Error("Model management is unavailable."));
+      case "goal":
+        this.runWithRequiredArgument(command, (value) => {
+          if (!this.options.startGoal) {
+            this.options.showError(new Error("Goal continuation is unavailable."));
+          } else {
+            this.options.startGoal(value);
           }
         });
-        break;
-      case "theme":
-        this.runWithoutArguments(command, () => {
-          if (!this.options.openTheme?.()) {
-            this.options.showError(new Error("Theme selection is unavailable."));
-          }
-        });
-        break;
-      case "memory":
-        this.runWithoutArguments(command, () => this.options.openMemory());
-        break;
-      case "compact":
-        this.runWithoutArguments(command, () => this.options.compactContext());
-        break;
-      case "usage":
-        this.runWithoutArguments(command, () => this.options.openUsage());
         break;
     }
   }
 
-  private runWithoutArguments(command: SlashCommand, action: () => void): void {
-    if (command.arguments.trim()) {
+  private runWithRequiredArgument(command: SlashCommand, action: (value: string) => void): void {
+    if (!command.arguments) {
       this.showUsage(command);
       return;
     }
-
-    action();
+    action(command.arguments);
   }
 
   private showUsage(command: SlashCommand): void {
     this.options.showError(new Error(formatPromptCommandUsage(command.name)));
+  }
+}
+
+function runOptional(
+  options: SlashCommandControllerOptions,
+  action: (() => void) | undefined,
+  feature: string,
+): void {
+  if (action) {
+    action();
+  } else {
+    options.showError(new Error(`${feature} is unavailable.`));
   }
 }
