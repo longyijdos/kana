@@ -3,8 +3,15 @@ import { createUserMessage, type MessageId, type UserMessage } from "@/core";
 import type { BackgroundJobClient } from "@/jobs";
 import type { Logger } from "@/logging";
 import { shortId } from "@/utils";
+import {
+  type KanaGoalContinuationAdmission,
+  KanaGoalController,
+  type KanaGoalSnapshot,
+  type KanaGoalUpdate,
+} from "../goal-controller";
 import type { KanaSubagentClient } from "../subagents";
 import type { KanaUserTaskManager } from "../user-tasks";
+import type { WakeEvent, WakeEventOrigin, WakeScheduler } from "../wake-scheduler";
 import {
   COMPLETION_ID_FIELDS,
   COMPLETION_LABELS,
@@ -19,13 +26,6 @@ import {
   readCompletionId,
   userTaskCompletions,
 } from "./completion-bridge";
-import {
-  type KanaGoalContinuationAdmission,
-  KanaGoalController,
-  type KanaGoalSnapshot,
-  type KanaGoalUpdate,
-} from "./goal-controller";
-import type { WakeEvent, WakeEventOrigin, WakeScheduler } from "./wake-scheduler";
 
 export type ConversationInputRunSource =
   | "user"

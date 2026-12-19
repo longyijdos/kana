@@ -25,10 +25,13 @@ import {
   type Tool,
 } from "@/tools";
 import { createKanaToolResultArtifactPolicy, type KanaSessionArtifactStore } from "./artifacts";
-import type { KanaAgentConfig, KanaProviderConfig } from "./config";
-import type { KanaGoalSnapshot, KanaGoalUpdate } from "./conversation/goal-controller";
-import type { WakeScheduler } from "./conversation/wake-scheduler";
-import type { KanaCustomProviderSnapshot } from "./custom-provider";
+import {
+  KANA_WORKSPACE_TOOL_NAMES,
+  type KanaAgentConfig,
+  type KanaCustomProviderSnapshot,
+  type KanaProviderConfig,
+} from "./config";
+import type { KanaGoalSnapshot, KanaGoalUpdate } from "./goal-controller";
 import type { KanaMemoryEntry } from "./memory";
 import { createKanaAgentModelRuntime, resolveKanaModelMetadata } from "./model";
 import { buildKanaPromptAssembly } from "./prompt";
@@ -54,10 +57,10 @@ import {
   createUpdateGoalTool,
   createWaitSubagentTool,
 } from "./tools";
-import { KANA_WORKSPACE_TOOL_NAMES } from "./tools/names";
 import type { KanaUserTaskManager } from "./user-tasks";
+import type { WakeScheduler } from "./wake-scheduler";
 
-export { KANA_BUILT_IN_TOOL_NAMES } from "./tools/names";
+export { KANA_BUILT_IN_TOOL_NAMES } from "./config";
 
 export type KanaAgentOptions = Pick<
   AgentConfig,

@@ -2,7 +2,7 @@ import { Type } from "typebox";
 
 import type { Tool } from "@/tools";
 import { strictObject } from "@/utils";
-import type { KanaGoalSnapshot, KanaGoalUpdate } from "../conversation/goal-controller";
+import type { KanaGoalSnapshot, KanaGoalUpdate } from "../goal-controller";
 
 export const updateGoalParameters = strictObject({
   status: Type.Union([Type.Literal("completed"), Type.Literal("blocked")], {

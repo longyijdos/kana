@@ -55,6 +55,37 @@ const MODULE_LAYERS: Readonly<Record<string, number>> = {
   main: 7,
 };
 
+// Internal src/kana modules follow the same strict downward layering.
+const KANA_INTERNAL_LAYERS: Readonly<Record<string, number>> = {
+  context: 0,
+  "file-lock": 0,
+  frontmatter: 0,
+  "goal-controller": 0,
+  path: 0,
+  todo: 0,
+  "user-tasks": 0,
+  "wake-scheduler": 0,
+  accounting: 1,
+  artifacts: 1,
+  auth: 1,
+  config: 1,
+  env: 1,
+  prompts: 1,
+  update: 1,
+  mcp: 2,
+  model: 2,
+  "model-management": 2,
+  session: 2,
+  skills: 2,
+  memory: 3,
+  subagents: 3,
+  prompt: 4,
+  tools: 4,
+  agent: 5,
+  conversation: 6,
+  index: 7,
+};
+
 export function inspectSourceBoundaries(
   sourceRoot: string,
   inputs: readonly SourceFileInput[],
@@ -76,6 +107,20 @@ export function inspectSourceBoundaries(
         message: `Source file belongs to an unconfigured top-level module: ${sourceModule ?? "outside src"}.`,
       });
       continue;
+    }
+
+    const sourceKanaModule =
+      sourceModule === "kana" ? getKanaInternalModule(absoluteRoot, file.path) : undefined;
+    if (
+      sourceModule === "kana" &&
+      (!sourceKanaModule || !(sourceKanaModule in KANA_INTERNAL_LAYERS))
+    ) {
+      violations.push({
+        code: "unknown-module",
+        path: file.path,
+        line: 1,
+        message: `Source file belongs to an unconfigured kana internal module: ${sourceKanaModule ?? "outside src/kana"}.`,
+      });
     }
 
     for (const reference of collectModuleReferences(file.path, file.source)) {
@@ -123,6 +168,31 @@ export function inspectSourceBoundaries(
           line: reference.line,
           message: `${sourceModule} (layer ${sourceLayer}) must not depend on ${targetModule} (layer ${targetLayer}).`,
         });
+      } else if (sourceModule === "kana" && targetModule === "kana") {
+        const targetKanaModule = getKanaInternalModule(absoluteRoot, resolved);
+        if (!targetKanaModule || !(targetKanaModule in KANA_INTERNAL_LAYERS)) {
+          violations.push({
+            code: "unknown-module",
+            path: file.path,
+            line: reference.line,
+            message: `Import targets an unconfigured kana internal module: ${targetKanaModule ?? "outside src/kana"}.`,
+          });
+        } else if (
+          sourceKanaModule &&
+          sourceKanaModule in KANA_INTERNAL_LAYERS &&
+          sourceKanaModule !== targetKanaModule
+        ) {
+          const sourceInternalLayer = KANA_INTERNAL_LAYERS[sourceKanaModule]!;
+          const targetInternalLayer = KANA_INTERNAL_LAYERS[targetKanaModule]!;
+          if (targetInternalLayer >= sourceInternalLayer) {
+            violations.push({
+              code: "dependency-direction",
+              path: file.path,
+              line: reference.line,
+              message: `kana/${sourceKanaModule} (layer ${sourceInternalLayer}) must not depend on kana/${targetKanaModule} (layer ${targetInternalLayer}).`,
+            });
+          }
+        }
       }
 
       for (const kind of reference.kinds) {
@@ -387,6 +457,10 @@ function getTopLevelModule(sourceRoot: string, filePath: string): string | undef
   }
   const [first = "", second] = relative.split(path.sep);
   return second === undefined ? path.basename(first, path.extname(first)) : first;
+}
+
+function getKanaInternalModule(sourceRoot: string, filePath: string): string | undefined {
+  return getTopLevelModule(path.join(sourceRoot, "kana"), filePath);
 }
 
 function isWithin(parent: string, child: string): boolean {

@@ -12,7 +12,7 @@ import {
   getKanaCustomProviderModel,
   loadKanaCustomProviderSnapshot,
   parseKanaCustomProvider,
-} from "../../src/kana/custom-provider";
+} from "../../src/kana/config/custom-provider";
 import { createKanaModel, selectKanaProviderConfig } from "../../src/kana/model";
 import { messageIdentityForTest } from "../helpers/messages";
 

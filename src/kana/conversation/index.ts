@@ -1,4 +1,3 @@
-export type { KanaGoalSnapshot } from "./goal-controller";
 export {
   createKanaConversationHost,
   type KanaConversationHostSession,
@@ -14,8 +13,3 @@ export {
   type ConversationScheduledInputCancellation,
   type ConversationSessionSnapshot,
 } from "./runtime";
-export {
-  createWakeScheduler,
-  type WakeEvent,
-  type WakeEventOrigin,
-} from "./wake-scheduler";

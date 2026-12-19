@@ -8,11 +8,12 @@ import type {
 import type { Message, MessageId, UserMessage } from "@/core";
 import type { BackgroundJobClient } from "@/jobs";
 import { createNoopLogger, type Logger } from "@/logging";
+import type { KanaGoalSnapshot, KanaGoalUpdate } from "../goal-controller";
 import type { KanaSessionMetadata, KanaSessionTimelineEntry } from "../session";
 import type { KanaSubagentClient } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
 import type { KanaUserTaskManager } from "../user-tasks";
-import type { KanaGoalSnapshot, KanaGoalUpdate } from "./goal-controller";
+import { createWakeScheduler, type WakeEvent, type WakeScheduler } from "../wake-scheduler";
 import {
   ConversationInputCoordinator,
   type ConversationInputDisposition,
@@ -22,7 +23,6 @@ import {
   type ConversationInputRunSource,
   type ConversationScheduledInputCancellation,
 } from "./input-coordinator";
-import { createWakeScheduler, type WakeEvent, type WakeScheduler } from "./wake-scheduler";
 
 export type {
   ConversationInputDisposition,

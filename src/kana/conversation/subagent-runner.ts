@@ -6,8 +6,7 @@ import { formatError, shortId } from "@/utils";
 import type { recordKanaAgentRunAccounting } from "../accounting";
 import type { KanaAgentOptions } from "../agent";
 import { createPersistentKanaSubagentArtifactStore } from "../artifacts";
-import type { KanaConfig } from "../config";
-import type { KanaCustomProviderSnapshot } from "../custom-provider";
+import type { KanaConfig, KanaCustomProviderSnapshot } from "../config";
 import {
   createKanaSubagentJournal,
   finalOutput,

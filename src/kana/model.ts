@@ -12,21 +12,19 @@ import {
   OpenAIResponsesModel,
 } from "@/providers";
 import { KanaOpenAICodexAuth } from "./auth/openai-codex";
-import type {
-  KanaAgentRuntimeConfig,
-  KanaDeepSeekProviderConfig,
-  KanaModelConfig,
-  KanaModelProvider,
-  KanaOpenAICodexProviderConfig,
-  KanaProviderConfig,
-} from "./config";
-import type { KanaCustomModelProvider } from "./config/contracts";
 import {
   getKanaCustomProviderEntry,
   getKanaCustomProviderModel,
+  type KanaAgentRuntimeConfig,
   type KanaCustomProviderSnapshot,
+  type KanaDeepSeekProviderConfig,
+  type KanaModelConfig,
+  type KanaModelProvider,
+  type KanaOpenAICodexProviderConfig,
+  type KanaProviderConfig,
   loadKanaCustomProviderSnapshot,
-} from "./custom-provider";
+} from "./config";
+import type { KanaCustomModelProvider } from "./config/contracts";
 import { getKanaConfigPaths } from "./path";
 
 export type KanaSelectedProviderConfig =

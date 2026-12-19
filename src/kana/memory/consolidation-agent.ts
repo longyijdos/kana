@@ -1,7 +1,10 @@
 import { Agent, type AgentEvent, type AgentState, createModelCompactPolicy } from "@/agent";
 import { createNoopLogger, type Logger } from "@/logging";
-import { type KanaConfig, resolveKanaMemoryAgentConfig } from "../config";
-import type { KanaCustomProviderSnapshot } from "../custom-provider";
+import {
+  type KanaConfig,
+  type KanaCustomProviderSnapshot,
+  resolveKanaMemoryAgentConfig,
+} from "../config";
 import { createKanaAgentModelRuntime } from "../model";
 import { buildMemoryConsolidationPrompt } from "./consolidation-prompt";
 import {

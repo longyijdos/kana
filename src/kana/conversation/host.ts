@@ -17,9 +17,11 @@ import {
   type KanaConfig,
   type KanaConfigDraft,
   type KanaConfigStore,
+  type KanaCustomProviderSnapshot,
   type KanaNotificationConfig,
   type KanaToolApprovalConfig,
   type KanaTuiConfig,
+  loadKanaCustomProviderSnapshot,
   reviseKanaConfig,
 } from "../config";
 import {
@@ -27,10 +29,7 @@ import {
   type KanaToolApprovalStore,
   type KanaToolApprovals,
 } from "../config/tool-approval";
-import {
-  type KanaCustomProviderSnapshot,
-  loadKanaCustomProviderSnapshot,
-} from "../custom-provider";
+import type { KanaGoalSnapshot, KanaGoalUpdate } from "../goal-controller";
 import {
   authorizeKanaMcpServer,
   createKanaMcpConfigurationStore,
@@ -70,7 +69,7 @@ import {
   loadKanaSubagentProfiles,
 } from "../subagents";
 import type { KanaTodoStateChange } from "../todo";
-import type { KanaGoalSnapshot, KanaGoalUpdate } from "./goal-controller";
+import { createWakeScheduler, type WakeScheduler } from "../wake-scheduler";
 import { type HostedSessionAgentBinding, HostedSessionRegistry } from "./hosted-session-registry";
 import {
   type ConversationAgentIdentity,
@@ -79,7 +78,6 @@ import {
   type ConversationSessionSnapshot,
 } from "./runtime";
 import { runHostedSubagent } from "./subagent-runner";
-import { createWakeScheduler, type WakeScheduler } from "./wake-scheduler";
 
 export type KanaLaunchMode = "normal" | "clean";
 

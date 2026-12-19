@@ -10,7 +10,6 @@ import {
   type UserMessage,
 } from "@/core";
 import { formatError, parseWithSchema } from "@/utils";
-import type { KanaSubagentProfile } from "../subagents/profiles";
 import { type KanaTodoItem, normalizeKanaTodoItems } from "../todo";
 
 export const SESSION_VERSION = 6;
@@ -31,10 +30,26 @@ export type KanaSessionMetadata = {
   readonly subagent?: KanaSubagentSessionIdentity;
 };
 
+type KanaSessionSubagentProfile = {
+  readonly name: string;
+  readonly description: string;
+  readonly instructions: string;
+  readonly tools: readonly string[];
+  readonly model?: {
+    readonly provider: string;
+    readonly name: string;
+    readonly reasoningEffort?: string;
+  };
+  readonly maxOutputTokens?: number;
+  readonly contextLimit?: number;
+  readonly sourcePath?: string;
+  readonly digest: string;
+};
+
 type KanaSubagentSessionIdentity = {
   readonly parentSessionId: string;
   readonly spawnToolCallId: string;
-  readonly profile: KanaSubagentProfile;
+  readonly profile: KanaSessionSubagentProfile;
 };
 
 export type KanaSessionHeader = {

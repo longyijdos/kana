@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { KanaGoalUpdate } from "../../../src/kana/conversation/goal-controller";
+import type { KanaGoalUpdate } from "../../../src/kana/goal-controller";
 import { createUpdateGoalTool } from "../../../src/kana/tools/update-goal";
 import { validateToolArguments } from "../../../src/tools/validation";
 

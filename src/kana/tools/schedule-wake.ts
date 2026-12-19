@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import type { Tool } from "@/tools";
 import { strictObject } from "@/utils";
-import type { WakeScheduler } from "../conversation/wake-scheduler";
+import type { WakeScheduler } from "../wake-scheduler";
 
 export const scheduleWakeParameters = strictObject({
   afterMinutes: Type.Integer({

@@ -9,15 +9,12 @@ import {
   type ConversationInputRunResult,
 } from "../../../src/kana/conversation/input-coordinator";
 import {
-  createWakeScheduler,
-  type WakeScheduler,
-} from "../../../src/kana/conversation/wake-scheduler";
-import {
   type KanaSubagentClient,
   KanaSubagentManager,
   type KanaSubagentRunResult,
 } from "../../../src/kana/subagents";
 import { KanaUserTaskManager } from "../../../src/kana/user-tasks";
+import { createWakeScheduler, type WakeScheduler } from "../../../src/kana/wake-scheduler";
 import { createNoopLogger } from "../../../src/logging";
 import { MockModel } from "../../../src/providers/mock";
 import { deferred } from "../../helpers/async-control";

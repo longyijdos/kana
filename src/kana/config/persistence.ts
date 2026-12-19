@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFileAtomic } from "@/utils";
-import { serializeKanaCustomProviderExample } from "../custom-provider";
 import { getKanaConfigPaths } from "../path";
 import type { KanaConfig } from "./contracts";
+import { serializeKanaCustomProviderExample } from "./custom-provider";
 import { DEFAULT_KANA_CONFIG } from "./defaults";
 import { parseKanaConfig } from "./parser";
 import {

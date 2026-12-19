@@ -25,7 +25,21 @@ L0  core、utils、logging、version.ts 叶子模块，不依赖其它顶层模�
 
 `bun run check:architecture` 会强制执行这一分层规则，并检查 runtime 与 type-only cycle。同一个顶层 `src` 目录内使用相对导入；跨目录导入使用目标 barrel（如 `@/core`），不使用深层 alias。
 
-`src/kana` 内部继续按 `config`、`conversation`、`session`、`memory`、`skills`、`mcp`、`tools`、`auth` 和 `update` 划分 domain。共享 `KANA_HOME` 路径构造保留在产品层，因为多个 domain 都会消费它。
+`src/kana` 内部模块同样遵循严格的单向向下分层，并由 `bun run check:architecture` 强制校验：
+
+```text
+K7  index.ts                                                          对外产品 barrel
+K6  conversation                                                      对话运行时与 Host 装配
+K5  agent.ts                                                          Kana Agent 装配
+K4  prompt.ts、tools                                                  系统提示词装配与内置工具
+K3  memory、subagents                                                 复合领域
+K2  mcp、model.ts、model-management.ts、session、skills               领域能力与持久化
+K1  accounting、artifacts、auth、config、env.ts、prompts、update      配置、凭据与独立存储
+K0  context.ts、file-lock.ts、frontmatter.ts、goal-controller.ts、    无内部 kana 依赖的叶子原语
+    path.ts、todo.ts、user-tasks.ts、wake-scheduler.ts
+```
+
+共享 `KANA_HOME` 路径构造位于 K0 的 `path.ts`，以便所有更高层 domain 消费而不引入跨 domain 耦合。
 
 ## 装配入口
 

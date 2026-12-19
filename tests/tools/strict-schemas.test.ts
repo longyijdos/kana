@@ -5,7 +5,6 @@ import path from "node:path";
 import { BackgroundJobManager } from "../../src/jobs";
 import { createKanaAgent, KANA_BUILT_IN_TOOL_NAMES } from "../../src/kana/agent";
 import { DEFAULT_KANA_CONFIG } from "../../src/kana/config";
-import { createWakeScheduler } from "../../src/kana/conversation/wake-scheduler";
 import {
   createMemoryConsolidationTools,
   createMemoryConsolidationTransaction,
@@ -20,6 +19,7 @@ import {
 } from "../../src/kana/tools/schedule-wake";
 import { createTodoWriteTool } from "../../src/kana/tools/todo-write";
 import { KanaUserTaskManager } from "../../src/kana/user-tasks";
+import { createWakeScheduler } from "../../src/kana/wake-scheduler";
 import {
   createJobKillTool,
   createJobListTool,

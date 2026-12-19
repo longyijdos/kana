@@ -8,8 +8,8 @@ import {
   OPENAI_RESPONSES_MANAGED_REQUEST_FIELDS,
 } from "@/providers";
 import { errorCode, formatError, parseWithSchema, positiveInteger, strictObject } from "@/utils";
-import { isKanaCustomModelProvider, type KanaCustomModelProvider } from "./config/contracts";
-import { getKanaConfigPaths } from "./path";
+import { getKanaConfigPaths } from "../path";
+import { isKanaCustomModelProvider, type KanaCustomModelProvider } from "./contracts";
 
 export type KanaCustomProviderModel = {
   name: string;
