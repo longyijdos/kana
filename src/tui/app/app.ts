@@ -16,27 +16,20 @@ import { ConversationRuntime, type ConversationRuntimeEvent } from "@/kana";
 import { createNoopLogger, type Logger } from "@/logging";
 import type { McpOAuthHttpDiagnosticEvent } from "@/mcp";
 import { formatError } from "@/utils";
-import {
-  ChoicePrompt,
-  createSubagentInspectionView,
-  Editor,
-  TextBlock,
-  Transcript,
-} from "../components";
+import { ChoicePrompt, Editor, TextBlock, Transcript } from "../components";
 import type { Terminal } from "../runtime";
 import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
-import { activeTuiThemeName, applyTuiTheme } from "../theme";
-import { listAvailableTuiThemes, loadTuiTheme } from "../themes";
-import { renderTodoState } from "../tools";
+import { applyTuiTheme } from "../theme";
+import { loadTuiTheme } from "../themes";
 import { readGitBranch } from "../utils/git-branch";
 import { preloadSyntaxHighlighter } from "../utils/syntax-highlighter";
 import { AgentEventRenderer } from "./agent-event-renderer";
 import { AppLayout } from "./app-layout";
 import type { KanaTuiAppOptions } from "./app-options";
+import { createSlashCommandWiring, type TuiSharedContext } from "./app-wiring";
 import { BackgroundActivityController } from "./background-activity-controller";
 import { BottomAreaController } from "./bottom-area-controller";
 import { BtwController } from "./btw-controller";
-import { ContextCompactController } from "./context-compact-controller";
 import { ImageAttachmentController } from "./image-attachment-controller";
 import { InteractionErrorReporter } from "./interaction-error-reporter";
 import { LocalShellController } from "./local-shell-controller";
@@ -45,23 +38,22 @@ import { McpOAuthStatusController } from "./mcp-oauth-status-controller";
 import { MemoryActivityController } from "./memory-activity-controller";
 import { MemoryCompactController } from "./memory-compact-controller";
 import type { TuiModelSelection } from "./model-selection";
-import { formatStatusModel, ModelSelectionController } from "./model-selection-controller";
+import { formatStatusModel } from "./model-selection-controller";
 import { NotificationController } from "./notification-controller";
-import { BackgroundJobManagerController } from "./overlays/background-job-manager-controller";
+import { OverlayRegistry } from "./overlay-registry";
+import type { BackgroundJobManagerController } from "./overlays/background-job-manager-controller";
 import { ContentViewerController } from "./overlays/content-viewer-controller";
-import { InformationViewerController } from "./overlays/information-viewer-controller";
-import { McpServerManagerController } from "./overlays/mcp-server-manager-controller";
-import { ScheduledMessageManagerController } from "./overlays/scheduled-message-manager-controller";
-import { SkillManagerController } from "./overlays/skill-manager-controller";
-import { SubagentManagerController } from "./overlays/subagent-manager-controller";
-import { ToolHistoryController } from "./overlays/tool-history-controller";
+import type { McpServerManagerController } from "./overlays/mcp-server-manager-controller";
+import type { ScheduledMessageManagerController } from "./overlays/scheduled-message-manager-controller";
+import type { SubagentManagerController } from "./overlays/subagent-manager-controller";
+import type { ToolHistoryController } from "./overlays/tool-history-controller";
 import { QueuedInputController } from "./queued-input-controller";
 import { createRunInputView } from "./run-input-view";
 import { SessionLifecycleController } from "./session-lifecycle-controller";
-import { type SlashCommand, SlashCommandController } from "./slash-command-controller";
+import type { SlashCommand, SlashCommandController } from "./slash-command-controller";
 import {
   formatToolApprovalMode,
-  SlashCommandOptionsController,
+  type SlashCommandOptionsController,
 } from "./slash-command-options-controller";
 import { StatusProjectionController } from "./status-projection-controller";
 import { ToolApprovalController } from "./tool-approval-controller";
@@ -75,15 +67,11 @@ export class KanaTuiApp {
   private readonly shutdownStatus = new TextBlock("", { color: "textMuted" });
   private readonly layout: AppLayout;
   private readonly bottomArea: BottomAreaController;
+  private readonly overlays = new OverlayRegistry();
   private readonly agentEvents: AgentEventRenderer;
   private readonly sessions: SessionLifecycleController;
-  private readonly skillManager: SkillManagerController;
-  private readonly mcpServerManager?: McpServerManagerController;
   private readonly conversation: ConversationRuntime<TuiModelSelection>;
   private readonly queuedInputs: QueuedInputController;
-  private readonly scheduledMessageManager: ScheduledMessageManagerController;
-  private readonly backgroundJobManager: BackgroundJobManagerController;
-  private readonly subagentManager: SubagentManagerController;
   private readonly backgroundActivity: BackgroundActivityController;
   private readonly memoryActivity: MemoryActivityController;
   private readonly status: StatusProjectionController;
@@ -92,23 +80,18 @@ export class KanaTuiApp {
   private readonly localShell: LocalShellController;
   private readonly contentViewer: ContentViewerController;
   private readonly btw: BtwController;
-  private readonly toolHistory: ToolHistoryController;
   private readonly slashCommands: SlashCommandController;
+  private readonly mcpServerManager?: McpServerManagerController;
+  private readonly scheduledMessageManager: ScheduledMessageManagerController;
+  private readonly backgroundJobManager: BackgroundJobManagerController;
+  private readonly subagentManager: SubagentManagerController;
+  private readonly toolHistory: ToolHistoryController;
   private readonly slashCommandOptions: SlashCommandOptionsController;
   private readonly notifications: NotificationController;
   private readonly memoryCompact: MemoryCompactController;
-  private readonly contextCompact: ContextCompactController;
   private readonly imageAttachments: ImageAttachmentController;
-  private readonly informationViewer: InformationViewerController;
-  private readonly modelSelection: ModelSelectionController;
   private readonly mcpOAuthStatus: McpOAuthStatusController;
   private readonly mcpLifecycle: McpLifecycleController;
-  // Markdown rendering features shared by every transcript and viewer block.
-  private readonly richText: {
-    readonly hyperlinks: boolean;
-    readonly renderLatex: boolean;
-    readonly renderMermaid: boolean;
-  };
   private readonly getLogger: () => Logger;
   private readonly unsubscribeConversationEvents: () => void;
   private stopping = false;
@@ -135,7 +118,7 @@ export class KanaTuiApp {
     this.getLogger = options.diagnostics?.getLogger ?? createNoopLogger;
     // The config enables the feature but never forces OSC 8 through a terminal
     // that the runtime could not positively identify as hyperlink-capable.
-    this.richText = {
+    const richText = {
       hyperlinks: options.ui.config.hyperlinks && terminal.supportsHyperlinks === true,
       renderLatex: options.ui.config.renderLatex,
       renderMermaid: options.ui.config.renderMermaid,
@@ -150,10 +133,7 @@ export class KanaTuiApp {
       canStartQueuedRun: () =>
         !this.status.running &&
         !this.mcpLifecycle.loading &&
-        !this.mcpServerManager?.active &&
-        !this.scheduledMessageManager.active &&
-        !this.backgroundJobManager.active &&
-        !this.subagentManager.active &&
+        !this.overlays.hasBlockingActive() &&
         !this.quitConfirmation &&
         !this.stopping,
       getLogger: this.getLogger,
@@ -185,7 +165,7 @@ export class KanaTuiApp {
     this.agentEvents = new AgentEventRenderer({
       transcript: this.transcript,
       tui: this.tui,
-      ...this.richText,
+      ...richText,
       smoothTextStreaming: options.ui.config.smoothTextStreaming,
       updateContextUsage: (contextUsage) => this.status.update({ contextUsage }),
     });
@@ -206,6 +186,16 @@ export class KanaTuiApp {
       layout: this.layout,
       tui: this.tui,
     });
+    const showError = (error: unknown): void => this.errors.showInteractionError(error);
+    const ui: TuiSharedContext = {
+      editor: this.editor,
+      bottomArea: this.bottomArea,
+      transcript: this.transcript,
+      tui: this.tui,
+      richText,
+      showError,
+      getLogger: this.getLogger,
+    };
     this.mcpLifecycle = new McpLifecycleController({
       transcript: this.transcript,
       tui: this.tui,
@@ -223,99 +213,19 @@ export class KanaTuiApp {
         this.bottomArea.clearFocus();
       },
     });
-    this.skillManager = new SkillManagerController({
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      loadSkills: this.options.skills.load,
-      saveEnabledGlobalSkills: this.options.skills.saveEnabledGlobalNames,
-      onSkillsChanged: () => this.refreshAgentSystemPrompt(),
-      showError: (error) => this.showInteractionError(error),
-    });
-    if (!cleanMode && this.options.mcp?.management) {
-      const mcp = this.options.mcp.management;
-      this.mcpServerManager = new McpServerManagerController({
-        editor: this.editor,
+    this.contentViewer = this.overlays.register(
+      new ContentViewerController({
         bottomArea: this.bottomArea,
         transcript: this.transcript,
-        tui: this.tui,
-        loadServers: mcp.loadServers,
-        saveEnabledServerIds: mcp.saveEnabledServerIds,
-        authorizeServer: mcp.authorizeServer,
-        signOutServer: mcp.signOutServer,
-        showError: (error) => this.showInteractionError(error),
-        onClose: (changed) => {
-          if (changed) {
-            void this.mcpLifecycle.reload();
-          } else {
-            this.conversation.notifyCanStartQueuedRun();
-          }
-        },
-      });
-    }
-    this.contentViewer = new ContentViewerController({
-      bottomArea: this.bottomArea,
-      transcript: this.transcript,
-    });
+      }),
+    );
     this.btw = new BtwController({
       bottomArea: this.bottomArea,
       getContext: () => this.conversation.getStableContext(),
       requestRender: () => this.tui.requestRender(),
-      showError: (error) => this.showInteractionError(error),
+      showError,
       getLogger: this.getLogger,
-      ...this.richText,
-    });
-    this.informationViewer = new InformationViewerController({
-      editor: this.editor,
-      contentViewer: this.contentViewer,
-      cleanMode,
-      ...this.richText,
-      loadMemory: this.options.memory.load,
-      loadUsage: this.options.usage.load,
-      renderTodos: (width) => renderTodoState(this.conversation.todoState, width),
-      showError: (error) => this.showInteractionError(error),
-    });
-    this.toolHistory = new ToolHistoryController({
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      transcript: this.transcript,
-      contentViewer: this.contentViewer,
-    });
-    this.scheduledMessageManager = new ScheduledMessageManagerController({
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      tui: this.tui,
-      getSchedules: () => this.conversation.inputQueue.scheduled,
-      schedule: (afterMinutes, message, options) =>
-        this.conversation.scheduleInput(afterMinutes, message, options),
-      cancel: (id) => this.conversation.cancelScheduledInput(id),
-      showError: (error) => this.showInteractionError(error),
-      collapseLongPastes: options.ui.config.collapseLongPastes,
-      onClose: () => this.conversation.notifyCanStartQueuedRun(),
-    });
-    this.backgroundJobManager = new BackgroundJobManagerController({
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      tui: this.tui,
-      getJobs: this.forActiveSession(this.options.conversation.getBackgroundJobs),
-      showError: (error) => this.showInteractionError(error),
-      onClose: () => this.conversation.notifyCanStartQueuedRun(),
-    });
-    this.subagentManager = new SubagentManagerController({
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      tui: this.tui,
-      getSubagents: this.forActiveSession(this.options.conversation.getSubagents),
-      loadProfiles: () =>
-        this.options.conversation.loadSubagentProfiles?.() ?? {
-          profiles: [],
-          diagnostics: [],
-        },
-      inspect: (inspection, onBack) => {
-        this.contentViewer.open(createSubagentInspectionView(inspection, this.richText), onBack);
-      },
-      renderOptions: this.richText,
-      showError: (error) => this.showInteractionError(error),
-      onClose: () => this.conversation.notifyCanStartQueuedRun(),
+      ...richText,
     });
     this.backgroundActivity = new BackgroundActivityController({
       editor: this.editor,
@@ -329,48 +239,9 @@ export class KanaTuiApp {
       source: this.options.memory.activity,
       editor: this.editor,
       tui: this.tui,
-      showError: (error) => this.showInteractionError(error),
+      showError,
     });
     this.memoryActivity.bind();
-    this.modelSelection = new ModelSelectionController({
-      conversation: this.conversation,
-      editor: this.editor,
-      transcript: this.transcript,
-      tui: this.tui,
-      bottomArea: this.bottomArea,
-      status: this.status,
-      showError: (error) => this.showInteractionError(error),
-      getLogger: this.getLogger,
-    });
-    this.slashCommandOptions = new SlashCommandOptionsController({
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      onUsageScope: (scope) => this.informationViewer.openUsage(scope),
-      onMemoryShow: (scope) => this.informationViewer.openMemory(scope),
-      onMemoryCompact: (scope, request) => {
-        this.bottomArea.showFallback();
-        void this.memoryCompact.compact(scope, request);
-      },
-      getApprovalMode: () => this.toolApproval.mode,
-      getUserTasks: this.forActiveSession(this.options.conversation.getUserTasks),
-      onApprovalModeSelect: (mode) => {
-        this.bottomArea.showFallback();
-        this.setToolApprovalMode(mode);
-      },
-      collapseLongPastes: options.ui.config.collapseLongPastes,
-      getModelSettings: this.options.models?.getSettings,
-      onModelSelect: (selection) => {
-        this.modelSelection.switch(selection);
-      },
-      getThemeSettings: () => ({
-        active: activeTuiThemeName,
-        available: (this.options.ui.theme?.list ?? listAvailableTuiThemes)(),
-      }),
-      onThemeSelect: (themeName) => {
-        this.switchTheme(themeName);
-      },
-      showError: (error) => this.showInteractionError(error),
-    });
     this.toolApproval = new ToolApprovalController({
       ...options.toolApproval,
       editor: this.editor,
@@ -410,139 +281,78 @@ export class KanaTuiApp {
       onRunEnd: () => this.finishAuxiliaryRun(),
       getLogger: this.getLogger,
     });
-    this.contextCompact = new ContextCompactController({
-      tui: this.tui,
-      canCompact: () => !this.stopping && !this.mcpLifecycle.loading,
-      onStart: () => this.agentEvents.beginManualCompaction(),
-      onFinally: () => this.agentEvents.finishManualCompaction(),
-      compact: () => this.conversation.compact(),
-    });
     this.imageAttachments = new ImageAttachmentController({
       editor: this.editor,
       tui: this.tui,
       getModelMetadata: () => this.conversation.state.model.metadata,
       getModelSettings: this.options.models?.getSettings,
-      showError: (error) => this.showInteractionError(error),
+      showError,
       getLogger: this.getLogger,
     });
     this.mcpOAuthStatus = new McpOAuthStatusController({
       transcript: this.transcript,
       tui: this.tui,
     });
-    this.sessions = new SessionLifecycleController({
+    this.sessions = this.overlays.register(
+      new SessionLifecycleController({
+        conversation: this.conversation,
+        editor: this.editor,
+        bottomArea: this.bottomArea,
+        transcript: this.transcript,
+        tui: this.tui,
+        ...richText,
+        isRunning: () => this.status.running,
+        closeOtherOverlays: () => this.overlays.closeOthers(this.sessions),
+        closeContentViewer: () => this.contentViewer.close(),
+        resetAgentEvents: () => this.agentEvents.resetRun(),
+        clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
+        updateContextUsage: () => this.status.updateContextUsage(),
+        showError,
+        stop: () => {
+          this.requestExit();
+        },
+        submitPrompt: (prompt) => this.submitPrompt(prompt),
+        activateSession: () => {
+          void this.activateCurrentSession();
+        },
+        savedSessionsAvailable: !cleanMode,
+      }),
+    );
+    const wiring = createSlashCommandWiring({
+      ui,
+      options: this.options,
+      cleanMode,
+      overlays: this.overlays,
       conversation: this.conversation,
-      editor: this.editor,
-      bottomArea: this.bottomArea,
-      transcript: this.transcript,
-      tui: this.tui,
-      ...this.richText,
-      isRunning: () => this.status.running,
-      closeOtherOverlays: () => this.closeOverlays(this.sessions),
-      closeContentViewer: () => this.contentViewer.close(),
-      resetAgentEvents: () => this.agentEvents.resetRun(),
-      clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
-      updateContextUsage: () => this.updateContextUsage(),
-      showError: (error) => this.showInteractionError(error),
-      stop: () => {
-        this.requestExit();
-      },
+      status: this.status,
+      agentEvents: this.agentEvents,
+      contentViewer: this.contentViewer,
+      sessions: this.sessions,
+      btw: this.btw,
+      mcpLifecycle: this.mcpLifecycle,
+      mcpOAuthStatus: this.mcpOAuthStatus,
+      memoryCompact: this.memoryCompact,
+      imageAttachments: this.imageAttachments,
+      toolApproval: this.toolApproval,
+      forActiveSession: (get) => this.forActiveSession(get),
+      isStopping: () => this.stopping,
+      requestExit: () => this.requestExit(),
       submitPrompt: (prompt) => this.submitPrompt(prompt),
-      activateSession: () => {
-        void this.activateCurrentSession();
-      },
-      savedSessionsAvailable: !cleanMode,
+      startGoal: (objective) => this.startGoal(objective),
+      setToolApprovalMode: (mode) => this.setToolApprovalMode(mode),
+      switchTheme: (themeName) => this.switchTheme(themeName),
     });
-    this.slashCommands = new SlashCommandController({
-      isRunning: () => this.status.running,
-      stop: () => {
-        this.requestExit();
-      },
-      submitRaw: (raw) => {
-        void this.submitPrompt(raw);
-      },
-      showError: (error) => this.showInteractionError(error),
-      showHelp: () => this.informationViewer.openHelp(),
-      openBtw: (question) => {
-        this.editor.clear();
-        this.contentViewer.close();
-        this.btw.handle(question);
-      },
-      clear: () => {
-        this.contentViewer.close();
-        if (!this.status.running) {
-          this.agentEvents.resetRun();
-        }
-        this.transcript.clear();
-        this.mcpOAuthStatus.clear();
-        this.editor.clear();
-        this.tui.requestRender();
-      },
-      startNewSession: () => {
-        this.editor.clear();
-        void this.sessions.startNew();
-      },
-      forkSession: (prompt) => {
-        this.editor.clear();
-        if (!this.unavailableInCleanMode("Forking sessions is")) void this.forkSession(prompt);
-      },
-      resumeSession: (sessionId) => {
-        if (!this.unavailableInCleanMode("Saved sessions are"))
-          void this.sessions.resume(sessionId);
-      },
-      openResumePicker: () => {
-        this.editor.clear();
-        if (!this.unavailableInCleanMode("Saved sessions are")) this.sessions.openResume();
-      },
-      openSkillManager: () => {
-        this.editor.clear();
-        this.openSkillManager();
-      },
-      openMcpServerManager: () => {
-        this.editor.clear();
-        this.openMcpServerManager();
-      },
-      openScheduledMessageManager: () => {
-        this.editor.clear();
-        this.openOverlay(this.scheduledMessageManager, () => this.scheduledMessageManager.open());
-      },
-      openBackgroundJobManager: () => {
-        this.editor.clear();
-        this.openOverlay(this.backgroundJobManager, () => this.backgroundJobManager.open());
-      },
-      openSubagentManager: () => {
-        this.editor.clear();
-        this.openSubagentManager();
-      },
-      startGoal: (objective) => {
-        this.editor.clear();
-        void this.startGoal(objective);
-      },
-      openTodo: () => {
-        this.editor.clear();
-        this.openOverlay(this.contentViewer, () => this.informationViewer.openTodos());
-      },
-      openTask: () => this.slashCommandOptions.openTask(),
-      openToolHistory: () => {
-        this.editor.clear();
-        this.openOverlay(this.toolHistory, () => this.toolHistory.open());
-      },
-      attachImageFile: (path) => {
-        void this.imageAttachments.attachFile(path);
-      },
-      openApproval: () => this.slashCommandOptions.openApproval(),
-      openModel: () => this.slashCommandOptions.openModel(),
-      openTheme: () => this.slashCommandOptions.openTheme(),
-      openMemory: () => this.openMemory(),
-      compactContext: () => {
-        this.editor.clear();
-        void this.contextCompact.compact();
-      },
-      openUsage: () => this.slashCommandOptions.openUsage(),
-    });
+    this.slashCommands = wiring.slashCommands;
+    this.mcpServerManager = wiring.mcpServerManager;
+    this.scheduledMessageManager = wiring.scheduledMessageManager;
+    this.backgroundJobManager = wiring.backgroundJobManager;
+    this.subagentManager = wiring.subagentManager;
+    this.toolHistory = wiring.toolHistory;
+    this.slashCommandOptions = wiring.slashCommandOptions;
     this.unsubscribeConversationEvents = this.conversation.subscribe((event) =>
       this.handleConversationEvent(event),
     );
-    this.updateContextUsage();
+    this.status.updateContextUsage();
   }
 
   start(): void {
@@ -605,7 +415,7 @@ export class KanaTuiApp {
       }
     };
     this.editor.onError = (error) => {
-      this.showInteractionError(error);
+      this.errors.showInteractionError(error);
     };
 
     this.tui.start();
@@ -701,10 +511,7 @@ export class KanaTuiApp {
     const btwSettled = this.btw.dispose();
     this.localShell.abort();
     this.memoryCompact.abort();
-    this.scheduledMessageManager.close();
-    this.backgroundJobManager.close();
-    this.subagentManager.close();
-    this.mcpServerManager?.close();
+    this.overlays.closeOnStop();
     this.backgroundActivity.unbind();
     this.memoryActivity.unbind();
     this.errors.dispose();
@@ -748,7 +555,7 @@ export class KanaTuiApp {
     // MCP manager menu cannot open during a run, so replacement is race-free.
     this.conversation.reconfigure();
     this.agentEvents.resetRun();
-    this.updateContextUsage();
+    this.status.updateContextUsage();
   }
 
   private handleGlobalInput(data: string): { consume?: boolean } | undefined {
@@ -825,78 +632,6 @@ export class KanaTuiApp {
     this.slashCommands.handle(command);
   }
 
-  private async forkSession(prompt: string): Promise<void> {
-    await this.sessions.fork(prompt);
-  }
-
-  private refreshAgentSystemPrompt(): void {
-    this.conversation.reconfigure();
-  }
-
-  private openSkillManager(): void {
-    if (this.unavailableInCleanMode("Skills are")) return;
-    this.openOverlay(this.skillManager, () => this.skillManager.open(), { idleOnly: true });
-  }
-
-  private openMcpServerManager(): void {
-    if (this.unavailableInCleanMode("MCP management is")) return;
-    const manager = this.mcpServerManager;
-    if (!manager) {
-      this.showInteractionError(new Error("MCP management is unavailable."));
-      return;
-    }
-    this.openOverlay(manager, () => manager.open(), { idleOnly: true });
-  }
-
-  private openSubagentManager(): void {
-    if (this.unavailableInCleanMode("Subagents are")) return;
-    this.openOverlay(this.subagentManager, () => this.subagentManager.open());
-  }
-
-  // Bottom-area overlays are mutually exclusive. Overlays that reconfigure the
-  // Agent (Skills, MCP) cannot open while a run is active.
-  private openOverlay(
-    target: BottomOverlay,
-    open: () => void,
-    options: { idleOnly?: boolean } = {},
-  ): void {
-    if (options.idleOnly && this.status.running) {
-      return;
-    }
-    this.closeOverlays(target);
-    open();
-  }
-
-  private closeOverlays(except?: BottomOverlay): void {
-    const overlays: (BottomOverlay | undefined)[] = [
-      this.sessions,
-      this.contentViewer,
-      this.skillManager,
-      this.mcpServerManager,
-      this.scheduledMessageManager,
-      this.backgroundJobManager,
-      this.subagentManager,
-      this.toolHistory,
-      this.slashCommandOptions,
-    ];
-    for (const overlay of overlays) {
-      if (overlay !== except) overlay?.close();
-    }
-  }
-
-  private openMemory(): void {
-    this.editor.clear();
-    if (!this.unavailableInCleanMode("Memory is")) this.slashCommandOptions.openMemory();
-  }
-
-  // Reports features that need persistence or customizations, which a clean
-  // launch does not load. Returns true when the feature is unavailable.
-  private unavailableInCleanMode(subject: `${string} ${"is" | "are"}`): boolean {
-    if (this.options.launch.mode !== "clean") return false;
-    this.showInteractionError(new Error(`${subject} unavailable in clean mode.`));
-    return true;
-  }
-
   private handleConversationEvent(event: ConversationRuntimeEvent): void {
     switch (event.type) {
       case "run_start": {
@@ -919,7 +654,7 @@ export class KanaTuiApp {
         if (event.event.type === "message_end") {
           this.status.recordUsage(event.event.message.usage);
         } else if (event.event.type === "turn_end") {
-          this.updateContextUsage(event.event.estimatedContextTokens);
+          this.status.updateContextUsage(event.event.estimatedContextTokens);
           this.refreshWorkspaceStatus();
           this.tui.requestRender();
         } else if (event.event.type === "context_compacted") {
@@ -937,7 +672,7 @@ export class KanaTuiApp {
 
       case "run_error":
         if (!this.agentEvents.failManualCompaction(formatError(event.error))) {
-          this.showRunError(event.error);
+          this.errors.showRunError(event.error);
         }
         this.finishConversationRun(true);
         break;
@@ -1003,14 +738,6 @@ export class KanaTuiApp {
     });
   }
 
-  private showRunError(error: unknown): void {
-    this.errors.showRunError(error);
-  }
-
-  private showInteractionError(error: unknown): void {
-    this.errors.showInteractionError(error);
-  }
-
   private async submitPrompt(
     value: string,
     images: UserImage[] = [],
@@ -1056,7 +783,7 @@ export class KanaTuiApp {
     }
     const imageInputError = this.imageAttachments.getInputError(images);
     if (imageInputError) {
-      this.showInteractionError(imageInputError);
+      this.errors.showInteractionError(imageInputError);
       return undefined;
     }
     return createUserMessage({
@@ -1088,7 +815,7 @@ export class KanaTuiApp {
       await this.conversation.startGoal(objective);
     } catch (error) {
       if (this.conversation.goal?.id === previousGoalId) {
-        this.showInteractionError(error);
+        this.errors.showInteractionError(error);
       }
     }
   }
@@ -1164,12 +891,8 @@ export class KanaTuiApp {
       );
     } catch (error) {
       this.getLogger().error("tui.theme_switch_failed", { name, error });
-      this.showInteractionError(error);
+      this.errors.showInteractionError(error);
     }
-  }
-
-  private updateContextUsage(estimatedTokens?: number): void {
-    this.status.updateContextUsage(estimatedTokens);
   }
 
   private syncGoalStatus(): void {
@@ -1190,5 +913,3 @@ export class KanaTuiApp {
 function formatExitLine(label: string, value: string): string {
   return `${`${label}:`.padEnd(13)}${value}`;
 }
-
-type BottomOverlay = { close(): void };
