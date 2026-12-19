@@ -10,7 +10,7 @@ import { BottomAreaController } from "../../../../src/tui/app/bottom-area-contro
 import { ScheduledMessageManagerController } from "../../../../src/tui/app/overlays/scheduled-message-manager-controller";
 import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
-import type { Component, Tui } from "../../../../src/tui/runtime";
+import { createTuiStub } from "../app-fixture";
 
 describe("scheduled message manager controller", () => {
   test("keeps a static snapshot until R refreshes it, then restores the queued-run gate", () => {
@@ -250,16 +250,4 @@ function wake(
 
 function cloneWake(event: WakeEvent): WakeEvent {
   return { ...event, dueAt: new Date(event.dueAt.getTime()) };
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

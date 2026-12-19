@@ -4,7 +4,7 @@ import { BottomAreaController } from "../../../../src/tui/app/bottom-area-contro
 import { SkillManagerController } from "../../../../src/tui/app/overlays/skill-manager-controller";
 import { Editor, TextBlock, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
-import type { Component, Tui } from "../../../../src/tui/runtime";
+import { createTuiStub } from "../app-fixture";
 
 describe("skill manager controller", () => {
   test("saves and refreshes once when an edited draft closes", () => {
@@ -140,16 +140,4 @@ function createHarness(options: { save?: () => void; refresh?: () => void } = {}
     saved,
     refreshCount: () => refreshCount,
   };
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

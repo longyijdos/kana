@@ -7,6 +7,7 @@ import type { Message } from "../../src/core";
 import type { Logger, LogMetadata } from "../../src/logging";
 import type { CodemodeToolContext } from "../../src/tools";
 import type { Tool } from "../../src/tools/tool";
+import { waitFor } from "../helpers/async-control";
 
 const parameters = Type.Object({});
 const labeledParameters = Type.Object({
@@ -2078,14 +2079,4 @@ function toolCall(id: string, name: string) {
       label: id,
     },
   };
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error("Condition was not met.");
 }

@@ -6,7 +6,7 @@ import type { TuiModelSelection } from "../../../src/tui/app/model-selection";
 import { SessionLifecycleController } from "../../../src/tui/app/session-lifecycle-controller";
 import { Editor, Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
-import type { Component, Tui } from "../../../src/tui/runtime";
+import { createTuiStub } from "./app-fixture";
 
 describe("session lifecycle controller", () => {
   test("forks the conversation before clearing overlays and submitting the prompt", async () => {
@@ -14,7 +14,7 @@ describe("session lifecycle controller", () => {
     const editor = new Editor({ model: "test-model" });
     editor.setText("draft");
     const transcript = new Transcript();
-    const tui = createTuiStub(events);
+    const tui = createTuiStub(() => events.push("render"));
     const layout = new AppLayout({ main: transcript, bottom: editor });
     const conversation = {
       sessionId: "source-session",
@@ -56,15 +56,3 @@ describe("session lifecycle controller", () => {
     ]);
   });
 });
-
-function createTuiStub(events: string[]): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => events.push("render"),
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
-}

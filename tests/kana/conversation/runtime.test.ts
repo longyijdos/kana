@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Agent, createPromptAssembly } from "../../../src/agent";
-import {
-  AssistantEventStream,
-  type AssistantMessage,
-  type Model,
-  type ModelContext,
-  type ModelMetadata,
-} from "../../../src/core";
+import { AssistantEventStream, BaseModel, type ModelContext } from "../../../src/core";
 import { BackgroundJobManager } from "../../../src/jobs";
 import {
   ConversationRuntime,
@@ -18,8 +12,9 @@ import {
 import { KanaSubagentManager, type KanaSubagentRunResult } from "../../../src/kana/subagents";
 import { createNoopLogger } from "../../../src/logging";
 import { MockModel } from "../../../src/providers/mock";
-import { deferred } from "../../helpers/async-control";
+import { deferred, waitFor } from "../../helpers/async-control";
 import { messageIdentityForTest } from "../../helpers/messages";
+import { emitTextMessage, TEST_MODEL_METADATA } from "../../helpers/test-model";
 
 describe("ConversationRuntime", () => {
   test.each([false, true])(
@@ -881,32 +876,16 @@ function deferredJob(): {
   return deferred();
 }
 
-class ControlledModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "controlled",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
+class ControlledModel extends BaseModel {
+  readonly metadata = { ...TEST_MODEL_METADATA, model: "controlled" };
   readonly contexts: ModelContext[] = [];
   private readonly streams: AssistantEventStream[] = [];
 
   stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push({
-      ...context,
-      messages: structuredClone(context.messages),
-    });
+    this.contexts.push({ ...context, messages: [...context.messages] });
     const stream = new AssistantEventStream();
     this.streams.push(stream);
     return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
   }
 
   finish(index: number, text: string): void {
@@ -914,42 +893,6 @@ class ControlledModel implements Model {
     if (!stream) {
       throw new Error(`Missing controlled stream ${index}.`);
     }
-    const message: AssistantMessage = {
-      ...messageIdentityForTest("assistant"),
-      role: "assistant",
-      content: [{ type: "text", text }],
-    };
-    stream.push({
-      type: "start",
-      snapshot: { ...message, content: [] },
-    });
-    stream.push({ type: "text_start", contentIndex: 0, snapshot: structuredClone(message) });
-    stream.push({
-      type: "text_delta",
-      contentIndex: 0,
-      delta: text,
-      snapshot: structuredClone(message),
-    });
-    stream.push({
-      type: "text_end",
-      contentIndex: 0,
-      content: text,
-      snapshot: structuredClone(message),
-    });
-    stream.end({
-      type: "done",
-      reason: "stop",
-      message: structuredClone(message),
-    });
+    emitTextMessage(stream, text);
   }
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await Promise.resolve();
-  }
-  throw new Error("Condition was not met.");
 }

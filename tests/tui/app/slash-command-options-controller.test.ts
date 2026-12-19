@@ -5,8 +5,9 @@ import { BottomAreaController } from "../../../src/tui/app/bottom-area-controlle
 import { SlashCommandOptionsController } from "../../../src/tui/app/slash-command-options-controller";
 import { Editor, Transcript } from "../../../src/tui/components";
 import { bold, color, stripAnsi } from "../../../src/tui/render";
-import type { Component, Tui } from "../../../src/tui/runtime";
+import type { Component } from "../../../src/tui/runtime";
 import { tuiTheme } from "../../../src/tui/theme";
+import { createTuiStub } from "./app-fixture";
 
 describe("slash command options controller", () => {
   test("keeps an empty task list open until Esc", () => {
@@ -348,16 +349,4 @@ class TrackingBottomAreaController extends BottomAreaController {
     this.restoreCalls.push(focus);
     return super.restore(component, focus);
   }
-}
-
-function createTuiStub(): Tui {
-  let focusedComponent: Component | undefined;
-
-  return {
-    requestRender: () => {},
-    getFocus: () => focusedComponent,
-    setFocus: (component: Component | undefined) => {
-      focusedComponent = component;
-    },
-  } as unknown as Tui;
 }

@@ -17,7 +17,7 @@ import { KanaUserTaskManager } from "../../../src/kana/user-tasks";
 import { createWakeScheduler, type WakeScheduler } from "../../../src/kana/wake-scheduler";
 import { createNoopLogger } from "../../../src/logging";
 import { MockModel } from "../../../src/providers/mock";
-import { deferred } from "../../helpers/async-control";
+import { deferred, waitFor } from "../../helpers/async-control";
 import { messageIdentityForTest, messageIdForTest } from "../../helpers/messages";
 
 describe("ConversationInputCoordinator", () => {
@@ -665,14 +665,4 @@ function subagentProfile() {
 
 function subagentResult(output: string): KanaSubagentRunResult {
   return { status: "completed", output, messages: [], terminalReason: "stop" };
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await Promise.resolve();
-  }
-  throw new Error("Timed out waiting for condition.");
 }

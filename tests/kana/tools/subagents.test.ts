@@ -10,6 +10,7 @@ import {
   createSpawnSubagentTool,
   createWaitSubagentTool,
 } from "../../../src/kana/tools";
+import { deferred } from "../../helpers/async-control";
 import { createToolContext, expectToolResult } from "../../tools/workspace-fixture";
 
 describe("subagent tools", () => {
@@ -185,15 +186,4 @@ function result(output: string): KanaSubagentRunResult {
     messages: [],
     terminalReason: "stop",
   };
-}
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
 }

@@ -2,13 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { Type } from "typebox";
 import { createLogger } from "@/logging";
 import { Agent, type AgentConfig } from "../../src/agent";
-import {
-  AssistantEventStream,
-  type AssistantMessage,
-  BaseModel,
-  type Model,
-  type ModelContext,
-} from "../../src/core";
+import type { Model } from "../../src/core";
 import {
   type HeadlessOutputStream,
   parseHeadlessTimeout,
@@ -26,7 +20,12 @@ import {
 import { createUpdateGoalTool } from "../../src/kana/tools";
 import { MockModel } from "../../src/providers/mock";
 import type { Tool } from "../../src/tools";
-import { messageIdentityForTest } from "../helpers/messages";
+import {
+  emitStreamError,
+  emitTextMessage,
+  emitToolCallMessages,
+  TestModel,
+} from "../helpers/test-model";
 
 describe("headless output protocol", () => {
   test.each(["event", "completion"] as const)(
@@ -744,96 +743,25 @@ type ScriptedModelResponse =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; args: Record<string, unknown> };
 
-class ScriptedModel extends BaseModel {
-  readonly metadata = new MockModel({ provider: "mock", model: "mock" }).metadata;
-  private invocation = 0;
-
-  constructor(private readonly responses: readonly ScriptedModelResponse[]) {
-    super();
-  }
-
-  stream(_context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
-    const response = this.responses[this.invocation];
-    this.invocation += 1;
-
-    queueMicrotask(() => {
-      if (!response) {
-        stream.error({
-          type: "error",
-          reason: "error",
-          error: new Error("Scripted model ran out of responses."),
-          snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-        });
-        return;
-      }
-      if (response.type === "tool") {
-        const toolCall = {
-          type: "tool_call" as const,
-          id: "call-1",
-          name: response.name,
-          args: response.args,
-        };
-        const message: AssistantMessage = {
-          ...messageIdentityForTest("assistant"),
-          role: "assistant",
-          stopReason: "toolUse",
-          content: [toolCall],
-        };
-        stream.push({
-          type: "start",
-          snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-        });
-        stream.push({
-          type: "toolcall_start",
-          contentIndex: 0,
-          snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-        });
-        stream.push({
-          type: "toolcall_end",
-          contentIndex: 0,
-          toolCall,
-          snapshot: message,
-        });
-        stream.end({ type: "done", reason: "toolUse", message });
-        return;
-      }
-
-      const message: AssistantMessage = {
-        ...messageIdentityForTest("assistant"),
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: response.text }],
-      };
-      stream.push({
-        type: "start",
-        snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-      });
-      stream.push({
-        type: "text_start",
-        contentIndex: 0,
-        snapshot: {
-          ...messageIdentityForTest("assistant"),
-          role: "assistant",
-          content: [{ type: "text", text: "" }],
-        },
-      });
-      stream.push({
-        type: "text_delta",
-        contentIndex: 0,
-        delta: response.text,
-        snapshot: message,
-      });
-      stream.push({
-        type: "text_end",
-        contentIndex: 0,
-        content: response.text,
-        snapshot: message,
-      });
-      stream.end({ type: "done", reason: "stop", message });
-    });
-
-    return stream;
+class ScriptedModel extends TestModel {
+  constructor(responses: readonly ScriptedModelResponse[]) {
+    super(
+      (stream, _context, callIndex) => {
+        const response = responses[callIndex - 1];
+        if (!response) {
+          emitStreamError(stream, "error", new Error("Scripted model ran out of responses."));
+          return;
+        }
+        if (response.type === "tool") {
+          emitToolCallMessages(stream, [
+            { id: "call-1", name: response.name, args: response.args },
+          ]);
+          return;
+        }
+        emitTextMessage(stream, response.text);
+      },
+      new MockModel({ provider: "mock", model: "mock" }).metadata,
+    );
   }
 }
 

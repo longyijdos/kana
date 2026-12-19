@@ -5,8 +5,8 @@ import { BottomAreaController } from "../../../../src/tui/app/bottom-area-contro
 import { BackgroundJobManagerController } from "../../../../src/tui/app/overlays/background-job-manager-controller";
 import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
-import type { Component, Tui } from "../../../../src/tui/runtime";
 import { deferred, waitFor } from "../../../helpers/async-control";
+import { createTuiStub } from "../app-fixture";
 
 describe("background Job manager controller", () => {
   test("opens with terminal Jobs without acknowledging their completion", async () => {
@@ -126,14 +126,3 @@ describe("background Job manager controller", () => {
     await jobManager.close();
   });
 });
-
-function createTuiStub(): Tui {
-  let focus: Component | undefined;
-  return {
-    requestRender: () => {},
-    getFocus: () => focus,
-    setFocus: (component: Component | undefined) => {
-      focus = component;
-    },
-  } as unknown as Tui;
-}

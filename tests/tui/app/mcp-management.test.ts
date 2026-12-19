@@ -4,6 +4,7 @@ import { createWakeScheduler } from "../../../src/kana";
 import { KanaTuiApp } from "../../../src/tui/app/app";
 import { stripAnsi } from "../../../src/tui/render";
 import type { Component } from "../../../src/tui/runtime";
+import { waitFor } from "../../helpers/async-control";
 import {
   createTuiAgentStub as createAgentStub,
   createTuiAppOptions as createOptions,
@@ -260,15 +261,4 @@ type AppInternals = {
 
 function renderTranscript(transcript: { render(width: number): string[] }): string {
   return stripAnsi(transcript.render(80).join("\n"));
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-    await Promise.resolve();
-  }
-
-  throw new Error("Condition was not met.");
 }

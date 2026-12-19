@@ -5,189 +5,80 @@ import { createLogger } from "@/logging";
 import { Agent, type ContextCheckpoint, createPromptAssembly } from "../../src/agent";
 import type { AgentEvent } from "../../src/agent/events";
 import { estimateContextTokens } from "../../src/agent/token-estimate";
-import type { ModelContext } from "../../src/core/context";
 import { type AssistantMessage, createUserMessage, type Message } from "../../src/core/messages";
-import type { Model, ModelMetadata, ModelUsage } from "../../src/core/model";
-import { AssistantEventStream } from "../../src/core/stream";
+import type { ModelMetadata, ModelUsage } from "../../src/core/model";
 import type { Tool } from "../../src/tools/tool";
 import { deferred } from "../helpers/async-control";
 import { createRecordingLogger, type RecordedLog } from "../helpers/logging";
 import { messageIdentityForTest } from "../helpers/messages";
+import { emitTextMessage, emitToolCallMessages, TestModel } from "../helpers/test-model";
 
-class TextModel implements Model {
-  readonly metadata: ModelMetadata;
-  readonly contexts: ModelContext[] = [];
-
+class TextModel extends TestModel {
   constructor(
-    private readonly response = "hello",
-    private readonly usage?: ModelUsage,
-    private readonly identity?: Pick<AssistantMessage, "id" | "provenance">,
+    response = "hello",
+    usage?: ModelUsage,
+    identity?: Pick<AssistantMessage, "id" | "provenance">,
     metadata?: Partial<ModelMetadata>,
   ) {
-    this.metadata = {
-      provider: "test",
+    super((stream) => emitTextMessage(stream, response, { usage, identity }), {
       model: "text",
-      contextWindow: 128_000,
-      maxOutputTokens: 16_000,
-      supportsParallelToolCalls: true,
-      protocol: null,
-      supportsHostedWebSearch: false,
-      supportsImageInput: false,
       ...metadata,
-    };
-  }
-
-  stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push({
-      system: context.system,
-      messages: structuredClone(context.messages),
-      tools: context.tools,
-      webSearch: context.webSearch,
-      imageInput: context.imageInput,
-      parallelToolCalls: context.parallelToolCalls,
-      maxOutputTokens: context.maxOutputTokens,
-      signal: context.signal,
     });
-
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      const empty: AssistantMessage = {
-        ...(this.identity ?? messageIdentityForTest("assistant")),
-        role: "assistant",
-        content: [],
-      };
-      const message: AssistantMessage = {
-        ...empty,
-        content: [{ type: "text", text: this.response }],
-      };
-
-      stream.push({ type: "start", snapshot: empty });
-      stream.push({ type: "text_start", contentIndex: 0, snapshot: message });
-      stream.push({
-        type: "text_delta",
-        contentIndex: 0,
-        delta: this.response,
-        snapshot: message,
-      });
-      stream.push({
-        type: "text_end",
-        contentIndex: 0,
-        content: this.response,
-        snapshot: message,
-      });
-      stream.end({
-        type: "done",
-        reason: "stop",
-        message,
-        usage: this.usage,
-      });
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
   }
 }
 
-class AbortAwareModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "abort-aware",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-
-  stream(context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      const message = new AssistantMessageBuilder();
-
-      const abort = (): void => {
-        stream.error({
-          type: "error",
-          reason: "aborted",
-          error: context.signal?.reason ?? new Error("aborted"),
+class AbortAwareModel extends TestModel {
+  constructor() {
+    super(
+      (stream, context) => {
+        const message = new AssistantMessageBuilder();
+        const abort = (): void => {
+          stream.error({
+            type: "error",
+            reason: "aborted",
+            error: context.signal?.reason ?? new Error("aborted"),
+            snapshot: message.snapshot(),
+          });
+        };
+        stream.push({ type: "start", snapshot: message.snapshot() });
+        message.add({ type: "text", text: "partial" });
+        stream.push({ type: "text_start", contentIndex: 0, snapshot: message.snapshot() });
+        stream.push({
+          type: "text_delta",
+          contentIndex: 0,
+          delta: "partial",
           snapshot: message.snapshot(),
         });
-      };
-
-      stream.push({
-        type: "start",
-        snapshot: message.snapshot(),
-      });
-
-      message.add({
-        type: "text",
-        text: "partial",
-      });
-
-      stream.push({
-        type: "text_start",
-        contentIndex: 0,
-        snapshot: message.snapshot(),
-      });
-      stream.push({
-        type: "text_delta",
-        contentIndex: 0,
-        delta: "partial",
-        snapshot: message.snapshot(),
-      });
-
-      if (context.signal?.aborted) {
-        abort();
-        return;
-      }
-
-      context.signal?.addEventListener("abort", abort, { once: true });
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+        if (context.signal?.aborted) {
+          abort();
+          return;
+        }
+        context.signal?.addEventListener("abort", abort, { once: true });
+      },
+      { model: "abort-aware" },
+    );
   }
 }
 
-class RepeatedToolModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "repeated-tool",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-  private requestCount = 0;
-
-  stream(_context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
-    this.requestCount += 1;
-    const requestCount = this.requestCount;
-
-    queueMicrotask(() => {
-      if (requestCount % 2 === 1) {
-        streamProbeToolCall(stream, Math.ceil(requestCount / 2));
-        return;
-      }
-      streamText(stream, "done");
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+class RepeatedToolModel extends TestModel {
+  constructor() {
+    super(
+      (stream, _context, callIndex) => {
+        if (callIndex % 2 === 1) {
+          emitToolCallMessages(stream, [
+            {
+              id: `probe-${Math.ceil(callIndex / 2)}`,
+              name: "probe",
+              args: { path: "same" },
+              rawArgs: '{"path":"same"}',
+            },
+          ]);
+          return;
+        }
+        emitTextMessage(stream, "done");
+      },
+      { model: "repeated-tool" },
+    );
   }
 }
 
@@ -264,38 +155,19 @@ describe("Agent lifecycle", () => {
       },
     };
     available = [first];
-    const contexts: ModelContext[] = [];
-    const model: Model = {
-      metadata: new TextModel().metadata,
-      stream(context) {
-        contexts.push(context);
-        const step = contexts.length;
-        const stream = new AssistantEventStream();
-        queueMicrotask(() => {
-          const message: AssistantMessage = {
-            ...messageIdentityForTest("assistant"),
-            role: "assistant",
-            stopReason: step <= 2 ? "toolUse" : "stop",
-            content:
-              step <= 2
-                ? [
-                    {
-                      type: "tool_call",
-                      id: `code-${step}`,
-                      name: "run_code",
-                      args: { code: `return await tools.${step === 1 ? "first" : "second"}({});` },
-                    },
-                  ]
-                : [{ type: "text", text: "done" }],
-          };
-          stream.end({ type: "done", reason: message.stopReason as "toolUse" | "stop", message });
-        });
-        return stream;
-      },
-      generate(context) {
-        return this.stream(context).result();
-      },
-    };
+    const model = new TestModel((stream, _context, step) => {
+      if (step <= 2) {
+        emitToolCallMessages(stream, [
+          {
+            id: `code-${step}`,
+            name: "run_code",
+            args: { code: `return await tools.${step === 1 ? "first" : "second"}({});` },
+          },
+        ]);
+        return;
+      }
+      emitTextMessage(stream, "done");
+    });
     const agent = new Agent({
       model,
       codemode: "only",
@@ -304,10 +176,10 @@ describe("Agent lifecycle", () => {
       }),
     });
     await agent.prompt("use both capabilities");
-    expect(contexts).toHaveLength(3);
-    expect(contexts[0]?.tools?.[0]?.description).toContain("first(args:");
-    expect(contexts[1]?.tools?.[0]?.description).toContain("second(args:");
-    expect(contexts[1]?.tools?.[0]?.description).not.toContain("first(args:");
+    expect(model.contexts).toHaveLength(3);
+    expect(model.contexts[0]?.tools?.[0]?.description).toContain("first(args:");
+    expect(model.contexts[1]?.tools?.[0]?.description).toContain("second(args:");
+    expect(model.contexts[1]?.tools?.[0]?.description).not.toContain("first(args:");
     expect(
       agent.state.messages
         .filter((message) => message.role === "tool")
@@ -1345,65 +1217,6 @@ describe("Agent state isolation and completion", () => {
     });
   });
 });
-
-function streamProbeToolCall(stream: AssistantEventStream, callNumber: number): void {
-  const message = new AssistantMessageBuilder();
-  const toolCall = {
-    type: "tool_call" as const,
-    id: `probe-${callNumber}`,
-    name: "probe",
-    args: { path: "same" },
-    rawArgs: '{"path":"same"}',
-  };
-
-  stream.push({ type: "start", snapshot: message.snapshot() });
-  message.add(toolCall);
-  stream.push({
-    type: "toolcall_start",
-    contentIndex: 0,
-    snapshot: message.snapshot(),
-  });
-  stream.push({
-    type: "toolcall_end",
-    contentIndex: 0,
-    toolCall,
-    snapshot: message.snapshot(),
-  });
-  stream.end({
-    type: "done",
-    reason: "toolUse",
-    message: message.snapshot(),
-  });
-}
-
-function streamText(stream: AssistantEventStream, text: string): void {
-  const message = new AssistantMessageBuilder();
-
-  stream.push({ type: "start", snapshot: message.snapshot() });
-  message.add({ type: "text", text });
-  stream.push({
-    type: "text_start",
-    contentIndex: 0,
-    snapshot: message.snapshot(),
-  });
-  stream.push({
-    type: "text_delta",
-    contentIndex: 0,
-    delta: text,
-    snapshot: message.snapshot(),
-  });
-  stream.push({
-    type: "text_end",
-    contentIndex: 0,
-    content: text,
-    snapshot: message.snapshot(),
-  });
-  stream.end({
-    type: "done",
-    reason: "stop",
-    message: message.snapshot(),
-  });
-}
 
 function policyMessages(messages: readonly Message[]): Message[] {
   return messages.filter(

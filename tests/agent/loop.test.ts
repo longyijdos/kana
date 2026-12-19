@@ -5,378 +5,152 @@ import { ContextManager } from "../../src/agent/context-manager";
 import type { AgentEvent } from "../../src/agent/events";
 import { createRepeatedToolCallPolicy } from "../../src/agent/repeated-tool-call-policy";
 import { estimateContextTokens } from "../../src/agent/token-estimate";
-import type { ModelContext } from "../../src/core/context";
 import type { AssistantMessage, Message } from "../../src/core/messages";
-import type { Model, ModelMetadata } from "../../src/core/model";
-import { AssistantEventStream } from "../../src/core/stream";
+import type { AssistantEventStream } from "../../src/core/stream";
 import type { Tool } from "../../src/tools/tool";
 import { runTestLoop } from "../helpers/agent-loop";
 import { messageIdentityForTest } from "../helpers/messages";
+import {
+  emitStreamError,
+  emitTextMessage,
+  emitToolCallMessages,
+  TestModel,
+} from "../helpers/test-model";
 
-class ScriptedToolModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "scripted-tool",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-  readonly contexts: ModelContext[] = [];
+const MULTI_TOOL_CALLS = [
+  { id: "call_1", name: "add", args: { a: 1, b: 2 }, rawArgs: '{"a":1,"b":2}' },
+  { id: "call_2", name: "add", args: { a: 3, b: 4 }, rawArgs: '{"a":3,"b":4}' },
+] as const;
 
-  constructor(
-    private readonly toolArgs: unknown = { a: "2", b: 3 },
-    private readonly toolTurnCount = 1,
-  ) {}
-
-  stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push({
-      system: context.system,
-      messages: structuredClone(context.messages),
-      tools: context.tools?.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      })),
-      parallelToolCalls: context.parallelToolCalls,
-    });
-
-    const stream = new AssistantEventStream();
-    const callIndex = this.contexts.length;
-
-    queueMicrotask(() => {
-      if (callIndex <= this.toolTurnCount) {
-        streamToolCallMessage(stream, this.toolArgs);
-        return;
-      }
-
-      streamTextMessage(stream, "The result is 5.");
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+class ScriptedToolModel extends TestModel {
+  constructor(toolArgs: unknown = { a: "2", b: 3 }, toolTurnCount = 1) {
+    super(
+      (stream, _context, callIndex) => {
+        if (callIndex <= toolTurnCount) {
+          emitToolCallMessages(stream, [
+            { id: "call_1", name: "add", args: toolArgs, rawArgs: JSON.stringify(toolArgs) },
+          ]);
+          return;
+        }
+        emitTextMessage(stream, "The result is 5.");
+      },
+      { model: "scripted-tool" },
+    );
   }
 }
 
-class MultiToolCallModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "multi-tool-call",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: false,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-  readonly contexts: ModelContext[] = [];
-
-  stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push({
-      system: context.system,
-      messages: structuredClone(context.messages),
-      tools: context.tools?.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      })),
-      parallelToolCalls: context.parallelToolCalls,
+class MultiToolCallModel extends TestModel {
+  constructor() {
+    super((stream) => emitToolCallMessages(stream, MULTI_TOOL_CALLS), {
+      model: "multi-tool-call",
+      supportsParallelToolCalls: false,
     });
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      streamMultipleToolCallMessage(stream);
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
   }
 }
 
-class ParallelToolCallModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "parallel-tool-call",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-  readonly contexts: ModelContext[] = [];
-
-  stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push({
-      system: context.system,
-      messages: structuredClone(context.messages),
-      tools: context.tools?.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      })),
-      parallelToolCalls: context.parallelToolCalls,
-    });
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      if (this.contexts.length === 1) {
-        streamMultipleToolCallMessage(stream);
-      } else {
-        streamTextMessage(stream, "done");
-      }
-    });
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+class ParallelToolCallModel extends TestModel {
+  constructor() {
+    super(
+      (stream, _context, callIndex) => {
+        if (callIndex === 1) {
+          emitToolCallMessages(stream, MULTI_TOOL_CALLS);
+        } else {
+          emitTextMessage(stream, "done");
+        }
+      },
+      { model: "parallel-tool-call" },
+    );
   }
 }
 
-class AbortedModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "aborted",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
+class AbortedModel extends TestModel {
+  constructor() {
+    super(
+      (stream) =>
+        emitStreamError(stream, "aborted", new Error("aborted"), [
+          { type: "text", text: "partial" },
+        ]),
+      { model: "aborted" },
+    );
+  }
+}
 
-  stream(_context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
+class InterruptedToolCallModel extends TestModel {
+  constructor(reason: "aborted" | "error", rawArgs: string, text: string) {
+    super(
+      (stream) => {
+        const message = new AssistantMessageBuilder();
+        stream.push({ type: "start", snapshot: message.snapshot() });
+        if (text) {
+          message.add({ type: "text", text });
+          stream.push({ type: "text_start", contentIndex: 0, snapshot: message.snapshot() });
+        }
+        message.add({
+          type: "tool_call",
+          id: "call_1",
+          name: "edit",
+          args: { path: "foo.ts", edits: [{ oldText: "before", newText: "after" }] },
+          rawArgs,
+        });
+        stream.push({
+          type: "toolcall_start",
+          contentIndex: message.content.length - 1,
+          snapshot: message.snapshot(),
+        });
+        stream.error({
+          type: "error",
+          reason,
+          error: new Error(reason),
+          snapshot: message.snapshot(),
+        });
+      },
+      { model: "interrupted-tool-call" },
+    );
+  }
+}
 
-    queueMicrotask(() => {
-      stream.error({
-        type: "error",
-        reason: "aborted",
-        error: new Error("aborted"),
-        snapshot: {
+class AbortedHostedToolModel extends TestModel {
+  constructor() {
+    super(
+      (stream) => {
+        const message: AssistantMessage = {
           ...messageIdentityForTest("assistant"),
           role: "assistant",
           content: [
-            {
-              type: "text",
-              text: "partial",
-            },
+            { type: "hosted_tool", id: "search-1", name: "web_search", status: "in_progress" },
           ],
-        },
-      });
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
-  }
-}
-
-class InterruptedToolCallModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "interrupted-tool-call",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-
-  constructor(
-    private readonly reason: "aborted" | "error",
-    private readonly rawArgs: string,
-    private readonly text: string,
-  ) {}
-
-  stream(_context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      const message = new AssistantMessageBuilder();
-
-      stream.push({
-        type: "start",
-        snapshot: message.snapshot(),
-      });
-
-      if (this.text) {
-        message.add({ type: "text", text: this.text });
+        };
         stream.push({
-          type: "text_start",
-          contentIndex: 0,
-          snapshot: message.snapshot(),
+          type: "start",
+          snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
         });
-      }
-      message.add({
-        type: "tool_call",
-        id: "call_1",
-        name: "edit",
-        args: {
-          path: "foo.ts",
-          edits: [{ oldText: "before", newText: "after" }],
-        },
-        rawArgs: this.rawArgs,
-      });
-
-      stream.push({
-        type: "toolcall_start",
-        contentIndex: message.content.length - 1,
-        snapshot: message.snapshot(),
-      });
-      stream.error({
-        type: "error",
-        reason: this.reason,
-        error: new Error(this.reason),
-        snapshot: message.snapshot(),
-      });
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+        stream.push({ type: "hosted_tool_start", contentIndex: 0, snapshot: message });
+        stream.error({
+          type: "error",
+          reason: "aborted",
+          error: new Error("aborted"),
+          snapshot: message,
+        });
+      },
+      { model: "aborted-hosted-tool", supportsHostedWebSearch: true },
+    );
   }
 }
 
-class AbortedHostedToolModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "aborted-hosted-tool",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: true,
-    supportsImageInput: false,
-  };
-
-  stream(_context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      const message: AssistantMessage = {
-        ...messageIdentityForTest("assistant"),
-        role: "assistant",
-        content: [
-          {
-            type: "hosted_tool",
-            id: "search-1",
-            name: "web_search",
-            status: "in_progress",
-          },
-        ],
-      };
-      stream.push({
-        type: "start",
-        snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
-      });
-      stream.push({
-        type: "hosted_tool_start",
-        contentIndex: 0,
-        snapshot: message,
-      });
-      stream.error({
-        type: "error",
-        reason: "aborted",
-        error: new Error("aborted"),
-        snapshot: message,
-      });
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
+class EmptyErrorModel extends TestModel {
+  constructor() {
+    super(
+      (stream) => emitStreamError(stream, "error", new Error("provider rejected the request")),
+      { model: "empty-error" },
+    );
   }
 }
 
-class EmptyErrorModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "empty-error",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-
-  stream(_context: ModelContext): AssistantEventStream {
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      stream.error({
-        type: "error",
-        reason: "error",
-        error: new Error("provider rejected the request"),
-        snapshot: {
-          ...messageIdentityForTest("assistant"),
-          role: "assistant",
-          content: [],
-        },
-      });
+class LengthTruncatedToolModel extends TestModel {
+  constructor() {
+    super((stream) => streamLengthTruncatedToolCallMessage(stream), {
+      model: "length-truncated-tool",
     });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
-  }
-}
-
-class LengthTruncatedToolModel implements Model {
-  readonly metadata: ModelMetadata = {
-    provider: "test",
-    model: "length-truncated-tool",
-    contextWindow: 128_000,
-    maxOutputTokens: 16_000,
-    supportsParallelToolCalls: true,
-    protocol: null,
-    supportsHostedWebSearch: false,
-    supportsImageInput: false,
-  };
-  readonly contexts: ModelContext[] = [];
-
-  stream(context: ModelContext): AssistantEventStream {
-    this.contexts.push({
-      system: context.system,
-      messages: structuredClone(context.messages),
-      tools: context.tools?.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      })),
-      parallelToolCalls: context.parallelToolCalls,
-    });
-
-    const stream = new AssistantEventStream();
-
-    queueMicrotask(() => {
-      streamLengthTruncatedToolCallMessage(stream);
-    });
-
-    return stream;
-  }
-
-  generate(context: ModelContext): Promise<AssistantMessage> {
-    return this.stream(context).result();
   }
 }
 
@@ -732,11 +506,7 @@ describe("runAgentLoop tool turns", () => {
       result,
     });
     expect(limitedContentLength).toBe(24_000);
-    expect(model.contexts[1]?.messages.at(-1)).toMatchObject({
-      role: "tool",
-      content: expect.stringContaining("[Tool output truncated for model context]"),
-      result,
-    });
+    expect(model.contexts[1]?.messages.at(-1)).toEqual(toolMessage);
   });
 
   test("emits assistant and tool execution events in turn order", async () => {
@@ -1339,38 +1109,22 @@ describe("runAgentLoop error recovery", () => {
   });
 
   test("forwards provider retry_start and retry_end events to agent listeners", async () => {
-    const model: Model = {
-      metadata: {
-        provider: "test",
-        model: "retry-probe",
-        contextWindow: 128_000,
-        maxOutputTokens: 16_000,
-        supportsParallelToolCalls: false,
-        protocol: null,
-        supportsHostedWebSearch: false,
-        supportsImageInput: false,
-      },
-      stream(): AssistantEventStream {
-        const stream = new AssistantEventStream();
-        queueMicrotask(() => {
-          stream.push({
-            type: "retry_start",
-            retry: {
-              attempt: 1,
-              maxRetries: 3,
-              delayMs: 2_000,
-              reason: "Rate limited (429)",
-            },
-          });
-          stream.push({ type: "retry_end", attempt: 1 });
-          streamTextMessage(stream, "Recovered.");
+    const model = new TestModel(
+      (stream) => {
+        stream.push({
+          type: "retry_start",
+          retry: {
+            attempt: 1,
+            maxRetries: 3,
+            delayMs: 2_000,
+            reason: "Rate limited (429)",
+          },
         });
-        return stream;
+        stream.push({ type: "retry_end", attempt: 1 });
+        emitTextMessage(stream, "Recovered.");
       },
-      generate(context: ModelContext): Promise<AssistantMessage> {
-        return this.stream(context).result();
-      },
-    };
+      { model: "retry-probe", supportsParallelToolCalls: false },
+    );
 
     const events: AgentEvent[] = [];
     await runTestLoop(
@@ -1404,157 +1158,16 @@ function formatEventSequence(events: AgentEvent[]): string[] {
   );
 }
 
-function streamToolCallMessage(stream: AssistantEventStream, args: unknown): void {
-  const message = new AssistantMessageBuilder();
-
-  stream.push({
-    type: "start",
-    snapshot: message.snapshot(),
-  });
-
-  const toolCall = {
-    type: "tool_call",
-    id: "call_1",
-    name: "add",
-    args,
-    rawArgs: JSON.stringify(args),
-  } as const;
-
-  message.add(toolCall);
-
-  stream.push({
-    type: "toolcall_start",
-    contentIndex: 0,
-    snapshot: message.snapshot(),
-  });
-  stream.push({
-    type: "toolcall_end",
-    contentIndex: 0,
-    toolCall,
-    snapshot: message.snapshot(),
-  });
-  stream.end({
-    type: "done",
-    reason: "toolUse",
-    message: message.snapshot(),
-  });
-}
-
-function streamMultipleToolCallMessage(stream: AssistantEventStream): void {
-  const message = new AssistantMessageBuilder();
-
-  stream.push({
-    type: "start",
-    snapshot: message.snapshot(),
-  });
-
-  const toolCalls = [
-    {
-      type: "tool_call",
-      id: "call_1",
-      name: "add",
-      args: { a: 1, b: 2 },
-      rawArgs: '{"a":1,"b":2}',
-    },
-    {
-      type: "tool_call",
-      id: "call_2",
-      name: "add",
-      args: { a: 3, b: 4 },
-      rawArgs: '{"a":3,"b":4}',
-    },
-  ] as const;
-
-  for (const [index, toolCall] of toolCalls.entries()) {
-    message.add(toolCall);
-
-    stream.push({
-      type: "toolcall_start",
-      contentIndex: index,
-      snapshot: message.snapshot(),
-    });
-    stream.push({
-      type: "toolcall_end",
-      contentIndex: index,
-      toolCall,
-      snapshot: message.snapshot(),
-    });
-  }
-
-  stream.end({
-    type: "done",
-    reason: "toolUse",
-    message: message.snapshot(),
-  });
-}
-
 function streamLengthTruncatedToolCallMessage(stream: AssistantEventStream): void {
   const message = new AssistantMessageBuilder();
-
-  stream.push({
-    type: "start",
-    snapshot: message.snapshot(),
-  });
-
-  message.add({
-    type: "tool_call",
-    id: "call_1",
-    name: "add",
-    args: undefined,
-    rawArgs: '{"a":',
-  });
-
-  stream.push({
-    type: "toolcall_start",
-    contentIndex: 0,
-    snapshot: message.snapshot(),
-  });
+  stream.push({ type: "start", snapshot: message.snapshot() });
+  message.add({ type: "tool_call", id: "call_1", name: "add", args: undefined, rawArgs: '{"a":' });
+  stream.push({ type: "toolcall_start", contentIndex: 0, snapshot: message.snapshot() });
   stream.push({
     type: "toolcall_delta",
     contentIndex: 0,
     delta: '{"a":',
     snapshot: message.snapshot(),
   });
-  stream.end({
-    type: "done",
-    reason: "length",
-    message: message.snapshot(),
-  });
-}
-
-function streamTextMessage(stream: AssistantEventStream, text: string): void {
-  const message = new AssistantMessageBuilder();
-
-  stream.push({
-    type: "start",
-    snapshot: message.snapshot(),
-  });
-
-  message.add({
-    type: "text",
-    text,
-  });
-
-  stream.push({
-    type: "text_start",
-    contentIndex: 0,
-    snapshot: message.snapshot(),
-  });
-  stream.push({
-    type: "text_delta",
-    contentIndex: 0,
-    delta: text,
-    snapshot: message.snapshot(),
-  });
-  stream.push({
-    type: "text_end",
-    contentIndex: 0,
-    content: text,
-    snapshot: message.snapshot(),
-  });
-  stream.end({
-    type: "done",
-    reason: "stop",
-    message: message.snapshot(),
-  });
+  stream.end({ type: "done", reason: "length", message: message.snapshot() });
 }
