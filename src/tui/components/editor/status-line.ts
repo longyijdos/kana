@@ -107,14 +107,14 @@ function formatContextMeter(
   return `${prefix} ${bar} ${summary}`;
 }
 
-function formatApprovalBadge(mode: KanaToolApprovalMode): string {
+function formatApprovalBadge(mode: KanaToolApprovalMode): string | undefined {
   switch (mode) {
     case "never":
       return color("Auto-approve", tuiTheme.warning);
     case "always":
       return color("Always ask", tuiTheme.textSecondary);
     case "unless_trusted":
-      return color("Ask", tuiTheme.textMuted);
+      return undefined;
   }
 }
 

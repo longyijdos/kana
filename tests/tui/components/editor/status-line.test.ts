@@ -23,8 +23,9 @@ describe("prompt editor status line", () => {
     const rendered = stripAnsi(statusLine);
 
     expect(rendered).toStartWith(
-      "deepseek-v4-pro · high │ ctx ━━──────── 180k/1M (18%) │ Ask │ Goal 2/5",
+      "deepseek-v4-pro · high │ ctx ━━──────── 180k/1M (18%) │ Goal 2/5",
     );
+    expect(rendered).not.toContain("Ask");
     expect(rendered).toEndWith("/tmp/kana (feat/tui)");
     expect(rendered).not.toContain("Idle");
     expect(rendered).not.toContain("Ctrl+C exit");
