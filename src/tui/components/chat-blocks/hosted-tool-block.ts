@@ -9,7 +9,7 @@ import {
 } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
-import { formatToolTargetLine } from "../../tools";
+import { formatToolTargetLine, sanitizeToolTargetText } from "../../tools";
 import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
 import { META_SEPARATOR } from "../chrome";
 
@@ -48,6 +48,16 @@ export class HostedToolBlock implements Component {
 
   hasActiveTimer(): boolean {
     return this.timer.active;
+  }
+
+  get liveElapsedSeconds(): number | undefined {
+    return this.content.status === "in_progress" && !this.options.summaryOnly
+      ? this.timer.elapsedSeconds()
+      : undefined;
+  }
+
+  getClusterSamples(): string[] {
+    return extractHostedToolSamples(this.content);
   }
 
   get version(): number {
@@ -189,6 +199,42 @@ function formatUrl(value: string): string {
     return summarizeText(`${url.hostname}${url.pathname === "/" ? "" : url.pathname}`, 180);
   } catch {
     return summarizeText(safe, 180);
+  }
+}
+
+function extractHostedToolSamples(content: HostedToolContent): string[] {
+  if (content.name !== "web_search") {
+    return [];
+  }
+  const action = content.action;
+  if (!action) {
+    return [];
+  }
+  switch (action.type) {
+    case "search": {
+      const raw = action.queries?.length ? action.queries : action.query ? [action.query] : [];
+      return raw
+        .map((value) => sanitizeToolTargetText(value))
+        .filter(Boolean)
+        .map((value) => truncateToWidth(value, 24));
+    }
+    case "open_page": {
+      if (!action.url) {
+        return [];
+      }
+      const clean = sanitizeToolTargetText(formatUrl(action.url));
+      return clean ? [truncateToWidth(clean, 24)] : [];
+    }
+    case "find_in_page": {
+      const raw = action.pattern ?? (action.url ? formatUrl(action.url) : undefined);
+      if (!raw) {
+        return [];
+      }
+      const clean = sanitizeToolTargetText(raw);
+      return clean ? [truncateToWidth(clean, 24)] : [];
+    }
+    default:
+      return [];
   }
 }
 

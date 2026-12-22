@@ -25,6 +25,7 @@ export class ToolCallBlock implements Component {
   private todoState?: readonly KanaTodoItem[];
   private hasResult = false;
   private isError = false;
+  private revealed: boolean;
   private durationMs?: number;
   private readonly phaseTimer: ElapsedTimer;
   private renderVersion = 0;
@@ -36,9 +37,10 @@ export class ToolCallBlock implements Component {
   constructor(
     private toolCall: ToolCallContent,
     now: Clock = Date.now,
-    private readonly options: { summaryOnly?: boolean } = {},
+    private readonly options: { summaryOnly?: boolean; hiddenUntilRevealed?: boolean } = {},
   ) {
     this.phaseTimer = new ElapsedTimer(now);
+    this.revealed = !options.hiddenUntilRevealed;
   }
 
   updateArgs(args: unknown): void {
@@ -54,6 +56,7 @@ export class ToolCallBlock implements Component {
 
   updatePartialResult(result: unknown): void {
     this.partialResult = result;
+    this.revealed = true;
     this.invalidate();
   }
 
@@ -64,6 +67,7 @@ export class ToolCallBlock implements Component {
     this.durationMs = durationMs;
     this.cancelled = cancelled;
     this.partialResult = undefined;
+    this.revealed = true;
     this.phaseTimer.stop();
     this.invalidate();
   }
@@ -74,6 +78,15 @@ export class ToolCallBlock implements Component {
     }
     this.todoState = items;
     this.invalidate();
+  }
+
+  reveal(): boolean {
+    if (this.revealed) {
+      return false;
+    }
+    this.revealed = true;
+    this.invalidate();
+    return true;
   }
 
   stopTimer(): void {
@@ -99,6 +112,7 @@ export class ToolCallBlock implements Component {
 
     this.cancelled = true;
     this.partialResult = undefined;
+    this.revealed = true;
     this.phaseTimer.stop();
     this.invalidate();
   }
@@ -120,6 +134,10 @@ export class ToolCallBlock implements Component {
   }
 
   render(width: number, _availableHeight?: number): string[] {
+    if (!this.revealed) {
+      return [];
+    }
+
     const state = this.currentState();
     const elapsedSeconds =
       state === "running" && !this.options.summaryOnly
@@ -169,6 +187,10 @@ export class ToolCallBlock implements Component {
 
   get state(): ToolState {
     return this.currentState();
+  }
+
+  get isVisible(): boolean {
+    return this.revealed;
   }
 
   get elapsedDurationMs(): number | undefined {

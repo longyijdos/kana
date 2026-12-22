@@ -32,7 +32,8 @@ type ToolGroupItem = ToolCallBlock | HostedToolBlock;
 type GroupEntry =
   | { readonly kind: "local"; readonly block: ToolCallBlock }
   | { readonly kind: "hosted"; readonly block: HostedToolBlock }
-  | { readonly kind: "cluster"; readonly blocks: readonly ToolCallBlock[] };
+  | { readonly kind: "cluster"; readonly blocks: readonly ToolCallBlock[] }
+  | { readonly kind: "hostedCluster"; readonly blocks: readonly HostedToolBlock[] };
 
 export class ToolGroupBlock implements Component {
   private readonly items: ToolGroupItem[] = [];
@@ -76,6 +77,8 @@ export class ToolGroupBlock implements Component {
     const appendEntry = (entry: GroupEntry) => {
       if (entry.kind === "cluster") {
         lines.push(renderClusterLine(entry.blocks, width));
+      } else if (entry.kind === "hostedCluster") {
+        lines.push(renderHostedClusterLine(entry.blocks, width));
       } else if (entry.kind === "hosted") {
         lines.push(...entry.block.render(width, availableHeight));
       } else {
@@ -177,6 +180,7 @@ function findAppendableToolGroup(transcript: Transcript): ToolGroupBlock | undef
 function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
   const entries: GroupEntry[] = [];
   let explorationRun: ToolCallBlock[] = [];
+  let hostedWebRun: HostedToolBlock[] = [];
 
   const flushExploration = () => {
     if (explorationRun.length === 0) {
@@ -190,10 +194,38 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
     explorationRun = [];
   };
 
+  const flushHostedWeb = () => {
+    if (hostedWebRun.length === 0) {
+      return;
+    }
+    if (hostedWebRun.length === 1) {
+      entries.push({ kind: "hosted", block: hostedWebRun[0]! });
+    } else {
+      entries.push({ kind: "hostedCluster", blocks: hostedWebRun });
+    }
+    hostedWebRun = [];
+  };
+
   for (const item of items) {
     if (item instanceof HostedToolBlock) {
       flushExploration();
+      if (isClusterableHostedWeb(item)) {
+        hostedWebRun.push(item);
+        continue;
+      }
+      flushHostedWeb();
       entries.push({ kind: "hosted", block: item });
+      continue;
+    }
+
+    flushHostedWeb();
+
+    if (!item.isVisible) {
+      // Keep non-exploration boundaries intact so parallel reads do not
+      // temporarily cluster across a hidden command or edit.
+      if (getToolExplorationKind(item.toolName) === undefined) {
+        flushExploration();
+      }
       continue;
     }
 
@@ -209,8 +241,14 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
     entries.push({ kind: "local", block: item });
   }
   flushExploration();
+  flushHostedWeb();
 
   return entries;
+}
+
+function isClusterableHostedWeb(block: HostedToolBlock): boolean {
+  const { name, status } = block.hostedContent;
+  return name === "web_search" && (status === "completed" || status === "in_progress");
 }
 
 function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
@@ -361,6 +399,57 @@ function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): str
   );
 }
 
+function renderHostedClusterLine(blocks: readonly HostedToolBlock[], width: number): string {
+  const activeBlock = findLastActiveHostedBlock(blocks);
+  let searchCount = 0;
+  let pageCount = 0;
+
+  for (const block of blocks) {
+    if (classifyHostedTool(block) === "webPage") {
+      pageCount += 1;
+    } else {
+      searchCount += 1;
+    }
+  }
+
+  let heading: string;
+  if (pageCount === blocks.length) {
+    const verb = activeBlock ? "Opening" : "Opened";
+    heading = `${verb} ${pageCount} web ${pageCount === 1 ? "page" : "pages"}`;
+  } else {
+    const searchPart = `${searchCount} ${searchCount === 1 ? "search" : "searches"}`;
+    const pagePart = pageCount > 0 ? `, ${pageCount} ${pageCount === 1 ? "page" : "pages"}` : "";
+    heading = `${activeBlock ? "Searching" : "Searched"} the web · ${searchPart}${pagePart}`;
+  }
+
+  const samples = formatSampleList(blocks.flatMap((block) => block.getClusterSamples()));
+  const sampleText = samples ? color(` (${samples})`, tuiTheme.textMuted) : "";
+  const elapsedText =
+    activeBlock?.liveElapsedSeconds !== undefined && activeBlock.liveElapsedSeconds >= 1
+      ? color(
+          `${META_SEPARATOR}${formatWorkDuration(activeBlock.liveElapsedSeconds)}`,
+          tuiTheme.textMuted,
+        )
+      : "";
+  const titleColor = activeBlock ? tuiTheme.warning : tuiTheme.success;
+  return truncateToWidth(
+    `${bold(color(`◆ ${heading}`, titleColor))}${sampleText}${elapsedText}`,
+    width,
+  );
+}
+
+function findLastActiveHostedBlock(
+  blocks: readonly HostedToolBlock[],
+): HostedToolBlock | undefined {
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]!;
+    if (block.hostedContent.status === "in_progress") {
+      return block;
+    }
+  }
+  return undefined;
+}
+
 function findLastRunningBlock(blocks: readonly ToolCallBlock[]): ToolCallBlock | undefined {
   for (let index = blocks.length - 1; index >= 0; index -= 1) {
     const block = blocks[index]!;
@@ -372,11 +461,18 @@ function findLastRunningBlock(blocks: readonly ToolCallBlock[]): ToolCallBlock |
 }
 
 function collectClusterSamples(blocks: readonly ToolCallBlock[]): string | undefined {
+  return formatSampleList(
+    blocks
+      .map((block) => extractSampleLabel(block))
+      .filter((label): label is string => label !== undefined),
+  );
+}
+
+function formatSampleList(labels: readonly string[]): string | undefined {
   const unique: string[] = [];
   const seen = new Set<string>();
 
-  for (const block of blocks) {
-    const label = extractSampleLabel(block);
+  for (const label of labels) {
     if (!label || seen.has(label)) {
       continue;
     }
@@ -406,7 +502,7 @@ function extractSampleLabel(block: ToolCallBlock): string | undefined {
 
 function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: number): string {
   const items: ToolGroupItem[] = hiddenEntries.flatMap<ToolGroupItem>((entry) =>
-    entry.kind === "cluster" ? entry.blocks : [entry.block],
+    entry.kind === "cluster" || entry.kind === "hostedCluster" ? entry.blocks : [entry.block],
   );
   const counts: Record<CollapsedCategory, number> = {
     read: 0,

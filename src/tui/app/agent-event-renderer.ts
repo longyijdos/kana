@@ -31,6 +31,7 @@ export type AgentEventRendererOptions = {
   renderLatex?: boolean;
   renderMermaid?: boolean;
   smoothTextStreaming?: boolean;
+  toolRevealDelayMs?: number;
   updateContextUsage?: (usage: ContextUsageSnapshot) => void;
 };
 
@@ -53,7 +54,10 @@ export class AgentEventRenderer {
 
   constructor(private readonly options: AgentEventRendererOptions) {
     this.workingIndicator = options.workingIndicator ?? new WorkingIndicator();
-    this.toolCallBlocks = new ToolCallBlocks(options.transcript);
+    this.toolCallBlocks = new ToolCallBlocks(options.transcript, {
+      revealDelayMs: options.toolRevealDelayMs,
+      onReveal: () => this.options.tui.requestRender(),
+    });
     this.textPresenter = new StreamingTextPresenter({
       onUpdate: (message, complete) => {
         this.renderAssistantMessage(message, complete);

@@ -1263,6 +1263,110 @@ describe("AgentEventRenderer", () => {
     expect(transcript.render(200)).toEqual([]);
     expect(renderer.workingIndicator.render(200)).toEqual([]);
   });
+
+  test("defers running rows for fast tools and reveals slow tools after the reveal delay", async () => {
+    let renders = 0;
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: {
+        requestRender() {
+          renders += 1;
+        },
+      } as unknown as Tui,
+      toolRevealDelayMs: 30,
+    });
+
+    try {
+      // A fast tool stays hidden while running and settles directly into its done row.
+      renderer.handle(toolStart("fast-read", "read", { path: "src/fast.ts" }));
+      expect(transcript.render(80)).toEqual([]);
+      expect(collectTranscriptToolBlocks(transcript)).toHaveLength(1);
+
+      renderer.handle({ ...toolEnd("fast-read", "read", false), durationMs: 12 });
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◆ Read src/fast.ts · 12 ms"]);
+
+      const rendersAfterFast = renders;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(renders).toBe(rendersAfterFast);
+
+      // A slow tool reveals its running row once the delay elapses.
+      renderer.handle(toolStart("slow-shell", "shell", { command: "bun test" }));
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◆ Read src/fast.ts · 12 ms"]);
+
+      const rendersBeforeReveal = renders;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(renders).toBeGreaterThan(rendersBeforeReveal);
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "◆ Read src/fast.ts · 12 ms",
+        "◆ Running bun test",
+      ]);
+    } finally {
+      renderer.resetRun();
+    }
+  });
+
+  test("reveals pending running tools immediately on partial output and abort, while keeping todo_write hidden until settled", async () => {
+    let renders = 0;
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: {
+        requestRender() {
+          renders += 1;
+        },
+      } as unknown as Tui,
+      toolRevealDelayMs: 500,
+    });
+
+    try {
+      renderer.handle(toolStart("call-stream", "shell", { command: "bun run build" }));
+      expect(transcript.render(80)).toEqual([]);
+      renderer.handle({
+        type: "tool_execution_update",
+        toolCallId: "call-stream",
+        toolName: "shell",
+        args: { command: "bun run build" },
+        partialResult: { stdout: "building..." },
+      });
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◆ Running bun run build"]);
+
+      renderer.handle(toolStart("call-todo", "todo_write", { items: [] }));
+      renderer.handleTodoStateChange({
+        toolCallId: "call-todo",
+        items: [{ content: "Ship fix", status: "in_progress" }],
+      });
+      expect(transcript.render(80).map(stripAnsi)).toEqual(["◆ Running bun run build"]);
+      renderer.handle(toolEnd("call-todo", "todo_write", false));
+      expect(transcript.render(80).map(stripAnsi)).toEqual([
+        "◆ Running bun run build",
+        "◆ Updated todos 1 active · 0 pending · 0 completed · Ship fix",
+      ]);
+
+      renderer.handle(toolStart("call-abort", "read", { path: "src/a.ts" }));
+      renderer.handle({ type: "agent_end", reason: "aborted", messages: [] });
+      expect(transcript.render(80).map(stripAnsi)).toContain("◆ Cancelled reading src/a.ts");
+    } finally {
+      renderer.resetRun();
+    }
+
+    // Resetting while a reveal timer is pending must cancel it cleanly.
+    const secondTranscript = new TranscriptComponent();
+    const secondRenderer = new AgentEventRenderer({
+      transcript: secondTranscript,
+      tui: {
+        requestRender() {
+          renders += 1;
+        },
+      } as unknown as Tui,
+      toolRevealDelayMs: 25,
+    });
+    secondRenderer.handle(toolStart("call-reset", "shell", { command: "sleep 1" }));
+    const rendersAtReset = renders;
+    secondRenderer.resetRun();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(renders).toBe(rendersAtReset);
+  });
 });
 
 function toolStart(toolCallId: string, toolName: string, args: unknown = {}) {

@@ -551,6 +551,163 @@ describe("ToolGroupBlock", () => {
       "  └ Subagent not found.",
     ]);
   });
+
+  test("hides unrevealed running blocks without breaking group boundaries or cluster state", () => {
+    const hiddenRead = new ToolCallBlock(
+      { type: "tool_call", id: "hidden-read", name: "read", args: { path: "src/c.ts" } },
+      Date.now,
+      { hiddenUntilRevealed: true },
+    );
+    hiddenRead.markExecutionStarted();
+
+    const soloGroup = new ToolGroupBlock([hiddenRead]);
+    expect(soloGroup.render(100)).toEqual([]);
+
+    const explorationGroup = new ToolGroupBlock([
+      completed("read", { path: "src/a.ts" }, { path: "src/a.ts" }),
+      completed("read", { path: "src/b.ts" }, { path: "src/b.ts" }),
+      hiddenRead,
+    ]);
+    expect(explorationGroup.render(100).map(stripAnsi)).toEqual(["◆ Read 2 files (a.ts, b.ts)"]);
+
+    hiddenRead.updateResult({ path: "src/c.ts" }, false, 12);
+    expect(explorationGroup.render(100).map(stripAnsi)).toEqual([
+      "◆ Read 3 files (a.ts, b.ts, c.ts)",
+    ]);
+
+    const hiddenShell = new ToolCallBlock(
+      { type: "tool_call", id: "hidden-shell", name: "shell", args: { command: "bun test" } },
+      Date.now,
+      { hiddenUntilRevealed: true },
+    );
+    hiddenShell.markExecutionStarted();
+
+    const mixedGroup = new ToolGroupBlock([
+      completed("read", { path: "src/a.ts" }, { path: "src/a.ts" }),
+      hiddenShell,
+      completed("read", { path: "src/b.ts" }, { path: "src/b.ts" }),
+    ]);
+    expect(mixedGroup.render(100).map(stripAnsi)).toEqual(["◆ Read src/a.ts", "◆ Read src/b.ts"]);
+
+    hiddenShell.reveal();
+    expect(mixedGroup.render(100).map(stripAnsi)).toEqual([
+      "◆ Read src/a.ts",
+      "◆ Running bun test",
+      "◆ Read src/b.ts",
+    ]);
+  });
+
+  test("clusters adjacent hosted web search actions separately from local exploration while keeping cancelled calls standalone", () => {
+    let now = 0;
+    const activeSearch = new HostedToolBlock(
+      {
+        type: "hosted_tool",
+        id: "ws-active",
+        name: "web_search",
+        status: "in_progress",
+      },
+      () => now,
+    );
+    const mixedWeb = new ToolGroupBlock([
+      completed("read", { path: "src/a.ts" }, { path: "src/a.ts" }),
+      completed("read", { path: "src/b.ts" }, { path: "src/b.ts" }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ws-1",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", queries: ["bun test", "bun test"] },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ws-2",
+        name: "web_search",
+        status: "completed",
+        action: { type: "open_page", url: "https://bun.sh/docs/test" },
+      }),
+      activeSearch,
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ws-cancelled",
+        name: "web_search",
+        status: "cancelled",
+      }),
+    ]);
+
+    now = 2_000;
+    expect(mixedWeb.render(120).map(stripAnsi)).toEqual([
+      "◆ Read 2 files (a.ts, b.ts)",
+      "◆ Searching the web · 2 searches, 1 page (bun test, bun.sh/docs/test) · 2s",
+      "◆ Web search stopped",
+    ]);
+
+    activeSearch.update({
+      type: "hosted_tool",
+      id: "ws-active",
+      name: "web_search",
+      status: "completed",
+      action: { type: "find_in_page", pattern: "timeout", url: "https://bun.sh/docs/test" },
+    });
+    expect(mixedWeb.render(120).map(stripAnsi)).toEqual([
+      "◆ Read 2 files (a.ts, b.ts)",
+      "◆ Searched the web · 2 searches, 1 page (bun test, bun.sh/docs/test, timeout)",
+      "◆ Web search stopped",
+    ]);
+
+    const searchBurst = new ToolGroupBlock([
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "s-1",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "bun test" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "s-2",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "vitest" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "s-3",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "node test" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "s-4",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "deno test" },
+      }),
+    ]);
+    expect(searchBurst.render(120).map(stripAnsi)).toEqual([
+      "◆ Searched the web · 4 searches (bun test, vitest, node test, +1)",
+    ]);
+
+    const pageBurst = new ToolGroupBlock([
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "p-1",
+        name: "web_search",
+        status: "completed",
+        action: { type: "open_page", url: "https://bun.sh/docs/test" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "p-2",
+        name: "web_search",
+        status: "completed",
+        action: { type: "open_page", url: "https://docs.rs/tokio" },
+      }),
+    ]);
+    expect(pageBurst.render(120).map(stripAnsi)).toEqual([
+      "◆ Opened 2 web pages (bun.sh/docs/test, docs.rs/tokio)",
+    ]);
+  });
 });
 
 let counter = 0;
