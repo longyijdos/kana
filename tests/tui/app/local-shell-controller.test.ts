@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createNoopLogger } from "@/logging";
 import { LocalShellController } from "../../../src/tui/app/local-shell-controller";
-import { Editor, Transcript } from "../../../src/tui/components";
+import { collectTranscriptToolBlocks, Editor, Transcript } from "../../../src/tui/components";
 import { stripAnsi } from "../../../src/tui/render";
 import { type Terminal, type TerminalNotification, Tui } from "../../../src/tui/runtime";
 
@@ -43,13 +43,13 @@ describe("local shell controller", () => {
 
     const lines = transcript.render(100).map(stripAnsi);
 
-    expect(lines).toContain("◆ Ran");
-    expect(lines).toContain("  └ printf local-shell");
-    expect(lines).toContain("local-shell");
+    expect(lines[0]).toMatch(/^\$ printf local-shell · \d+ ms$/);
+    expect(lines).toContain("  local-shell");
     expect(lines.join("\n")).not.toContain("exit 0");
     expect(lines.join("\n")).not.toContain("stdout:");
     expect(lines.join("\n")).not.toContain("stderr:");
     expect(lines).not.toContain("Allow Kana to run shell?");
+    expect(collectTranscriptToolBlocks(transcript)).toEqual([]);
 
     editor.render(80);
     editor.handleInput("\x1b[A");

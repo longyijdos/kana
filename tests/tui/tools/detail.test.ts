@@ -4,11 +4,11 @@ import { stripTerminalControlSequences } from "../../../src/tui/render";
 import {
   buildFullToolDetail,
   formatFullToolDetail,
+  formatShellOutput,
   formatToolInspector,
   type ToolDetail,
   type ToolDetailSection,
 } from "../../../src/tui/tools";
-import { formatShellOutput } from "../../../src/tui/tools/renderers/shell";
 
 // Long values must clearly exceed summarizeText()'s 80-char threshold so the
 // tests would fail if the detail layer ever summarized material data.

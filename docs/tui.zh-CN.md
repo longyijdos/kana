@@ -34,7 +34,7 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 | `context_compaction_start` / `context_compacted` | 将手动与自动压缩统一为相同的原地 `ActivityBlock` 阶段：自动压缩期间暂时隐藏布局里的 `Working` 行（整轮计时器保持运行），原地展示 `◉ Compacting context… (Esc to abort)`，完成后原地定格为 muted token 摘要并刷新状态栏 `ctx`，随后重新露出同一段 `Working` 指示行。 |
 | `agent_end` | 停止整轮计时并将布局中的 `Working` 行替换为 transcript 末尾的一条 muted `Worked for …` 总耗时（正常结束且平滑正文仍在展开时，冻结计时并在原位保持 `Working` 不变，待最后字符展开完毕再直接切换为 `Worked for …`），随后在非正常结束时统一追加一条红色终态提示（`Aborted.`、provider 报错信息或 `length` / `turn_limit` 提示）。 |
 
-实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又在主屏可见视口内保持高度稳定：相邻的只读探索调用原地聚合成单行摘要（从进行中的 warning 样式原地切换为完成的 success 样式，不增删行），进行中的工具调用始终保持单行（运行满 1 秒后露出耗时与 `Ctrl+O` 提示，避免快速命令因部分输出展开再收起而闪烁），已完成的编辑/写入/命令调用收敛为带变更行数或耗时的单行，近期失败调用直接展示精简报错（`run_code` 优先展示 `error.message` 而非前置 stdout），超长序列采用固定的四行窗口（首条 + 一行按类计数的中间 `… N more actions (…)` 汇总 + 保持原始调用顺序的末两条，展开统计 `run_code` 内部子调用，并标出折叠中的运行中与失败数量）。实时运行期间，`AppLayout` 在输入分割线上方维护一行整轮连续计时的 `Working` 指示行（扣除等待审批与暂停时间），整轮结束时由 transcript 末尾唯一一条 muted `Worked for …` 总耗时无缝接替。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。`todo_write` 调用会在 `ToolGroupBlock` 内显示为紧凑单行，同时当前 session 的未完成待办项会在编辑器状态栏下方的固定高度底部预览区实时渲染为 `Plan` 清单（空间紧张时自动收敛为单行，空列表或全部完成时自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
+实时运行与恢复历史中的连续本地工具调用统一放入 `ToolGroupBlock` 渲染，使大任务既易扫读又在主屏可见视口内保持高度稳定：相邻的只读探索调用原地聚合成单行摘要（从进行中的 warning 样式原地切换为完成的 success 样式，不增删行），进行中的工具调用始终保持单行（运行满 1 秒后露出耗时与 `Ctrl+O` 提示，避免快速命令因部分输出展开再收起而闪烁），已完成的调用收敛为带轻量结果摘要（write/edit 变更行数、`run_code` 调用工具分布、`shell` 非零退出码或转后台标记且保持完成态与工具失败分离、未聚类探索调用的范围/命中数/尺寸，以及 job/subagent/wake/MCP 查询状态与数量）和耗时的单行，近期失败调用按工具展示精简报错预览（`run_code` 的 `error.message`、`shell` 尾部输出、MCP 文本报错或缺失 job/subagent 提示），超长序列采用固定的四行窗口（首条 + 一行按类计数的中间 `… N more actions (…)` 汇总 + 保持原始调用顺序的末两条，展开统计 `run_code` 内部子调用，并标出折叠中的运行中与失败数量）。实时运行期间，`AppLayout` 在输入分割线上方维护一行整轮连续计时的 `Working` 指示行（扣除等待审批与暂停时间），整轮结束时由 transcript 末尾唯一一条 muted `Worked for …` 总耗时无缝接替。每个独立的 `ToolCallBlock` 仍可通过 `Ctrl+O` 与 `/tools` 查看完整语义化详情（例如 `view_image` 的格式/尺寸元数据或有界 artifact 取回提示），而不回退为通用 JSON。`todo_write` 调用会在 `ToolGroupBlock` 内显示为紧凑单行，同时当前 session 的未完成待办项会在编辑器状态栏下方的固定高度底部预览区实时渲染为 `Plan` 清单（空间紧张时自动收敛为单行，空列表或全部完成时自动隐藏），`/todo` 用于查看未截断的完整列表。实时事件和恢复后的 session 历史都使用持久快照，不解析紧凑工具确认。
 
 Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSeek V4 Flash）属于 provider-hosted 动作，不创建本地工具审批或 ToolRuntime 执行。在实时运行和恢复历史中，每次调用都渲染为紧凑单行（`Searching the web`、`Searched the web · <query>`、`Opened a web page · <url>` 或 `Searched within a web page · …`），并与相邻的本地工具调用合并进同一个 `ToolGroupBlock`（条数超过 4 条时共用中间的 `… N more actions (…)` 汇总折叠；`/tools` 与 `Ctrl+O` 仍只检查本地 `ToolCallBlock`）。进行中的搜索显示耗时和 `Esc to abort`；中止时 Agent 会发布并持久化语义化的 cancelled 状态，TUI 则冻结计时并显示 `Web search stopped`。最终回答中的供应商 Markdown 链接按正文原样渲染，TUI 不回插引用编号或追加 `Sources` 区块。
 
@@ -56,7 +56,7 @@ Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSee
 | `Esc` | MCP startup 或 reload 期间取消 MCP startup 或 reload；其它情况下，先交给当前聚焦的 modal、view、picker 或嵌套 prompt 处理，工具审批提示会将它视为“拒绝”。焦点回到编辑器后，若 Agent 正在运行则中止本次 run；空闲时不产生作用。 |
 | `Shift+Tab` | 提示显示在普通工具审批的标题后。在无需二次确认的情况下允许当前调用，并把当前 session 设为 Never ask。队列中的普通工具审批随后自动通过；用户任务邀请仍需选择。 |
 | `Ctrl+O` | 在普通编辑器状态下打开最近一项工具调用的详情查看器；其它底部视图会消耗该输入并保持原样。`/tools` 从当前会话全部工具调用的可浏览历史中打开同一个查看器。打开期间按 `[` / `]` 切换到上/下一个工具调用，`Esc` 关闭。 |
-| `!<command>` | 不经过 Agent 或工具审批，直接运行本地 shell，并显示同样的工具块。 |
+| `!<command>` | 不经过 Agent 或工具审批，在独立的内联本地 shell 块（`$ <command>`）中直接运行并显示有界尾部输出；本地 shell 不写入 session 历史，也不进入 `Ctrl+O` 或 `/tools`。 |
 
 可选列表共用一套导航约定：`Up` / `Down` 移动一项，`Left` / `Right` 与 `PageUp` / `PageDown` 把可见窗口移动一屏并让选中项保持在同一行，`Home` / `End` 跳到首项或末项；适用于 session 选择器、`/skills`、`/mcp`、`/tools`、`/schedule`、`/jobs` 与 `/agents`。窗口已经停在端点时无法继续移动，此时翻页会把选中项落到末项或首项。只读查看器翻动的是内容：`Up` / `Down` 滚动，`Left` / `Right` 移动一屏详情。
 
@@ -153,7 +153,7 @@ BTW 用流式 `ContentViewer` 替换编辑器，上方主 transcript 继续更�
 - `/compact` 不接受参数；它只在空闲时强制压缩当前对话上下文，不发送用户消息。
 - `ContentViewerController` 用可滚动的只读内容替换底部组件，包括帮助、用量、记忆和工具详情；transcript 仍保持渲染。工具查看器在编辑器状态下打开最近一次工具调用，且任意 ToolCallBlock 都可以打开——输出很短、没有 result、正在运行/已取消、read，以及 custom/unknown 工具一律可查看，不依赖 expandability 或宽度。`[` 和 `]` 在上一个/下一个工具调用之间切换；导航直接在底部原位替换查看器，保持焦点、不触碰编辑器，每个工具都获得一个从顶部开始的新视口。关闭时优先恢复正在等待的审批，否则恢复编辑器。
 - `ToolHistoryController` 支撑 `/tools`：把当前 transcript 中的每个 ToolCallBlock 快照成一个小型选择器，最新在前（每个工具一行：标题加 schema 已知的摘要）。成员资格不依赖 expandability、终端宽度、紧凑渲染状态或 resize——列表在打开时固定，选择始终落在同一个稳定 `toolCall.id` 上。`Enter` 直接把底部交给 `Ctrl+O` 快路径使用的同一个工具详情查看器，中间不恢复编辑器；`[` / `]` 导航保持 transcript 时间线顺序，从选中哪个工具开始都成立。`Esc` 关闭选择器回到编辑器。只浏览当前会话，不存在跨会话历史。
-- `LocalShellController` 复用 shell Tool 显示逻辑，但不会触发审批。
+- `LocalShellController` 使用独立的 `LocalShellBlock` 渲染用户发起的本地 shell 运行，不触发审批，也不纳入 session 工具历史。
 - `MemoryCompactController` 运行可中止的全量记忆合并并在 transcript 中写摘要。
 
 运行期间，`/quit`、`/help`、`/btw`、`/todo`、`/task`、`/tools`、`/usage`、`/image`、`/schedule`、`/jobs` 和 `/agents` 仍可使用。`/help`、`/usage` 及只读查看器会保留当前 Agent run phase；`/image` 只把图片附加到编辑器草稿，供后续排队输入使用；`/schedule` 管理定时器，不影响 pending 输入或中断当前 turn；`/tools` 打开时会固定当前工具历史快照；`/jobs` 可查看并停止当前 session 的 Job，但不会确认其完成；`/agents` 可查看或取消 session-owned child。`/clear`、`/new`、`/fork`、`/resume`、`/skills`、`/mcp`、`/goal`、`/approval`、`/model`、`/theme`、`/memory` 和 `/compact` 会显示不可用错误，而不是静默忽略。打开底部视图时会切换焦点；关闭后优先恢复正在等待的审批，否则回到编辑器。审批到达时不会抢占当前底部视图。

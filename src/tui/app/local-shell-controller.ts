@@ -1,7 +1,7 @@
 import type { Logger } from "@/logging";
 import { createShellTool, normalizeToolResult } from "@/tools";
 import { formatError, isRecord } from "@/utils";
-import { type Editor, ToolCallBlock, type Transcript } from "../components";
+import { type Editor, LocalShellBlock, type Transcript } from "../components";
 import type { Tui } from "../runtime";
 import { AuxiliaryRun } from "./auxiliary-run";
 
@@ -39,28 +39,22 @@ export class LocalShellController {
     }
 
     const tool = createShellTool({ root: process.cwd() });
-    const toolCall = {
-      type: "tool_call",
-      id: `local_shell_${++this.runId}`,
-      name: "shell",
-      args: {
-        command: shellCommand,
-      },
-    } as const;
-    const block = new ToolCallBlock(toolCall);
+    const toolCallId = `local_shell_${++this.runId}`;
+    const block = new LocalShellBlock(shellCommand);
 
     this.options.editor.clear();
     this.options.transcript.addChild(block);
     logger.debug("local_shell.started");
 
     await this.run.run(async (signal) => {
+      const startedAt = Date.now();
       try {
         block.markExecutionStarted();
         this.options.tui.requestRender();
         const executed = await tool.execute(
           { command: shellCommand },
           {
-            toolCallId: toolCall.id,
+            toolCallId,
             signal,
             update: (partialResult) => {
               block.updatePartialResult(partialResult);
@@ -69,7 +63,7 @@ export class LocalShellController {
           },
         );
         const result = normalizeToolResult(executed);
-        block.updateResult(result.result, result.isError ?? false);
+        block.updateResult(result.result, result.isError ?? false, Date.now() - startedAt);
         if (result.isError) {
           const status = isRecord(result.result) ? result.result : {};
           logger.warn("local_shell.failed", {
@@ -81,7 +75,12 @@ export class LocalShellController {
         }
         logger.debug("local_shell.ended");
       } catch (error) {
-        block.updateResult({ error: formatError(error) }, true);
+        if (signal.aborted) {
+          block.markCancelled();
+          logger.debug("local_shell.cancelled");
+          return;
+        }
+        block.updateResult({ error: formatError(error) }, true, Date.now() - startedAt);
         logger.error("local_shell.failed", { aborted: signal.aborted, error });
       }
     });

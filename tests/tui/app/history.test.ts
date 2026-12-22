@@ -128,7 +128,7 @@ describe("tui history transcript", () => {
     expect(lines).toContain("❯ show package");
     expect(lines).toContain("I'll inspect it.");
     expect(lines.some((line) => line.includes("Working ("))).toBe(false);
-    expect(lines).toContain("◆ Read package.json · 13 ms");
+    expect(lines).toContain("◆ Read package.json (3 lines) · 13 ms");
     expect(lines).not.toContain('  "private": true');
   });
 
@@ -168,7 +168,7 @@ describe("tui history transcript", () => {
     addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
 
     const lines = transcript.render(100).map(stripAnsi);
-    expect(lines).toContain("◆ Viewed artifacts/screenshot.png");
+    expect(lines).toContain("◆ Viewed artifacts/screenshot.png (PNG · 1440×832)");
     expect(lines.join("\n")).not.toContain('"byteSize"');
     const detail = collectTranscriptToolBlocks(transcript)[0]
       ?.getToolDetailView()

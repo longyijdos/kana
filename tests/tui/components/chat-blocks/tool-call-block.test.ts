@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ToolCallBlock } from "../../../../src/tui/components";
+import { LocalShellBlock, ToolCallBlock, ToolGroupBlock } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
 
 describe("tool call block", () => {
@@ -72,13 +72,14 @@ describe("tool call block", () => {
     block.updateResult({ cancelled: true }, false);
     const rendered = block.render(80).map(stripAnsi);
     expect(rendered[0]).not.toContain("Cancelled");
-    expect(rendered.join("\n")).toContain('"cancelled": true');
+    expect(block.state).toBe("done");
 
     block.updateResult({ status: "cancelled", reason: "run_aborted" }, true);
     expect(block.render(80).map(stripAnsi)[0]).toContain("Failed");
+    expect(block.state).toBe("failed");
   });
 
-  test("keeps artifact output compact while exposing retrieval metadata in the viewer", () => {
+  test("keeps failed artifact output compact while exposing retrieval metadata in the viewer", () => {
     const block = new ToolCallBlock({
       type: "tool_call",
       id: "call_artifact",
@@ -86,61 +87,18 @@ describe("tool call block", () => {
       args: { command: "generate lots of output" },
     });
     const locator = "/tmp/kana-artifacts/session/large-output.txt";
-    block.updateResult({ kind: "text", locator, byteLength: 83 * 1_024 }, false);
+    block.updateResult({ kind: "text", locator, byteLength: 83 * 1_024 }, true);
 
-    expect(block.render(100).map(stripAnsi)).toContain("Original output unavailable · 83 KB");
+    expect(new ToolGroupBlock([block]).render(100).map(stripAnsi)).toContain(
+      "  └ Original output unavailable · 83 KB",
+    );
 
     const expanded = block.getToolDetailView().render(100).map(stripAnsi).join("\n");
     expect(expanded).toContain("Original tool output is not available in session history.");
     expect(expanded).toContain(`Saved artifact (83 KB): ${locator}`);
   });
 
-  test("renders a completed remember call as one visible line", () => {
-    const block = new ToolCallBlock({
-      type: "tool_call",
-      id: "call_remember",
-      name: "remember",
-      args: {
-        content: "Use Chinese by default.",
-      },
-    });
-    block.updateResult(
-      {
-        id: "mem_123",
-        scope: "global",
-      },
-      false,
-    );
-
-    const rendered = block.render(80).map(stripAnsi).filter(Boolean);
-
-    expect(rendered).toEqual(["◆ Saved memory", "  └ global"]);
-  });
-
-  test("renders a completed scheduled wake as a compact semantic tool block", () => {
-    const block = new ToolCallBlock({
-      type: "tool_call",
-      id: "call_wake",
-      name: "schedule_wake",
-      args: {
-        afterMinutes: 30,
-        message: "Check the task.",
-      },
-    });
-    block.updateResult(
-      {
-        id: "wake_123",
-        dueAt: "2026-06-24T08:30:00.000Z",
-      },
-      false,
-    );
-
-    const rendered = block.render(80).map(stripAnsi).filter(Boolean);
-
-    expect(rendered).toEqual(["◆ Scheduled wake", "  └ in 30 minutes Check the task."]);
-  });
-
-  test("renders accepted todo state compactly and keeps the complete snapshot in details", () => {
+  test("renders accepted todo state compactly in a tool group and keeps the complete snapshot in details", () => {
     const block = new ToolCallBlock({
       type: "tool_call",
       id: "call_todo",
@@ -160,9 +118,8 @@ describe("tool call block", () => {
     ]);
     block.updateResult({ status: "updated" }, false);
 
-    expect(block.render(100).map(stripAnsi)).toEqual([
-      "◆ Updated todos",
-      "  └ 1 active · 1 pending · 1 completed · Implement persistence",
+    expect(new ToolGroupBlock([block]).render(100).map(stripAnsi)).toEqual([
+      "◆ Updated todos 1 active · 1 pending · 1 completed · Implement persistence",
     ]);
     expect(block.getToolDetailView().render(100).map(stripAnsi)).toEqual([
       "Output",
@@ -184,7 +141,7 @@ describe("tool call block", () => {
     block.updateTodoState([]);
     block.updateResult({ status: "cleared" }, false);
 
-    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Cleared todos"]);
+    expect(new ToolGroupBlock([block]).render(80).map(stripAnsi)).toEqual(["◆ Cleared todos"]);
     expect(block.getToolDetailView().render(80).map(stripAnsi)).toEqual(["Output", "No todos."]);
   });
 
@@ -203,9 +160,9 @@ describe("tool call block", () => {
     now = 2_000;
     expect(failed.render(80).map(stripAnsi)).toEqual(["◆ Updating todos (2s) (Esc to abort)"]);
     failed.updateResult({ error: "Duplicate todo item content." }, true);
-    expect(failed.render(80).map(stripAnsi)).toEqual([
+    expect(new ToolGroupBlock([failed]).render(80).map(stripAnsi)).toEqual([
       "◆ Failed to update todos",
-      "Duplicate todo item content.",
+      "  └ Duplicate todo item content.",
     ]);
 
     const cancelled = new ToolCallBlock({
@@ -255,30 +212,25 @@ describe("tool call block", () => {
     expect(rendered).not.toContain("line 10");
   });
 
-  test("invalidates tool call cache when partial and final results change", () => {
-    const block = new ToolCallBlock({
-      type: "tool_call",
-      id: "call_1",
-      name: "shell",
-      args: {
-        command: "bun test",
-      },
-    });
+  test("invalidates local shell block cache when partial, final, and cancelled states change", () => {
+    let now = 0;
+    const block = new LocalShellBlock("bun test", () => now);
 
     block.markExecutionStarted();
-    block.updatePartialResult("running");
+    now = 2_000;
+    block.updatePartialResult({ stdout: "running" });
 
-    const partialRendered = stripAnsi(block.render(80).join("\n"));
+    const partialRendered = block.render(80).map(stripAnsi);
+    expect(partialRendered).toEqual(["$ bun test · 2s (Esc to abort)", "  running"]);
 
-    expect(partialRendered).toContain("◆ Running (0s) (Esc to abort)");
-    expect(partialRendered).toContain("running");
+    block.updateResult({ exitCode: 0, stdout: "done" }, false, 2_100);
+    const rendered = block.render(80).map(stripAnsi);
+    expect(rendered).toEqual(["$ bun test · 2.1 s", "  done"]);
 
-    block.updateResult("done", false);
-
-    const rendered = stripAnsi(block.render(80).join("\n"));
-
-    expect(rendered).toContain("done");
-    expect(rendered).not.toContain("running");
+    const cancelled = new LocalShellBlock("sleep 60");
+    cancelled.markExecutionStarted();
+    cancelled.markCancelled();
+    expect(cancelled.render(80).map(stripAnsi)).toEqual(["$ sleep 60 · cancelled"]);
   });
 
   test("does not render output shortcut hints in tool titles", () => {

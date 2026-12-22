@@ -5,8 +5,8 @@ import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import {
   buildFullToolDetail,
+  formatToolFailure,
   formatToolInspector,
-  formatToolPreviewOutput,
   formatToolTargetLine,
   formatToolTranscriptTitle,
   highlightOverwriteMarker,
@@ -143,14 +143,9 @@ export class ToolCallBlock implements Component {
           : state === "done"
             ? tuiTheme.success
             : tuiTheme.warning;
-    const lines = this.renderTitle(width, titleColor, elapsedSeconds);
-    if (state !== "cancelled" && !this.options.summaryOnly) {
-      lines.push(
-        ...formatToolPreviewOutput(this.toolCall, this.presentationResult(), this.isError, width),
-      );
-    }
-
-    const rendered = lines.map((line) => truncateToWidth(line, width));
+    const rendered = this.renderTitle(width, titleColor, elapsedSeconds).map((line) =>
+      truncateToWidth(line, width),
+    );
 
     this.cachedWidth = width;
     this.cachedVersion = this.renderVersion;
@@ -190,17 +185,11 @@ export class ToolCallBlock implements Component {
     return this.presentationResult();
   }
 
-  renderGroupDetailLines(width: number, maxLines: number): string[] {
+  renderFailureLines(width: number, maxLines: number): string[] {
     if (this.options.summaryOnly || maxLines <= 0) {
       return [];
     }
-    return formatToolPreviewOutput(
-      this.toolCall,
-      this.presentationResult(),
-      this.isError,
-      width,
-      maxLines,
-    );
+    return formatToolFailure(this.toolCall, this.presentationResult(), width, maxLines);
   }
 
   // Every ToolCallBlock is inspectable: short output, missing results,

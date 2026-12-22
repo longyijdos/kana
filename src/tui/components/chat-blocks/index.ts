@@ -1,6 +1,7 @@
 export { ActivityBlock } from "./activity-block";
 export { AssistantMessageBlock } from "./assistant-message-block";
 export { HostedToolBlock } from "./hosted-tool-block";
+export { LocalShellBlock } from "./local-shell-block";
 export { MarkdownBlock } from "./markdown-block";
 export { TextBlock } from "./text-block";
 export { TodoChecklistBlock } from "./todo-checklist-block";

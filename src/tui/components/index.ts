@@ -8,6 +8,7 @@ export {
   appendToolGroupItem,
   collectTranscriptToolBlocks,
   HostedToolBlock,
+  LocalShellBlock,
   MarkdownBlock,
   TextBlock,
   TodoChecklistBlock,

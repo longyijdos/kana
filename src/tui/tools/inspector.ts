@@ -1,15 +1,10 @@
 import type { ToolCallContent } from "@/core";
 import { bold, color, splitLines, wrapPlainText } from "../render";
 import { tuiTheme } from "../theme";
-import {
-  buildToolInspectorContext,
-  formatFullToolDetail,
-  isBuiltInToolName,
-  sanitizeToolOutput,
-} from "./detail";
+import { buildToolInspectorContext, formatFullToolDetail } from "./detail";
 import { formatFullToolOutput } from "./format";
-import { getArrayProperty } from "./properties";
-import { buildRunCodeResultSections, isRunCodeResult } from "./renderers/run-code";
+import { getToolPresentation, getToolResultHeading } from "./registry";
+import { sanitizeToolOutput } from "./text";
 import type { ToolState } from "./types";
 
 const CONTENT_INDENT = "  ";
@@ -30,11 +25,11 @@ export function formatToolInspector(
   state: ToolState,
   width: number,
 ): string[] {
-  const sections = buildToolInspectorContext(
-    toolCall,
-    includeMaterial(toolCall, result, state),
-    result,
-  );
+  const presentation = getToolPresentation(toolCall.name);
+  const includeMaterial = presentation?.includeMaterialInInspector
+    ? presentation.includeMaterialInInspector(toolCall, result, state)
+    : state !== "done";
+  const sections = buildToolInspectorContext(toolCall, includeMaterial, result);
   const lines: string[] = [];
 
   if (sections.length > 0) {
@@ -49,10 +44,9 @@ export function formatToolInspector(
     lines.push(`${CONTENT_INDENT}${color(TOOL_STATUS_LABELS[state], tuiTheme.textSecondary)}`);
   }
 
-  if (toolCall.name === "run_code") {
-    const sanitizedResult = sanitizeToolOutput(result);
-    if (isRunCodeResult(sanitizedResult)) {
-      const resultSections = buildRunCodeResultSections(sanitizedResult);
+  if (presentation?.inspectorSections) {
+    const resultSections = presentation.inspectorSections(sanitizeToolOutput(result));
+    if (resultSections) {
       if (resultSections.length > 0) {
         if (lines.length > 0) lines.push("");
         lines.push(
@@ -73,34 +67,11 @@ export function formatToolInspector(
     if (lines.length > 0) {
       lines.push("");
     }
-    lines.push(
-      bold(color(isBuiltInToolName(toolCall.name) ? "Output" : "Result", tuiTheme.heading)),
-    );
+    lines.push(bold(color(getToolResultHeading(toolCall.name), tuiTheme.heading)));
     lines.push(...output);
   }
 
   return lines;
-}
-
-// Write and edit output comes from arguments. Keep material in context only
-// when those renderers cannot show it.
-function includeMaterial(toolCall: ToolCallContent, result: unknown, state: ToolState): boolean {
-  if (state !== "done") {
-    return true;
-  }
-
-  if (toolCall.name === "edit") {
-    return getArrayProperty(toolCall.args, "edits") === undefined;
-  }
-
-  // A done write always reaches the write renderer, which re-renders the
-  // content from args; only a missing or non-object result falls through to
-  // the generic plain-text output and would hide it.
-  if (toolCall.name === "write" && (result === null || typeof result !== "object")) {
-    return true;
-  }
-
-  return false;
 }
 
 // Indented detail rows soft-wrap to the content width; continuation rows

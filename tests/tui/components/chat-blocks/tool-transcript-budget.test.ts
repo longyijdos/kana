@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ToolCallContent } from "../../../../src/core";
-import { HostedToolBlock, ToolCallBlock } from "../../../../src/tui/components";
+import {
+  HostedToolBlock,
+  LocalShellBlock,
+  ToolCallBlock,
+  ToolGroupBlock,
+} from "../../../../src/tui/components";
 import { stripAnsi, visibleWidth } from "../../../../src/tui/render";
 
 const WIDTH = 80;
@@ -47,18 +52,20 @@ describe("tool transcript bounds", () => {
     expect(full).toContain(stdout);
   }, 20_000);
 
-  test("marks omitted multi-line Shell output with a trailing preview indicator", () => {
+  test("marks omitted multi-line local shell output with a trailing preview indicator", () => {
     const stdout = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`).join("\n");
-    const block = completedBlock("shell", { command: "count" }, { exitCode: 0, stdout });
+    const localShell = new LocalShellBlock("count");
+    localShell.updateResult({ exitCode: 0, stdout }, false);
 
-    const compact = block.render(WIDTH).map(stripAnsi);
+    const compact = localShell.render(WIDTH).map(stripAnsi);
 
     expect(compact.length).toBeLessThanOrEqual(MAX_TOOL_ROWS);
-    expect(compact).toContain("… 92 more lines");
-    expect(compact).toContain("line 93");
-    expect(compact).toContain("line 100");
-    expect(compact).not.toContain("line 92");
+    expect(compact).toContain("  … 92 more lines");
+    expect(compact).toContain("  line 93");
+    expect(compact).toContain("  line 100");
+    expect(compact).not.toContain("  line 92");
 
+    const block = completedBlock("shell", { command: "count" }, { exitCode: 0, stdout });
     const full = block.getToolDetailView().render(WIDTH).map(stripAnsi);
     expect(full).toContain("line 1");
   });
@@ -91,24 +98,24 @@ describe("tool transcript bounds", () => {
     expect(diffRows.join("").split("n").length - 1).toBe(1_000);
   });
 
-  test("bounds huge generic MCP/custom fallback JSON, primitive, and error previews", () => {
+  test("bounds huge generic MCP/custom fallback JSON, primitive, and error failure previews", () => {
     const result = {
       items: Array.from({ length: 10_000 }, (_, index) => ({
         index,
         text: "payload".repeat(100),
       })),
     };
-    const jsonBlock = completedBlock("mcp__server__large_result", {}, result);
-    const jsonPreview = jsonBlock.render(WIDTH).map(stripAnsi);
+    const jsonBlock = completedBlock("mcp__server__large_result", {}, result, true);
+    const jsonPreview = new ToolGroupBlock([jsonBlock]).render(WIDTH).map(stripAnsi);
 
-    expect(jsonPreview.length).toBeLessThanOrEqual(MAX_TOOL_ROWS);
+    expect(jsonPreview.length).toBeLessThanOrEqual(5);
     expect(jsonPreview.join("\n")).toMatch(/… \d+ more lines/);
     expect(result.items).toHaveLength(10_000);
 
     const fullJson = jsonBlock.getToolDetailView().render(WIDTH).map(stripAnsi).join("\n");
     expect(fullJson).toContain('"index": 9999');
 
-    const primitiveBlock = completedBlock("custom_primitive", {}, "primitive".repeat(30_000));
+    const primitiveBlock = completedBlock("custom_primitive", {}, "primitive".repeat(30_000), true);
     const errorBlock = completedBlock(
       "custom_error",
       {},
@@ -117,8 +124,8 @@ describe("tool transcript bounds", () => {
     );
 
     for (const block of [primitiveBlock, errorBlock]) {
-      const preview = block.render(WIDTH).map(stripAnsi);
-      expect(preview.length).toBeLessThanOrEqual(MAX_TOOL_ROWS);
+      const preview = new ToolGroupBlock([block]).render(WIDTH).map(stripAnsi);
+      expect(preview.length).toBeLessThanOrEqual(5);
       expect(preview.every((line) => visibleWidth(line) <= WIDTH)).toBe(true);
 
       const full = block.getToolDetailView().render(WIDTH).map(stripAnsi);

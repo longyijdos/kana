@@ -176,8 +176,8 @@ describe("ToolGroupBlock", () => {
     ]);
 
     expect(group.render(100).map(stripAnsi)).toEqual([
-      "◆ Listed background jobs",
-      "◆ Read job job-1",
+      "◆ Listed background jobs (0 jobs)",
+      "◆ Read job job-1 (running)",
       "◆ Stopped job job-1",
       "◆ Spawned subagent explorer · Check docs",
     ]);
@@ -190,19 +190,31 @@ describe("ToolGroupBlock", () => {
     ]);
 
     expect(secondGroup.render(100).map(stripAnsi)).toEqual([
-      "◆ Checked subagent ag-1",
+      "◆ Checked subagent ag-1 (completed)",
       "◆ Continued subagent ag-1 · Check tests",
       "◆ Stopped subagent ag-1",
       "◆ Delegated task Verify visual layout",
     ]);
 
-    const wakeGroup = new ToolGroupBlock([
+    const wakeAndMemoryGroup = new ToolGroupBlock([
+      completed(
+        "remember",
+        { content: "Use Chinese by default." },
+        { id: "mem_123", scope: "global" },
+      ),
+      completed(
+        "schedule_wake",
+        { afterMinutes: 30, message: "Check the task." },
+        { id: "wake_123", dueAt: "2026-06-24T08:30:00.000Z" },
+      ),
       completed("list_wakes", {}, { wakes: [] }),
       completed("cancel_wake", { id: "wake-1" }, { cancelled: true }),
     ]);
 
-    expect(wakeGroup.render(100).map(stripAnsi)).toEqual([
-      "◆ Listed scheduled wakes",
+    expect(wakeAndMemoryGroup.render(100).map(stripAnsi)).toEqual([
+      "◆ Saved memory global",
+      "◆ Scheduled wake in 30 minutes Check the task.",
+      "◆ Listed scheduled wakes (0 wakes)",
       "◆ Removed wake wake-1",
     ]);
   });
@@ -437,6 +449,106 @@ describe("ToolGroupBlock", () => {
     expect(group.render(100).map(stripAnsi)).toEqual([
       "◆ Task declined · Do it",
       "◆ Wake not found · missing",
+    ]);
+  });
+
+  test("renders single-row done stats for run_code, shell outcomes, exploration, and queries", () => {
+    const codeAndShell = new ToolGroupBlock([
+      completed(
+        "run_code",
+        { code: "run()" },
+        {
+          ok: true,
+          output: [],
+          calls: [
+            { name: "read", status: "ok", durationMs: 3 },
+            { name: "grep", status: "ok", durationMs: 4 },
+            { name: "read", status: "ok", durationMs: 2 },
+            { name: "edit", status: "ok", durationMs: 5 },
+            { name: "shell", status: "ok", durationMs: 9 },
+          ],
+        },
+        false,
+        42,
+      ),
+      completed("shell", { command: "bun test" }, { exitCode: 1, stdout: "failed" }, false, 120),
+      completed(
+        "shell",
+        { command: "bun run dev" },
+        { exitCode: null, backgroundJobId: "job_42" },
+        false,
+        30,
+      ),
+      completed("job_start", { command: "tail -f log" }, { jobId: "job_99" }, false, 10),
+    ]);
+
+    expect(codeAndShell.render(100).map(stripAnsi)).toEqual([
+      "◆ Ran code · 5 calls (read ×2, grep, edit, +1) · 42 ms",
+      "◆ Ran bun test (exit 1) · 120 ms",
+      "◆ Ran bun run dev (bg job_42) · 30 ms",
+      "◆ Ran [BACKGROUND] tail -f log (job_99) · 10 ms",
+    ]);
+
+    const singleExploration = [
+      new ToolGroupBlock([
+        completed("read", { path: "src/app.ts" }, { startLine: 10, endLine: 40, totalLines: 120 }),
+      ]).render(100),
+      new ToolGroupBlock([
+        completed(
+          "glob",
+          { pattern: "**/*.ts" },
+          { matches: [{ path: "a.ts" }], totalMatches: 5, truncated: true },
+        ),
+      ]).render(100),
+      new ToolGroupBlock([
+        completed(
+          "grep",
+          { pattern: "foo" },
+          { matches: [{ path: "a.ts" }, { path: "b.ts" }], filesSearched: 2, truncated: false },
+        ),
+      ]).render(100),
+      new ToolGroupBlock([
+        completed(
+          "list",
+          { path: "src" },
+          { entries: [{ name: "a.ts" }], totalEntries: 1, truncated: false },
+        ),
+      ]).render(100),
+      new ToolGroupBlock([
+        completed("mcp_list_tools", { name: "github" }, { tools: [{ name: "a" }], nextOffset: 1 }),
+      ]).render(100),
+    ].flatMap((lines) => lines.map(stripAnsi));
+
+    expect(singleExploration).toEqual([
+      "◆ Read src/app.ts (10-40/120)",
+      "◆ Matched **/*.ts (1/5 matches)",
+      "◆ Searched foo (2 matches, 2 files)",
+      "◆ Listed src (1 entry)",
+      "◆ Listed MCP tools for github (1+ tools)",
+    ]);
+  });
+
+  test("uses tool-specific failure formatters for shell timeouts and unknown jobs/subagents", () => {
+    const group = new ToolGroupBlock([
+      completed(
+        "shell",
+        { command: "sleep 30" },
+        { exitCode: null, stdout: "line 1\nline 2\n", stderr: "Command timed out", timedOut: true },
+        true,
+      ),
+      completed("job_output", { jobId: "missing-job" }, { status: "unknown" }, true),
+      completed("wait_subagent", { agentId: "missing-agent" }, { status: "unknown" }, true),
+    ]);
+
+    expect(group.render(100).map(stripAnsi)).toEqual([
+      "◆ Failed to run sleep 30",
+      "  └ line 1",
+      "    line 2",
+      "    Command timed out",
+      "◆ Failed to read job missing-job",
+      "  └ Job not found.",
+      "◆ Failed to check subagent missing-agent",
+      "  └ Subagent not found.",
     ]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ToolCallBlock, ToolGroupBlock } from "../../../../src/tui/components";
+import { LocalShellBlock, ToolCallBlock, ToolGroupBlock } from "../../../../src/tui/components";
 import { color, stripAnsi, visibleWidth } from "../../../../src/tui/render";
 import { tuiTheme } from "../../../../src/tui/theme";
 import { preloadSyntaxHighlighter } from "../../../../src/tui/utils/syntax-highlighter";
@@ -199,6 +199,28 @@ describe("tool call rendering", () => {
   });
 
   test("sanitizes terminal control sequences from tool output and target rows", () => {
+    const localShell = new LocalShellBlock(
+      "echo safe\u001b[31mred\u001b[0m\u001b]0;owned\u0007tail",
+    );
+    localShell.updateResult(
+      {
+        exitCode: 0,
+        stdout: "before \x1b[31mred\x1b[0m\x1b[2J\x1b[3J after\rhidden\u0007",
+      },
+      false,
+    );
+
+    const compact = localShell.render(80);
+    const rawCompact = compact.join("\n");
+
+    for (const seq of ["\x1b[31m", "\x1b[2J", "\x1b[3J", "\x1b]0;", "\r", "\u0007"]) {
+      expect(rawCompact).not.toContain(seq);
+    }
+    expect(rawCompact).not.toContain("owned");
+    expect(compact.map(stripAnsi)[0]).toBe("$ echo saferedtail");
+    expect(stripAnsi(rawCompact)).toContain("before red afterhidden");
+    expect(compact.every((line) => visibleWidth(line) <= 80)).toBe(true);
+
     const shell = new ToolCallBlock({
       type: "tool_call",
       id: "call_1",
@@ -212,18 +234,8 @@ describe("tool call rendering", () => {
       },
       false,
     );
-
-    const compact = shell.render(80);
-    const rawCompact = compact.join("\n");
     const full = shell.getToolDetailView().render(80).join("\n");
-
-    for (const seq of ["\x1b[31m", "\x1b[2J", "\x1b[3J", "\x1b]0;", "\r", "\u0007"]) {
-      expect(rawCompact).not.toContain(seq);
-    }
-    expect(rawCompact).not.toContain("owned");
-    expect(compact.map(stripAnsi)).toContain("  └ echo saferedtail");
-    expect(stripAnsi(rawCompact)).toContain("before red afterhidden");
-    expect(compact.every((line) => visibleWidth(line) <= 80)).toBe(true);
+    expect(shell.render(80).map(stripAnsi)).toContain("  └ echo saferedtail");
     expect(full).not.toContain("\x1b[2J");
     expect(full).not.toContain("\x1b[3J");
 
@@ -294,7 +306,7 @@ describe("tool call rendering", () => {
     },
   );
 
-  test("renders non-zero shell output and failed MCP results cleanly", () => {
+  test("renders non-zero shell outcome stat and failed MCP message cleanly", () => {
     const shell = new ToolCallBlock({
       type: "tool_call",
       id: "call_1",
@@ -305,11 +317,21 @@ describe("tool call rendering", () => {
       { exitCode: 2, stdout: "before\n", stderr: "failure\n", timedOut: false },
       false,
     );
-    const shellLines = shell.render(100).map(stripAnsi);
-    expect(shellLines).toContain("◆ Ran");
-    expect(shellLines).toContain("before");
-    expect(shellLines).toContain("failure");
-    expect(shellLines.join("\n")).not.toContain("exitCode");
+    const shellGroup = new ToolGroupBlock([shell]).render(100).map(stripAnsi);
+    expect(shellGroup).toEqual(["◆ Ran printf before; printf failure >&2; false (exit 2)"]);
+    expect(shell.state).toBe("done");
+
+    const localShell = new LocalShellBlock("printf before; printf failure >&2; false");
+    localShell.updateResult(
+      { exitCode: 2, stdout: "before\n", stderr: "failure\n", timedOut: false },
+      false,
+    );
+    const localLines = localShell.render(100).map(stripAnsi);
+    expect(localLines).toEqual([
+      "$ printf before; printf failure >&2; false (exit 2)",
+      "  before",
+      "  failure",
+    ]);
 
     const mcp = new ToolCallBlock({
       type: "tool_call",
@@ -328,9 +350,8 @@ describe("tool call rendering", () => {
       },
       true,
     );
-    const mcpOutput = mcp.render(100).map(stripAnsi).join("\n");
-    expect(mcpOutput).toContain("◆ Failed to use filesystem_read_file");
-    expect(mcpOutput).toContain('"text": "permission denied"');
+    const mcpLines = new ToolGroupBlock([mcp]).render(100).map(stripAnsi);
+    expect(mcpLines).toEqual(["◆ Failed to use filesystem_read_file", "  └ permission denied"]);
   });
 
   test("renders syntax-highlighted edit diffs and write content in the inspector", async () => {
@@ -384,16 +405,11 @@ describe("tool call rendering", () => {
 
     block.updateResult({ error: "Tool call rejected by user." }, true);
 
-    const lines = block.render(120).map(stripAnsi);
+    const lines = new ToolGroupBlock([block]).render(120).map(stripAnsi);
 
     expect(lines.every((line) => !line.includes("\n") && !line.includes("\r"))).toBe(true);
-    expect(lines).toContain("◆ Failed to run");
-    expect(lines.some((line) => line.startsWith('  └ git commit -m "feat: add something'))).toBe(
-      true,
-    );
-    expect(lines.some((line) => line.includes('Co-authored-by: Name <email@example.com>"'))).toBe(
-      true,
-    );
-    expect(lines).toContain("Tool call rejected by user.");
+    expect(lines[0]).toContain('◆ Failed to run git commit -m "feat: add something');
+    expect(lines[0]).toContain('Co-authored-by: Name <email@example.com>"');
+    expect(lines[1]).toBe("  └ Tool call rejected by user.");
   });
 });

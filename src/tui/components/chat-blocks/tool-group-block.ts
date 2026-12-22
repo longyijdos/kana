@@ -1,16 +1,17 @@
-import path from "node:path";
-import { bold, color, splitLines, truncateToWidth, visibleWidth } from "../../render";
+import { bold, color, truncateToWidth, visibleWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import {
+  formatToolClusterSample,
+  formatToolRowStat,
   formatToolTargetLine,
   formatToolTranscriptTitle,
-  getStringProperty,
+  getToolExplorationKind,
   highlightOverwriteMarker,
-  isRunCodeResult,
+  resolveCollapsedToolCategories,
   resolveToolTarget,
   sanitizeToolTargetText,
-  summarizeEditLineChanges,
+  type ToolCategory,
 } from "../../tools";
 import { formatWorkDuration } from "../../utils/elapsed-timer";
 import { META_SEPARATOR } from "../chrome";
@@ -18,31 +19,13 @@ import { HostedToolBlock } from "./hosted-tool-block";
 import { ToolCallBlock } from "./tool-call-block";
 import type { Transcript } from "./transcript";
 
-const EXPLORATION_TOOLS = new Set([
-  "read",
-  "view_image",
-  "list",
-  "glob",
-  "grep",
-  "mcp_list_tools",
-  "mcp_get_tool",
-]);
-
 const MAX_VISIBLE_ENTRIES = 4;
 const HEAD_ANCHOR_COUNT = 1;
 const TAIL_ANCHOR_COUNT = 2;
-const MAX_DETAIL_PREVIEW_LINES = 3;
+const MAX_FAILURE_PREVIEW_LINES = 3;
 const MAX_CLUSTER_SAMPLES = 3;
 
-type ToolCategory =
-  | "read"
-  | "search"
-  | "edit"
-  | "command"
-  | "code"
-  | "webSearch"
-  | "webPage"
-  | "other";
+type CollapsedCategory = ToolCategory | "webSearch" | "webPage";
 
 type ToolGroupItem = ToolCallBlock | HostedToolBlock;
 
@@ -215,7 +198,7 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
     }
 
     if (
-      EXPLORATION_TOOLS.has(item.toolName) &&
+      getToolExplorationKind(item.toolName) !== undefined &&
       (item.state === "done" || item.state === "running")
     ) {
       explorationRun.push(item);
@@ -254,19 +237,19 @@ function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
   const lines = [headerLine];
 
   if (state === "failed") {
-    lines.push(...renderIndentedDetail(block, width, MAX_DETAIL_PREVIEW_LINES));
+    lines.push(...renderIndentedFailure(block, width, MAX_FAILURE_PREVIEW_LINES));
   }
 
   return lines;
 }
 
-function renderIndentedDetail(block: ToolCallBlock, width: number, maxLines: number): string[] {
+function renderIndentedFailure(block: ToolCallBlock, width: number, maxLines: number): string[] {
   const prefix = "  └ ";
   const indent = "    ";
   const contentWidth = Math.max(1, width - visibleWidth(prefix));
-  const detailLines = block.renderGroupDetailLines(contentWidth, maxLines);
+  const failureLines = block.renderFailureLines(contentWidth, maxLines);
 
-  return detailLines.map((line, index) => {
+  return failureLines.map((line, index) => {
     const gutter = index === 0 ? color(prefix, tuiTheme.border) : indent;
     return `${gutter}${line}`;
   });
@@ -303,6 +286,10 @@ function composeCompactRow(
 
 function formatEntrySuffix(block: ToolCallBlock, elapsedSeconds: number | undefined): string {
   const parts: string[] = [];
+  const stat = formatToolRowStat(block.toolCallSnapshot, block.state, block.resultSnapshot);
+  if (stat) {
+    parts.push(` ${stat}`);
+  }
 
   if (block.state === "running") {
     if (elapsedSeconds !== undefined && elapsedSeconds >= 1) {
@@ -314,13 +301,6 @@ function formatEntrySuffix(block: ToolCallBlock, elapsedSeconds: number | undefi
     return parts.join("");
   }
 
-  if (block.state === "done") {
-    const stat = formatDoneStat(block);
-    if (stat) {
-      parts.push(` ${stat}`);
-    }
-  }
-
   if (block.elapsedDurationMs !== undefined) {
     parts.push(
       color(`${META_SEPARATOR}${formatDuration(block.elapsedDurationMs)}`, tuiTheme.textMuted),
@@ -330,41 +310,20 @@ function formatEntrySuffix(block: ToolCallBlock, elapsedSeconds: number | undefi
   return parts.join("");
 }
 
-function formatDoneStat(block: ToolCallBlock): string | undefined {
-  if (block.toolName === "edit") {
-    const diff = summarizeEditLineChanges(block.toolCallSnapshot.args);
-    if (!diff) {
-      return undefined;
-    }
-    return (
-      color("(", tuiTheme.textMuted) +
-      color(`+${diff.added}`, tuiTheme.success) +
-      " " +
-      color(`-${diff.removed}`, tuiTheme.error) +
-      color(")", tuiTheme.textMuted)
-    );
-  }
-
-  if (block.toolName === "write") {
-    const content = getStringProperty(block.toolCallSnapshot.args, "content");
-    if (content === undefined) {
-      return undefined;
-    }
-    const lineCount = content.length === 0 ? 0 : splitLines(content.trimEnd()).length;
-    return color(`(+${lineCount} ${lineCount === 1 ? "line" : "lines"})`, tuiTheme.textMuted);
-  }
-
-  return undefined;
-}
-
 function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): string {
   const activeBlock = findLastRunningBlock(blocks);
-  const readCount = blocks.filter(
-    (b) => b.toolName === "read" || b.toolName === "view_image",
-  ).length;
-  const searchCount = blocks.filter((b) => b.toolName === "glob" || b.toolName === "grep").length;
-  const listCount = blocks.filter((b) => b.toolName === "list").length;
-  const mcpReadCount = blocks.length - readCount - searchCount - listCount;
+  let readCount = 0;
+  let searchCount = 0;
+  let listCount = 0;
+  let mcpReadCount = 0;
+
+  for (const block of blocks) {
+    const kind = getToolExplorationKind(block.toolName);
+    if (kind === "read") readCount += 1;
+    else if (kind === "search") searchCount += 1;
+    else if (kind === "list") listCount += 1;
+    else mcpReadCount += 1;
+  }
 
   let heading: string;
   if (readCount === blocks.length) {
@@ -442,17 +401,14 @@ function extractSampleLabel(block: ToolCallBlock): string | undefined {
   if (!clean) {
     return undefined;
   }
-  if (block.toolName === "read" || block.toolName === "view_image") {
-    return path.basename(clean) || clean;
-  }
-  return truncateToWidth(clean, 24);
+  return formatToolClusterSample(block.toolName, clean) ?? truncateToWidth(clean, 24);
 }
 
 function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: number): string {
   const items: ToolGroupItem[] = hiddenEntries.flatMap<ToolGroupItem>((entry) =>
     entry.kind === "cluster" ? entry.blocks : [entry.block],
   );
-  const counts: Record<ToolCategory, number> = {
+  const counts: Record<CollapsedCategory, number> = {
     read: 0,
     search: 0,
     edit: 0,
@@ -480,19 +436,10 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
     } else if (item.state === "failed") {
       failedCount += 1;
     }
-    if (
-      item.toolName === "run_code" &&
-      isRunCodeResult(item.resultSnapshot) &&
-      item.resultSnapshot.calls.length > 0
-    ) {
-      for (const call of item.resultSnapshot.calls) {
-        counts[classifyTool(call.name)] += 1;
-        totalActions += 1;
-      }
-      continue;
+    for (const category of resolveCollapsedToolCategories(item.toolName, item.resultSnapshot)) {
+      counts[category] += 1;
+      totalActions += 1;
     }
-    counts[classifyTool(item.toolName)] += 1;
-    totalActions += 1;
   }
 
   const breakdown = [
@@ -525,39 +472,12 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
   );
 }
 
-function classifyHostedTool(block: HostedToolBlock): ToolCategory {
+function classifyHostedTool(block: HostedToolBlock): CollapsedCategory {
   const content = block.hostedContent;
   if (content.name !== "web_search") {
     return "other";
   }
   return content.action?.type === "open_page" ? "webPage" : "webSearch";
-}
-
-function classifyTool(toolName: string): ToolCategory {
-  switch (toolName) {
-    case "read":
-    case "view_image":
-    case "list":
-      return "read";
-    case "glob":
-    case "grep":
-    case "mcp_list_tools":
-    case "mcp_get_tool":
-      return "search";
-    case "edit":
-    case "write":
-      return "edit";
-    case "shell":
-    case "job_start":
-    case "job_list":
-    case "job_output":
-    case "job_kill":
-      return "command";
-    case "run_code":
-      return "code";
-    default:
-      return "other";
-  }
 }
 
 function formatDuration(durationMs: number): string {

@@ -1,22 +1,31 @@
-export {
-  buildFullToolDetail,
-  formatFullToolDetail,
-  type ToolApprovalSource,
-  type ToolDetail,
-  type ToolDetailSection,
-} from "./detail";
+export { renderCompactText } from "./compact";
+export { buildFullToolDetail, formatFullToolDetail } from "./detail";
 export {
   formatToolApproval,
-  formatToolPreviewOutput,
-  formatToolTargetLine,
+  formatToolFailure,
+  formatToolRowStat,
   formatToolTranscriptTitle,
-  highlightOverwriteMarker,
   resolveToolTarget,
-  sanitizeToolTargetText,
 } from "./format";
 export { formatToolInspector } from "./inspector";
+export { renderTodoState } from "./presentations/session";
+export { formatShellDoneStat, formatShellOutput } from "./presentations/shell";
 export { getStringProperty } from "./properties";
-export { summarizeEditLineChanges } from "./renderers/edit";
-export { isRunCodeResult } from "./renderers/run-code";
-export { renderTodoState } from "./renderers/todo-write";
-export type { ToolState } from "./types";
+export {
+  formatToolClusterSample,
+  getToolExplorationKind,
+  resolveCollapsedToolCategories,
+} from "./registry";
+export {
+  formatToolTargetLine,
+  highlightOverwriteMarker,
+  sanitizeToolOutput,
+  sanitizeToolTargetText,
+} from "./text";
+export type {
+  ToolApprovalSource,
+  ToolCategory,
+  ToolDetail,
+  ToolDetailSection,
+  ToolState,
+} from "./types";
