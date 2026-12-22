@@ -264,19 +264,20 @@ function stringifyToolResult(value: unknown): string {
   }
 }
 
+function formatArtifactSize(artifact: ToolResultArtifact): string {
+  return artifact.byteLength < 1_024
+    ? `${artifact.byteLength} bytes`
+    : formatByteSize(artifact.byteLength);
+}
+
 function formatArtifactSummary(artifact: ToolResultArtifact): string {
-  const size =
-    artifact.byteLength < 1_024
-      ? `${artifact.byteLength} bytes`
-      : formatByteSize(artifact.byteLength);
-  return `Output stored · ${size}`;
+  return `Original output unavailable · ${formatArtifactSize(artifact)}`;
 }
 
 function formatFullArtifactOutput(artifact: ToolResultArtifact): string {
   return [
-    formatArtifactSummary(artifact),
-    `Full output locator: ${artifact.locator}`,
-    "Use grep with this locator plus pattern to locate text; for line-oriented output, use read with offset and limit.",
+    "Original tool output is not available in session history.",
+    `Saved artifact (${formatArtifactSize(artifact)}): ${artifact.locator}`,
   ].join("\n");
 }
 

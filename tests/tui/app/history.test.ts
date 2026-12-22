@@ -224,7 +224,9 @@ describe("tui history transcript", () => {
         .map(stripAnsi)
         .join("\n");
       expect(detail?.includes("SAVED_RESULT_OUTPUT")).toBe(source === "result");
-      expect(detail?.includes("Output stored · 83 KB")).toBe(source === "artifact");
+      expect(
+        detail?.includes("Saved artifact (83 KB): /tmp/kana-artifacts/session/large-output.txt"),
+      ).toBe(source === "artifact");
       expect(detail?.includes("MODEL_FACING_CONTENT_FALLBACK")).toBe(source === "content");
     },
   );

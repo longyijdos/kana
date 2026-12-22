@@ -88,11 +88,11 @@ describe("tool call block", () => {
     const locator = "/tmp/kana-artifacts/session/large-output.txt";
     block.updateResult({ kind: "text", locator, byteLength: 83 * 1_024 }, false);
 
-    expect(block.render(100).map(stripAnsi)).toContain("Output stored · 83 KB");
+    expect(block.render(100).map(stripAnsi)).toContain("Original output unavailable · 83 KB");
 
     const expanded = block.getToolDetailView().render(100).map(stripAnsi).join("\n");
-    expect(expanded).toContain(`Full output locator: ${locator}`);
-    expect(expanded).toContain("Use grep with this locator plus pattern");
+    expect(expanded).toContain("Original tool output is not available in session history.");
+    expect(expanded).toContain(`Saved artifact (83 KB): ${locator}`);
   });
 
   test("renders a completed remember call as one visible line", () => {
