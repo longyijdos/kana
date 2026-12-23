@@ -815,10 +815,12 @@ describe("Kana conversation host", () => {
       const model = new ControlledModel();
       let runSubagent: KanaAgentOptions["runSubagent"];
       let child: Agent | undefined;
+      let childSessionId: string | undefined;
       const host = createKanaConversationHost({
         env,
         createAgent: (config, options = {}) => {
           if (!options.subagentProfile) runSubagent = options.runSubagent;
+          else childSessionId = options.sessionId;
           expect(config.agent.toolResultArtifacts).toBe(artifactsEnabled);
           const agent = new Agent({
             model: options.subagentProfile
@@ -858,6 +860,7 @@ describe("Kana conversation host", () => {
           run: runSubagent,
         });
         await waitFor(() => model.requests.length === 1);
+        expect(childSessionId).toBe(started.id);
         model.requests[0]!.complete(
           [
             { type: "thinking", text: "Reading the parser first" },

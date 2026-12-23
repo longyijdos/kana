@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Agent, type AgentEvent, type AgentState, createModelCompactPolicy } from "@/agent";
 import { createNoopLogger, type Logger } from "@/logging";
 import {
@@ -57,6 +58,7 @@ export function createMemoryConsolidationAgent(
   const runtime = createKanaAgentModelRuntime(memoryAgent, config.provider, {
     env: options.env,
     logger: options.logger,
+    sessionId: randomUUID(),
     customProviderSnapshot: options.customProviderSnapshot,
   });
 

@@ -61,6 +61,7 @@ export function runHostedSubagent(
   const agent = options.createAgentProduct(config, {
     env: options.env,
     logger: options.logger,
+    sessionId: context.agentId,
     resolveMcp: options.resolveMcp,
     subagentProfile: context.profile,
     artifactStore: context.owner.persistent
