@@ -21,7 +21,6 @@ export function createRunInputView(
     case "scheduled":
     case "job":
     case "subagent":
-    case "user_task":
       return muted(formatUserMessage(input));
     case "compaction":
       return undefined;

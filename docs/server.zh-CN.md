@@ -16,7 +16,7 @@ kana serve --port 8318               # 编译后的二进制
 
 启动创建新 session，并在接受请求前初始化已启用 MCP server；非 ready 的 MCP 诊断写入 stderr。Normal session 使用与 TUI 相同的工作目录级持久化。重启不自动恢复旧 session 或续跑中断任务，定时唤醒、排队输入、Goal、Job 和待审批请求也不恢复。客户端断开不会取消 Agent 执行或待审批请求。`SIGINT`、`SIGTERM` 会停止接入、关闭事件流，再按既有顺序等待 runtime 和 host 清理。
 
-Clean 模式保留临时 session 创建和核心执行，移除持久资源与可选项目能力。Clean 模式下 fork、resume、删除已保存 session 返回 400。此 API 不注册 `delegate_user_task`，不解析 TUI 斜杠命令，也不提供模型、Skill、MCP 管理端点。
+Clean 模式保留临时 session 创建和核心执行，移除持久资源与可选项目能力。Clean 模式下 fork、resume、删除已保存 session 返回 400。此 API 不解析 TUI 斜杠命令，也不提供模型、Skill、MCP 管理端点。
 
 ## HTTP 契约
 

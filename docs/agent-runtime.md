@@ -56,7 +56,7 @@ Both stream types support `for await` and an independent `result()` promise. Eve
 
 Each runtime-context renderer must return one explicit, non-empty `active` or `inactive` state with a stable source. An initially inactive source produces no message. After activation, each changed state becomes an internal user message and follows the same write-before-model rule as ordinary run input; unchanged state is not duplicated.
 
-Runtime-context messages are authoritative state rather than conversation. Stable system instructions make only the last transition for each source effective. The uncompacted model projection retains every transition so it never rewrites the earlier provider-message prefix. Kana uses separate sources for environment, Skills, MCP server catalogs, subagent profiles, background Jobs, subagent runs, todo state, user tasks, and Goal authorization; the Agent protocol is independent of those product renderers.
+Runtime-context messages are authoritative state rather than conversation. Stable system instructions make only the last transition for each source effective. The uncompacted model projection retains every transition so it never rewrites the earlier provider-message prefix. Kana uses separate sources for environment, Skills, MCP server catalogs, subagent profiles, background Jobs, subagent runs, todo state, scheduled wakes, and Goal authorization; the Agent protocol is independent of those product renderers.
 
 `AgentConfig.promptAssembly` cannot be combined with the legacy `system` and `tools` inputs. The legacy form is converted into one immutable assembly for embedders that have not adopted dynamic sources.
 

@@ -19,45 +19,6 @@ class LinesComponent implements Component {
 }
 
 describe("tool approval controller", () => {
-  test("offers user tasks in never mode and returns a normal declined result", async () => {
-    const editor = new LinesComponent(["editor"]) as unknown as Editor;
-    const layout = new AppLayout({ main: new LinesComponent(["transcript"]), bottom: editor });
-    const tui = createTuiStub();
-    const bottomArea = new BottomAreaController({ layout, tui, fallback: editor });
-    const controller = new ToolApprovalController({
-      config: { mode: "never" },
-      approvals: { version: 3, shell: { exactCommands: [], readOnlyCommands: [] } },
-      addTrustedShellCommand: createTrustedCommandAdder(),
-      editor,
-      bottomArea,
-      tui,
-      onApprovalRequired: () => {},
-    });
-    bottomArea.setFallback(() => controller.activePrompt ?? editor);
-    const call = {
-      type: "tool_call" as const,
-      id: "task-call",
-      name: "delegate_user_task",
-      args: { task: "Check the screenshot." },
-    };
-
-    const declined = controller.request(call, undefined);
-    expect(stripAnsi(layout.render(80).join("\n"))).toContain("Accept task");
-    controller.activePrompt?.handleInput?.("\r");
-    await expect(declined).resolves.toEqual({
-      type: "return",
-      result: {
-        content: "User declined the task. Complete it yourself.",
-        result: { status: "declined" },
-      },
-    });
-
-    const accepted = controller.request(call, undefined);
-    controller.activePrompt?.handleInput?.("\x1b[A");
-    controller.activePrompt?.handleInput?.("\r");
-    await expect(accepted).resolves.toEqual({ type: "continue" });
-  });
-
   test("temporarily overrides and resets the configured mode", async () => {
     const editor = new LinesComponent(["editor"]) as unknown as Editor;
     const layout = new AppLayout({
@@ -325,30 +286,14 @@ describe("tool approval controller", () => {
 
     const first = controller.request(createToolCall("first"), undefined);
     const second = controller.request(createToolCall("second"), undefined);
-    const task = controller.request(
-      {
-        type: "tool_call",
-        id: "task",
-        name: "delegate_user_task",
-        args: { task: "Review the result." },
-      },
-      undefined,
-    );
-    const fourth = controller.request(createToolCall("fourth"), undefined);
+    const third = controller.request(createToolCall("third"), undefined);
 
     controller.activePrompt?.handleInput?.("\x1b[Z");
     await expect(first).resolves.toEqual({ type: "continue" });
     await expect(second).resolves.toEqual({ type: "continue" });
+    await expect(third).resolves.toEqual({ type: "continue" });
     expect(controller.mode).toBe("never");
     expect(savedCommands).toEqual([]);
-    expect(stripAnsi(layout.render(80).join("\n"))).toContain("Review the result.");
-    expect(stripAnsi(layout.render(80).join("\n"))).not.toContain("Shift+Tab");
-
-    controller.activePrompt?.handleInput?.("\x1b[Z");
-    expect(controller.activePrompt).toBeDefined();
-    controller.activePrompt?.handleInput?.("\r");
-    await expect(task).resolves.toMatchObject({ type: "return" });
-    await expect(fourth).resolves.toEqual({ type: "continue" });
     expect(controller.activePrompt).toBeUndefined();
     expect(tui.getFocus()).toBe(editor);
   });

@@ -65,7 +65,6 @@ import {
   type EditorNotice,
   type EditorQueuedInput,
   type EditorScheduledInputSummary,
-  type EditorUserTaskItem,
   hasInputPreviews,
   renderEditorNotice,
   renderInputPreviews,
@@ -145,7 +144,6 @@ export class Editor implements Component {
   private previews: EditorInputPreviews = {
     queuedInputs: [],
     backgroundActivity: [],
-    pendingUserTasks: [],
   };
   private memoryActivity: MemoryConsolidationActivity[] = [];
   private notice?: EditorNotice;
@@ -246,10 +244,6 @@ export class Editor implements Component {
 
   setBackgroundActivity(items: EditorBackgroundActivityItem[]): void {
     this.previews = { ...this.previews, backgroundActivity: items };
-  }
-
-  setPendingUserTasks(items: EditorUserTaskItem[]): void {
-    this.previews = { ...this.previews, pendingUserTasks: items };
   }
 
   setMemoryActivity(items: MemoryConsolidationActivity[]): void {

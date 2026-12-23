@@ -8,7 +8,6 @@ import {
   createKanaSession,
   createKanaSessionJournal,
   createWakeScheduler,
-  KanaUserTaskManager,
   loadKanaSession,
 } from "@/kana";
 import { createNoopLogger } from "@/logging";
@@ -46,19 +45,16 @@ describe("Kana session state architecture", () => {
         ["background-jobs", []],
         ["subagents", []],
         ["wakes", []],
-        ["user-tasks", []],
         ["goal", { status: "inactive" }],
       ]),
-      userTasksEnabled: true,
     });
 
     expect(plan.lines).toEqual([]);
     expect(plan.message).toBeUndefined();
     expect(plan.clearedEphemeralState.size).toBe(0);
-    expect(plan.revivableUserTasks).toEqual([]);
   });
 
-  test("distinguishes running vs already-exited jobs, settled vs interrupted subagents, wakes, goal, and user tasks", () => {
+  test("distinguishes running vs already-exited jobs, settled vs interrupted subagents, wakes, and goal", () => {
     const { env, cwd } = createTempEnv();
     const session = createKanaSession({ cwd, env, id: "state-recovery-matrix" });
 
@@ -163,63 +159,40 @@ describe("Kana session state architecture", () => {
           },
         ],
       ],
-      [
-        "user-tasks",
-        [{ id: "task_1", task: "Approve release", createdAt: "2026-08-01T00:00:00.000Z" }],
-      ],
       ["goal", { status: "active", objective: "Finish release checklist" }],
     ]);
 
-    const tuiPlan = planKanaSessionRecovery({
+    const resumePlan = planKanaSessionRecovery({
       reason: "resume",
       state: persistedState,
       sessionId: session.id,
       cwd,
       env,
-      userTasksEnabled: true,
     });
 
-    expect(tuiPlan.revivableUserTasks).toMatchObject([{ id: "task_1", task: "Approve release" }]);
-    expect(tuiPlan.unavailableUserTasks).toEqual([]);
-    expect(tuiPlan.message?.content).toContain("job_running");
-    expect(tuiPlan.message?.content).toContain("outcome is unknown");
-    expect(tuiPlan.message?.content).toContain("job_exited");
-    expect(tuiPlan.message?.content).toContain("exit code 0");
-    expect(tuiPlan.message?.content).toContain("All tests pass.");
-    expect(tuiPlan.message?.content).toContain("agent_interrupted");
-    expect(tuiPlan.message?.content).toContain("repeating every 5m");
-    expect(tuiPlan.message?.content).toContain("Finish release checklist");
-    expect(tuiPlan.message?.content).not.toContain("task_1");
+    expect(resumePlan.message?.content).toContain("job_running");
+    expect(resumePlan.message?.content).toContain("outcome is unknown");
+    expect(resumePlan.message?.content).toContain("job_exited");
+    expect(resumePlan.message?.content).toContain("exit code 0");
+    expect(resumePlan.message?.content).toContain("All tests pass.");
+    expect(resumePlan.message?.content).toContain("agent_interrupted");
+    expect(resumePlan.message?.content).toContain("repeating every 5m");
+    expect(resumePlan.message?.content).toContain("Finish release checklist");
 
-    expect([...tuiPlan.clearedEphemeralState.entries()]).toEqual([
+    expect([...resumePlan.clearedEphemeralState.entries()]).toEqual([
       ["background-jobs", []],
       ["subagents", []],
       ["wakes", []],
       ["goal", { status: "inactive" }],
     ]);
 
-    // Headless resume reports pending user tasks as unavailable without clearing durable user-tasks state.
-    const headlessPlan = planKanaSessionRecovery({
-      reason: "resume",
-      state: persistedState,
-      sessionId: session.id,
-      cwd,
-      env,
-      userTasksEnabled: false,
-    });
-    expect(headlessPlan.revivableUserTasks).toEqual([]);
-    expect(headlessPlan.unavailableUserTasks).toHaveLength(1);
-    expect(headlessPlan.message?.content).toContain("task_1");
-    expect(headlessPlan.clearedEphemeralState.has("user-tasks")).toBe(false);
-
-    // Fork invalidates all non-inheritable slices and produces a [Session fork] notice.
+    // Fork invalidates all ephemeral slices and produces a [Session fork] notice.
     const forkPlan = planKanaSessionRecovery({
       reason: "fork",
       state: persistedState,
-      userTasksEnabled: false,
     });
     expect(forkPlan.message?.content).toStartWith("[Session fork]");
-    expect(forkPlan.message?.content).toContain("task_1");
+    expect(forkPlan.message?.content).toContain("job_running");
     expect(forkPlan.message?.content).toContain("Finish release checklist");
   });
 
@@ -236,7 +209,6 @@ describe("Kana session state architecture", () => {
       subagentManager.createOwner({ sessionId: session.id, cwd, persistent: true }),
       { maxLive: 2 },
     );
-    const userTasks = new KanaUserTaskManager();
     const wakeScheduler = createWakeScheduler();
 
     const controller = new KanaSessionStateController({
@@ -244,7 +216,6 @@ describe("Kana session state architecture", () => {
       initialPersistedState: new Map(),
       backgroundJobs,
       subagents,
-      userTasks,
       wakeScheduler,
       journal,
       logger: createNoopLogger(),
@@ -282,13 +253,11 @@ describe("Kana session state architecture", () => {
         message: "User reminder",
         origin: "user",
       });
-      const task = userTasks.create("Verify prod dashboard");
       journal.endTurn("t1", "stop");
 
       // Detach before teardown so shutdown cancellations preserve active state for resume.
       controller.detach();
       wakeScheduler.cancelSession(session.id);
-      userTasks.close();
 
       const reloaded = loadKanaSession(session.id, { env, cwd });
       expect(reloaded.state.get("goal")).toEqual({
@@ -300,13 +269,6 @@ describe("Kana session state architecture", () => {
           id: agentWake.id,
           dueAt: agentWake.dueAt.toISOString(),
           message: "Check deployment",
-        },
-      ]);
-      expect(reloaded.state.get("user-tasks")).toEqual([
-        {
-          id: task.id,
-          task: "Verify prod dashboard",
-          createdAt: task.createdAt.toISOString(),
         },
       ]);
     } finally {
@@ -338,7 +300,6 @@ describe("Kana session state architecture", () => {
           sessionId: metadata.id,
           cwd: metadata.cwd,
           env,
-          userTasksEnabled: true,
         });
         return {
           resolveCommittedToolResult: resolveCommittedSessionStateToolResult,

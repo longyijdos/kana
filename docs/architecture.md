@@ -36,7 +36,7 @@ K3  memory, subagents                                                 composite 
 K2  mcp, model.ts, model-management.ts, session, skills               domain capabilities and persistence
 K1  accounting, artifacts, auth, config, env.ts, prompts, update      configuration, credentials, and standalone stores
 K0  context.ts, file-lock.ts, frontmatter.ts, goal-controller.ts,     leaf primitives with no internal kana dependencies
-    path.ts, todo.ts, user-tasks.ts, wake-scheduler.ts
+    path.ts, todo.ts, wake-scheduler.ts
 ```
 
 Shared `KANA_HOME` path construction stays in `path.ts` at K0 so every higher domain can consume it without cross-domain coupling.

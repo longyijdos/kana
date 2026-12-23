@@ -157,7 +157,6 @@ export {
   type UpdateKanaOptions,
   updateKana,
 } from "./update";
-export { KanaUserTaskManager } from "./user-tasks";
 export {
   createWakeScheduler,
   type WakeEvent,

@@ -1689,7 +1689,7 @@ describe("Kana conversation host", () => {
     await host.close();
   });
 
-  test("resumes dangling runtime state without mutating disk until next turn, restores user tasks, and isolates forks", async () => {
+  test("resumes dangling runtime state without mutating disk until next turn and isolates forks", async () => {
     const env = createTempEnv();
     process.env.KANA_HOME = env.KANA_HOME;
     const cwd = process.cwd();
@@ -1753,13 +1753,6 @@ describe("Kana conversation host", () => {
         message: "Check build",
       },
     ]);
-    journal.appendState("user-tasks", [
-      {
-        id: "task_prev",
-        task: "Confirm changelog",
-        createdAt: "2026-08-01T00:00:00.000Z",
-      },
-    ]);
     journal.appendState("goal", {
       status: "active",
       objective: "Ship release",
@@ -1785,9 +1778,6 @@ describe("Kana conversation host", () => {
               : undefined,
             resolveSubagentState: options.subagents
               ? () => options.subagents!.context()
-              : undefined,
-            resolveUserTaskState: options.userTasks
-              ? () => options.userTasks!.context()
               : undefined,
             resolveWakeState:
               options.wakeScheduler && options.sessionId
@@ -1816,11 +1806,10 @@ describe("Kana conversation host", () => {
           },
         });
 
-    // Resume #1: opening must not modify JSONL or invoke the model, and must restore user tasks.
+    // Resume #1: opening must not modify JSONL or invoke the model.
     const model1 = new ControlledModel();
     const host1 = createKanaConversationHost({
       env,
-      enableUserTasks: true,
       session: { type: "resume", sessionId: session.id },
       createAgent: buildTestAgent(model1),
     });
@@ -1829,15 +1818,12 @@ describe("Kana conversation host", () => {
     try {
       expect(readFileSync(session.path, "utf8")).toBe(beforeResume);
       expect(model1.requests).toHaveLength(0);
-      expect(host1.runtimeOptions.getUserTasks?.(session.id)?.list()).toMatchObject([
-        { id: "task_prev", task: "Confirm changelog", status: "pending" },
-      ]);
 
       const run1 = runtime1.submit(
         createUserMessage({ content: "Continue", provenance: { kind: "user_input" } }),
       );
       await waitFor(() => model1.requests.length === 1);
-      // Recovery notice was injected once before the user prompt and covers job/subagent/wake, not the revived user task.
+      // Recovery notice was injected once before the user prompt and covers job/subagent/wake/goal.
       const firstRequest = model1.requests[0]!.context.messages;
       const recoveryMessages = firstRequest.filter(
         (message) => message.role === "user" && message.provenance.kind === "recovery",
@@ -1847,46 +1833,24 @@ describe("Kana conversation host", () => {
       expect(recoveryMessages[0]?.content).toContain("Diff looks clean.");
       expect(recoveryMessages[0]?.content).toContain("wake_prev");
       expect(recoveryMessages[0]?.content).toContain("Ship release");
-      expect(recoveryMessages[0]?.content).not.toContain("task_prev");
 
       model1.requests[0]!.complete("Understood.");
       await run1;
-
-      // Forking from a session with a pending user task must NOT inherit it, and must notify the fork.
-      const forked = await runtime1.forkSession("Branch off");
-      expect(host1.runtimeOptions.getUserTasks?.(forked.id)?.list()).toEqual([]);
-      const forkRun = runtime1.submit(
-        createUserMessage({ content: "Branch off", provenance: { kind: "user_input" } }),
-      );
-      await waitFor(() => model1.requests.length === 2);
-      model1.requests[1]!.complete("Forked reply.");
-      await forkRun;
-      const forkRecoveries = runtime1.state.messages.filter(
-        (message) =>
-          message.role === "user" &&
-          message.provenance.kind === "recovery" &&
-          message.content.startsWith("[Session fork]"),
-      );
-      expect(forkRecoveries).toHaveLength(1);
-      expect(forkRecoveries[0]?.content).toContain("task_prev");
     } finally {
       await runtime1.close();
       await host1.close();
     }
 
-    // Resume #2 on the original session: recovery must not repeat; pending user task still restores.
+    // Resume #2 on the original session: recovery must not repeat across compaction and second resume,
+    // and forking with an active agent wake must isolate the fork with a [Session fork] notice.
     const model2 = new ControlledModel();
     const host2 = createKanaConversationHost({
       env,
-      enableUserTasks: true,
       session: { type: "resume", sessionId: session.id },
       createAgent: buildTestAgent(model2),
     });
     const runtime2 = createRuntime(host2);
     try {
-      expect(host2.runtimeOptions.getUserTasks?.(session.id)?.list()).toMatchObject([
-        { id: "task_prev", status: "pending" },
-      ]);
       const compactPromise = runtime2.compact();
       await waitFor(() => model2.requests.length === 1);
       model2.requests[0]!.complete("Compacted summary.");
@@ -1902,6 +1866,28 @@ describe("Kana conversation host", () => {
         (message) => message.role === "user" && message.provenance.kind === "recovery",
       );
       expect(allRecoveries).toHaveLength(1);
+
+      host2.wakeScheduler.schedule({
+        sessionId: session.id,
+        afterMinutes: 10,
+        message: "Parent wake",
+        origin: "agent",
+      });
+      await runtime2.forkSession("Branch off");
+      const forkRun = runtime2.submit(
+        createUserMessage({ content: "Branch off", provenance: { kind: "user_input" } }),
+      );
+      await waitFor(() => model2.requests.length === 3);
+      model2.requests[2]!.complete("Forked reply.");
+      await forkRun;
+      const forkRecoveries = runtime2.state.messages.filter(
+        (message) =>
+          message.role === "user" &&
+          message.provenance.kind === "recovery" &&
+          message.content.startsWith("[Session fork]"),
+      );
+      expect(forkRecoveries).toHaveLength(1);
+      expect(forkRecoveries[0]?.content).toContain("Parent wake");
     } finally {
       await runtime2.close();
       await host2.close();

@@ -57,45 +57,28 @@ describe("AgentEventRenderer", () => {
     },
   );
 
-  test.each([
-    [
-      "user-scheduled wake",
-      {
-        ...createMessageIdentity({ kind: "scheduled_input" as const, origin: "user" as const }),
-        role: "user" as const,
-        content: "[Scheduled wake event]\nCheck build status.",
-      },
-      "Scheduled wake: Check build status.",
-    ],
-    [
-      "user task response",
-      {
-        ...createMessageIdentity({ kind: "user_task_completion" as const, taskId: "task-1" }),
-        role: "user" as const,
-        content: "[User task update]\nTask task-1 was done by the user.",
-      },
-      "Task task-1 was done by the user.",
-    ],
-  ] satisfies Array<[string, UserMessage, string]>)(
-    "renders human-origin %s turn_input in transcript while keeping whole-run Working active",
-    (_label, message, expected) => {
-      const transcript = new TranscriptComponent();
-      const renderer = new AgentEventRenderer({
-        transcript,
-        tui: { requestRender() {} } as unknown as Tui,
-      });
+  test("renders human-origin user-scheduled wake turn_input in transcript while keeping whole-run Working active", () => {
+    const message: UserMessage = {
+      ...createMessageIdentity({ kind: "scheduled_input" as const, origin: "user" as const }),
+      role: "user" as const,
+      content: "[Scheduled wake event]\nCheck build status.",
+    };
+    const transcript = new TranscriptComponent();
+    const renderer = new AgentEventRenderer({
+      transcript,
+      tui: { requestRender() {} } as unknown as Tui,
+    });
 
-      renderer.handle({ type: "turn_start", turn: 1 });
-      renderer.handle({ type: "turn_input", message });
+    renderer.handle({ type: "turn_start", turn: 1 });
+    renderer.handle({ type: "turn_input", message });
 
-      const rendered = transcript.render(80);
-      expect(rendered.map(stripAnsi)).toEqual([expected]);
-      expect(rendered.at(-1)).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
-      expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
-        "◉ Working (Esc to abort)",
-      ]);
-    },
-  );
+    const rendered = transcript.render(80);
+    expect(rendered.map(stripAnsi)).toEqual(["Scheduled wake: Check build status."]);
+    expect(rendered.at(-1)).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
+    expect(renderer.workingIndicator.render(80).map(stripAnsi)).toEqual([
+      "◉ Working (Esc to abort)",
+    ]);
+  });
 
   test("appends Worked and one provider error after partial assistant output", () => {
     const transcript = new TranscriptComponent();

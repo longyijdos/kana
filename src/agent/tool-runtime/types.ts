@@ -6,8 +6,7 @@ import type { ToolResultPolicy } from "../tool-result-policy";
 
 export type BeforeToolExecutionResult =
   | { type: "continue" }
-  | { type: "cancel"; abortRun?: boolean; message?: string }
-  | { type: "return"; result: ToolResult & { isError?: false } };
+  | { type: "cancel"; abortRun?: boolean; message?: string };
 
 export type BeforeToolExecutionHook = (request: {
   toolCall: ToolCallContent;

@@ -29,7 +29,6 @@ import {
 } from "../session";
 import { type KanaSubagentClient, KanaSubagentManager } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
-import { KanaUserTaskManager } from "../user-tasks";
 import type { WakeScheduler } from "../wake-scheduler";
 import {
   createSessionAgentJournal,
@@ -63,7 +62,6 @@ export type HostedSessionAgentBinding = {
   artifactStore?: KanaSessionArtifactStore;
   backgroundJobs?: BackgroundJobClient;
   subagents?: KanaSubagentClient;
-  userTasks?: KanaUserTaskManager;
   resolveLeadingMessages?: AgentConfig["resolveLeadingMessages"];
   journal?: AgentJournal;
   resolveMemoryPrompt?: () => string | undefined;
@@ -82,7 +80,6 @@ type HostedSessionRegistryOptions = {
   getBackgroundJobMaxConcurrent: () => number;
   getSubagentMaxLive: () => number;
   isMemoryEnabled: () => boolean;
-  enableUserTasks: boolean;
   wakeScheduler?: WakeScheduler;
 };
 
@@ -90,7 +87,6 @@ type HostedSession = JournaledHostedSession & {
   artifactStore: KanaSessionArtifactStore;
   backgroundJobs: BackgroundJobClient;
   subagents: KanaSubagentClient;
-  userTasks: KanaUserTaskManager;
   state: KanaSessionStateController;
   disposal?: Promise<void>;
   artifactCleanup?: Promise<void>;
@@ -151,10 +147,6 @@ export class HostedSessionRegistry {
     return this.sessions.get(sessionId)?.subagents;
   }
 
-  getUserTasks(sessionId: string): KanaUserTaskManager | undefined {
-    return this.sessions.get(sessionId)?.userTasks;
-  }
-
   recordGoalState(sessionId: string | undefined, goal: KanaGoalSnapshot): void {
     if (sessionId === undefined) return;
     this.sessions.get(sessionId)?.state.recordGoal(goal);
@@ -190,7 +182,6 @@ export class HostedSessionRegistry {
       artifactStore: hostedSession.artifactStore,
       backgroundJobs: hostedSession.backgroundJobs,
       subagents: hostedSession.subagents,
-      userTasks: hostedSession.userTasks,
       resolveLeadingMessages: () => hostedSession.state.resolveLeadingMessages(),
       journal:
         hostedSession.journal === undefined
@@ -421,7 +412,6 @@ export class HostedSessionRegistry {
       ]);
     } finally {
       for (const session of sessions) {
-        session.userTasks.close();
         this.releaseOwnership(session);
       }
       await Promise.all(sessions.map((session) => this.cleanupArtifactStore(session, "shutdown")));
@@ -470,7 +460,6 @@ export class HostedSessionRegistry {
           sessionId: metadata.id,
           cwd: metadata.cwd,
           env: this.options.env,
-          userTasksEnabled: this.options.enableUserTasks,
         });
         return {
           resolveCommittedToolResult: resolveCommittedSessionStateToolResult,
@@ -524,7 +513,6 @@ export class HostedSessionRegistry {
           level: this.options.logLevel,
         })
       : createNoopLogger();
-    const userTasks = new KanaUserTaskManager();
     const backgroundJobs = this.backgroundJobManager.bind(
       this.backgroundJobManager.createOwner(data.metadata.id),
       {
@@ -555,21 +543,15 @@ export class HostedSessionRegistry {
                   sessionId: data.metadata.id,
                   cwd: data.metadata.cwd,
                   env: this.options.env,
-                  userTasksEnabled: this.options.enableUserTasks,
-                  skipUnavailableUserTasks: data.recoveredInterruptedTurn !== undefined,
                 }
-              : {
-                  userTasksEnabled: false,
-                }),
+              : {}),
           });
     if (
       recoveryPlan &&
       (recoveryPlan.jobs.length > 0 ||
         recoveryPlan.subagents.length > 0 ||
         recoveryPlan.wakes.length > 0 ||
-        recoveryPlan.goal !== undefined ||
-        recoveryPlan.revivableUserTasks.length > 0 ||
-        recoveryPlan.unavailableUserTasks.length > 0)
+        recoveryPlan.goal !== undefined)
     ) {
       logger.info("session.runtime_state_recovered", {
         reason: recoveryPlan.reason,
@@ -580,8 +562,6 @@ export class HostedSessionRegistry {
         ).length,
         staleWakeCount: recoveryPlan.wakes.length,
         staleGoal: recoveryPlan.goal !== undefined,
-        restoredUserTaskCount: recoveryPlan.revivableUserTasks.length,
-        unavailableUserTaskCount: recoveryPlan.unavailableUserTasks.length,
       });
     }
 
@@ -598,7 +578,6 @@ export class HostedSessionRegistry {
         : createTemporaryKanaSessionArtifactStore(),
       backgroundJobs,
       subagents,
-      userTasks,
       state: undefined as unknown as KanaSessionStateController,
       ...(journal ? { journal } : {}),
       ownership,
@@ -609,7 +588,6 @@ export class HostedSessionRegistry {
       initialPersistedState: data.state,
       backgroundJobs,
       subagents,
-      userTasks,
       wakeScheduler: this.options.wakeScheduler,
       journal: journal ? createSessionStateJournalSink(hosted, journal) : undefined,
       logger,
@@ -645,7 +623,6 @@ export class HostedSessionRegistry {
       session.subagents.close(source),
       foregroundSettled,
     ]);
-    session.userTasks.close();
     const failure = settlements.find((settlement) => settlement.status === "rejected");
     if (failure?.status === "rejected") {
       throw failure.reason;

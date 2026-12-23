@@ -23,14 +23,12 @@ import {
   type KanaTodoStateChange,
   normalizeKanaTodoItems,
 } from "../todo";
-import type { KanaUserTask, KanaUserTaskManager } from "../user-tasks";
 import type { WakeEvent, WakeScheduler } from "../wake-scheduler";
 
 const MAX_PREVIEW_CHARS = 120;
 
 const KANA_SESSION_STATE_KEYS = {
   todo: "todo",
-  userTasks: "user-tasks",
   backgroundJobs: "background-jobs",
   subagents: "subagents",
   wakes: "wakes",
@@ -40,12 +38,6 @@ const KANA_SESSION_STATE_KEYS = {
 type KanaSessionStateKey = (typeof KANA_SESSION_STATE_KEYS)[keyof typeof KANA_SESSION_STATE_KEYS];
 
 export type KanaSessionRecoveryReason = "resume" | "fork";
-
-type PersistedUserTask = {
-  readonly id: string;
-  readonly task: string;
-  readonly createdAt: string;
-};
 
 type PersistedBackgroundJob = {
   readonly id: string;
@@ -83,12 +75,6 @@ type RecoveredSubagent = PersistedSubagent & {
 
 type KanaSessionRecoveryPlan = {
   readonly reason: KanaSessionRecoveryReason;
-  readonly revivableUserTasks: readonly {
-    readonly id: string;
-    readonly task: string;
-    readonly createdAt: Date;
-  }[];
-  readonly unavailableUserTasks: readonly PersistedUserTask[];
   readonly jobs: readonly PersistedBackgroundJob[];
   readonly subagents: readonly RecoveredSubagent[];
   readonly wakes: readonly PersistedAgentWake[];
@@ -106,17 +92,6 @@ const TODO_STATE_SCHEMA = Type.Array(
     {
       content: Type.String(),
       status: Type.Enum(["pending", "in_progress", "completed"]),
-    },
-    { additionalProperties: false },
-  ),
-);
-
-const USER_TASKS_SCHEMA = Type.Array(
-  Type.Object(
-    {
-      id: nonEmptyString,
-      task: nonEmptyString,
-      createdAt: nonEmptyString,
     },
     { additionalProperties: false },
   ),
@@ -193,12 +168,6 @@ type SessionStateSlicePolicy = {
 const SESSION_STATE_POLICIES: readonly SessionStateSlicePolicy[] = [
   { key: KANA_SESSION_STATE_KEYS.todo, durability: "durable", fork: "inherit", emptyValue: [] },
   {
-    key: KANA_SESSION_STATE_KEYS.userTasks,
-    durability: "durable",
-    fork: "invalidate",
-    emptyValue: [],
-  },
-  {
     key: KANA_SESSION_STATE_KEYS.backgroundJobs,
     durability: "ephemeral",
     fork: "invalidate",
@@ -273,30 +242,13 @@ export function planKanaSessionRecovery(options: {
   readonly sessionId?: string;
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
-  readonly userTasksEnabled: boolean;
-  readonly skipUnavailableUserTasks?: boolean;
 }): KanaSessionRecoveryPlan {
-  const { reason, state, userTasksEnabled } = options;
-  const persistedUserTasks = parseUserTasksState(state.get(KANA_SESSION_STATE_KEYS.userTasks));
-  const persistedJobs = parseBackgroundJobsState(state.get(KANA_SESSION_STATE_KEYS.backgroundJobs));
+  const { reason, state } = options;
+  const jobs = parseBackgroundJobsState(state.get(KANA_SESSION_STATE_KEYS.backgroundJobs));
   const persistedSubagents = parseSubagentsState(state.get(KANA_SESSION_STATE_KEYS.subagents));
   const persistedWakes = parseAgentWakesState(state.get(KANA_SESSION_STATE_KEYS.wakes));
   const persistedGoal = parseGoalState(state.get(KANA_SESSION_STATE_KEYS.goal));
 
-  const revivableUserTasks =
-    reason === "resume" && userTasksEnabled
-      ? persistedUserTasks.map((item) => ({
-          id: item.id,
-          task: item.task,
-          createdAt: parseDateOrNow(item.createdAt),
-        }))
-      : [];
-  const unavailableUserTasks =
-    options.skipUnavailableUserTasks || (reason === "resume" && userTasksEnabled)
-      ? []
-      : persistedUserTasks;
-
-  const jobs = persistedJobs;
   const subagents: RecoveredSubagent[] = persistedSubagents.map((subagent) => {
     const persistedOutcome =
       reason === "resume" && options.sessionId && options.cwd
@@ -322,7 +274,6 @@ export function planKanaSessionRecovery(options: {
     jobs,
     subagents,
     wakes: persistedWakes,
-    unavailableUserTasks,
     goal,
   });
 
@@ -336,8 +287,6 @@ export function planKanaSessionRecovery(options: {
 
   return {
     reason,
-    revivableUserTasks,
-    unavailableUserTasks,
     jobs,
     subagents,
     wakes: persistedWakes,
@@ -367,7 +316,6 @@ type KanaSessionStateControllerOptions = {
   readonly initialPersistedState: ReadonlyMap<string, unknown>;
   readonly backgroundJobs: BackgroundJobClient;
   readonly subagents: KanaSubagentClient;
-  readonly userTasks: KanaUserTaskManager;
   readonly wakeScheduler?: WakeScheduler;
   readonly journal?: SessionStateJournalSink;
   readonly logger: Logger;
@@ -396,10 +344,6 @@ export class KanaSessionStateController {
     }
 
     const recovery = options.initialRecovery;
-    if (recovery && recovery.revivableUserTasks.length > 0) {
-      options.userTasks.restore(recovery.revivableUserTasks);
-    }
-
     if (recovery) {
       this.pendingRecoveryMessage = recovery.message;
       if (recovery.clearedEphemeralState.size > 0) {
@@ -515,10 +459,6 @@ export class KanaSessionStateController {
     const snapshot = new Map<string, unknown>();
     snapshot.set(KANA_SESSION_STATE_KEYS.todo, this.todoItems);
     snapshot.set(
-      KANA_SESSION_STATE_KEYS.userTasks,
-      serializeUserTasks(this.options.userTasks.list()),
-    );
-    snapshot.set(
       KANA_SESSION_STATE_KEYS.backgroundJobs,
       serializeBackgroundJobs(this.options.backgroundJobs.context()),
     );
@@ -559,13 +499,6 @@ export class KanaSessionStateController {
         this.persistSlice(
           KANA_SESSION_STATE_KEYS.subagents,
           serializeSubagents(this.options.subagents.context()),
-        );
-      }),
-      this.options.userTasks.subscribeChanges(() => {
-        if (this.detached) return;
-        this.persistSlice(
-          KANA_SESSION_STATE_KEYS.userTasks,
-          serializeUserTasks(this.options.userTasks.list()),
         );
       }),
     );
@@ -635,16 +568,6 @@ export class KanaSessionStateController {
   }
 }
 
-function serializeUserTasks(tasks: readonly KanaUserTask[]): PersistedUserTask[] {
-  return tasks
-    .filter((task) => task.status === "pending")
-    .map((task) => ({
-      id: task.id,
-      task: task.task,
-      createdAt: task.createdAt.toISOString(),
-    }));
-}
-
 function serializeBackgroundJobs(jobs: readonly BackgroundJobSummary[]): PersistedBackgroundJob[] {
   return jobs.map((job) => ({
     id: job.id,
@@ -677,15 +600,6 @@ function serializeAgentWakes(wakes: readonly WakeEvent[]): PersistedAgentWake[] 
       ...(wake.key === undefined ? {} : { key: wake.key }),
       ...(wake.everyMinutes === undefined ? {} : { everyMinutes: wake.everyMinutes }),
     }));
-}
-
-function parseUserTasksState(raw: unknown): readonly PersistedUserTask[] {
-  if (raw === undefined) return [];
-  try {
-    return parseWithSchema(USER_TASKS_SCHEMA, raw, "user-tasks state");
-  } catch {
-    return [];
-  }
 }
 
 function parseBackgroundJobsState(raw: unknown): readonly PersistedBackgroundJob[] {
@@ -729,10 +643,9 @@ function formatRecoveryLines(input: {
   readonly jobs: readonly PersistedBackgroundJob[];
   readonly subagents: readonly RecoveredSubagent[];
   readonly wakes: readonly PersistedAgentWake[];
-  readonly unavailableUserTasks: readonly PersistedUserTask[];
   readonly goal?: { readonly objective: string };
 }): string[] {
-  const { reason, jobs, subagents, wakes, unavailableUserTasks, goal } = input;
+  const { reason, jobs, subagents, wakes, goal } = input;
   const lines: string[] = [];
 
   for (const job of jobs) {
@@ -794,15 +707,6 @@ function formatRecoveryLines(input: {
     );
   }
 
-  for (const task of unavailableUserTasks) {
-    const preview = truncatePreview(task.task, MAX_PREVIEW_CHARS);
-    lines.push(
-      reason === "fork"
-        ? `- Delegated user task \`${task.id}\` ("${preview}"): remained in the parent session and was not inherited in this fork.`
-        : `- Delegated user task \`${task.id}\` ("${preview}"): interactive user tasks are unavailable in this runtime; ask the user directly if it is still needed.`,
-    );
-  }
-
   if (goal) {
     const preview = truncatePreview(goal.objective, MAX_PREVIEW_CHARS);
     lines.push(
@@ -837,11 +741,6 @@ function isTerminalJobStatus(status: BackgroundJobStatus): boolean {
 
 function formatJobTerminalStatus(job: PersistedBackgroundJob): string {
   return job.exitCode === null ? job.status : `${job.status}, exit code ${job.exitCode}`;
-}
-
-function parseDateOrNow(timestamp: string): Date {
-  const parsed = Date.parse(timestamp);
-  return Number.isNaN(parsed) ? new Date() : new Date(parsed);
 }
 
 function truncatePreview(value: string, maxChars: number): string {

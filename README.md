@@ -74,7 +74,7 @@ Once inside, switch providers, models, or reasoning efforts on the fly with `/mo
 | | Capability | What Makes It Different |
 | --- | --- | --- |
 | 🧠 | **Durable Memory & Intuition** | **End the amnesia loop**. Two-tier persistent memory (workspace & global) automatically consolidates your architectural habits, conventions, and past edge cases—turning corrections into lasting intuition across sessions. |
-| 🤝 | **Transparent Synergy & Delegation** | **No more black-box waiting**. Streamed reasoning traces and syntax-highlighted diffs keep execution transparent. Bidirectional delegation lets agent and human tackle complex tasks in parallel. |
+| 🤝 | **Transparent Pairing & Parallelism** | **No more black-box waiting**. Streamed reasoning traces, syntax-highlighted diffs, and non-blocking subagents & background jobs keep complex tasks transparent and parallel. |
 | 🧬 | **Self-Evolving Capability** | **Grows around your workflow**. Turns recurring workflows into reusable `:prompt` templates and authors specialized Markdown Subagent role cards as your needs evolve—shaping itself around your craft. |
 | 🛡️ | **Zero Telemetry & Local Sovereignty** | **Pure single binary, instant launch**. Zero telemetry, with normal execution strictly limited to your chosen models and MCP servers; sessions, memory, and artifacts are strictly isolated on your disk with `0600`/`0700` permissions. |
 | ⌨️ | **Terminal-Native Craftsmanship** | **Tailored for terminal purists**. Native streaming rendering for Mermaid charts and LaTeX formulas, full syntax diffs, background activity preview strips, input queueing, and pure Readline keyboard flow. |
@@ -99,7 +99,7 @@ Inside the TUI, everything flows naturally through pure keyboard shortcuts and v
 - Type `:` to open the **reusable prompt template palette** to expand distilled workflows instantly;
 - Type `@` to open the **Skill palette** and inject specialized guidance on demand;
 - Type `!<command>` to run local shell commands directly outside the agent loop;
-- **Non-blocking parallelism**: Active subagents and background jobs stream in the `Background · N` strip, while tasks delegated back to you appear in `Your tasks`, keeping your main flow uninterrupted.
+- **Non-blocking parallelism**: Active subagents and background jobs stream in the `Background · N` strip, keeping your main flow uninterrupted.
 
 See [TUI interaction](docs/tui.md) for shortcuts, queued inputs, and complete controls.
 

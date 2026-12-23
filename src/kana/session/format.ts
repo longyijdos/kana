@@ -325,7 +325,6 @@ const USER_PROVENANCE_SCHEMA = Type.Union([
     agentId: nonEmptyString,
     runNumber: Type.Optional(positiveInteger),
   }),
-  Type.Object({ kind: Type.Literal("user_task_completion"), taskId: nonEmptyString }),
   Type.Object({
     kind: Type.Enum(["runtime_context", "tool_result_policy"]),
     source: nonEmptyString,
@@ -517,7 +516,6 @@ function findFirstPrompt(messages: readonly Message[]): string | undefined {
       message.provenance.kind !== "goal_continuation" &&
       message.provenance.kind !== "job_completion" &&
       message.provenance.kind !== "subagent_completion" &&
-      message.provenance.kind !== "user_task_completion" &&
       message.provenance.kind !== "recovery" &&
       message.provenance.kind !== "tool_result_policy" &&
       message.provenance.kind !== "runtime_context",

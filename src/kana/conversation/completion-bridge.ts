@@ -2,9 +2,8 @@ import type { AgentInputDelivery } from "@/agent";
 import { createUserMessage, type UserMessage } from "@/core";
 import type { BackgroundJobSummary, OwnedTaskEvent } from "@/jobs";
 import type { KanaSubagentSummary } from "../subagents";
-import type { KanaUserTaskManager } from "../user-tasks";
 
-export type CompletionKind = "job" | "subagent" | "user_task";
+export type CompletionKind = "job" | "subagent";
 
 export type Completion = {
   readonly id: string;
@@ -27,19 +26,16 @@ export type CompletionSource = {
 export const COMPLETION_LABELS: Record<CompletionKind, string> = {
   job: "Background Job",
   subagent: "Subagent",
-  user_task: "User task",
 };
 
 export const COMPLETION_LOG_NAMES: Record<CompletionKind, string> = {
   job: "background_job",
   subagent: "subagent",
-  user_task: "user_task",
 };
 
 export const COMPLETION_ID_FIELDS: Record<CompletionKind, string> = {
   job: "jobId",
   subagent: "agentId",
-  user_task: "taskId",
 };
 
 export function formatBackgroundJobCompletion(job: BackgroundJobSummary): string {
@@ -88,26 +84,6 @@ export function ownedTaskCompletions<
   };
 }
 
-export function userTaskCompletions(tasks: KanaUserTaskManager): CompletionSource {
-  return {
-    kind: "user_task",
-    observe: (id) => tasks.observe(id),
-    subscribe: (handlers) =>
-      tasks.subscribe(({ task, response }) =>
-        handlers.settled({
-          id: task.id,
-          outcome: task.status,
-          content: [
-            "[User task update]",
-            `Task ${task.id} was ${task.status} by the user.`,
-            `Task:\n${task.task}`,
-            response ? `User response:\n${response}` : "The user returned the task to you.",
-          ].join("\n"),
-        }),
-      ),
-  };
-}
-
 export function createCompletionInput(
   kind: CompletionKind,
   { id, content, runNumber }: Completion,
@@ -127,14 +103,6 @@ export function createCompletionInput(
         }),
         delivery: { kind, displayContent, agentId: id },
       };
-    case "user_task":
-      return {
-        message: createUserMessage({
-          content,
-          provenance: { kind: "user_task_completion", taskId: id },
-        }),
-        delivery: { kind, displayContent, taskId: id },
-      };
   }
 }
 
@@ -144,8 +112,6 @@ export function readCompletionId(delivery: AgentInputDelivery): string | undefin
       return delivery.jobId;
     case "subagent":
       return delivery.agentId;
-    case "user_task":
-      return delivery.taskId;
     default:
       return undefined;
   }

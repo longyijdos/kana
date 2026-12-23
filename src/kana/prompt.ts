@@ -23,7 +23,6 @@ import { formatKanaSkillsForPrompt, KANA_SKILLS_SYSTEM_INSTRUCTIONS } from "./sk
 import type { KanaSkill } from "./skills/types";
 import type { KanaSubagentSummary } from "./subagents";
 import type { KanaTodoItem } from "./todo";
-import type { KanaUserTask } from "./user-tasks";
 import type { WakeEvent } from "./wake-scheduler";
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -51,7 +50,6 @@ export type BuildKanaPromptAssemblyOptions = CollectKanaEnvironmentContextOption
   resolveBackgroundJobState?: () => readonly BackgroundJobSummary[];
   toolSections?: readonly PromptToolSection[];
   resolveTodoState?: () => readonly KanaTodoItem[];
-  resolveUserTaskState?: () => readonly KanaUserTask[];
   resolveWakeState?: () => readonly WakeEvent[];
   resolveGoalState?: () => KanaGoalSnapshot | undefined;
   resolveSubagentState?: () => readonly KanaSubagentSummary[];
@@ -165,14 +163,6 @@ export function buildKanaPromptAssembly(
           {
             name: "todo",
             render: () => formatKanaTodoRuntimeContext(options.resolveTodoState?.() ?? []),
-          },
-        ]
-      : []),
-    ...(options.resolveUserTaskState
-      ? [
-          {
-            name: "user-tasks",
-            render: () => formatUserTaskContext(options.resolveUserTaskState?.() ?? []),
           },
         ]
       : []),
@@ -316,18 +306,6 @@ function formatKanaTodoRuntimeContext(items: readonly KanaTodoItem[]): PromptCon
   return {
     status: "active",
     content: JSON.stringify({ items }),
-  };
-}
-
-function formatUserTaskContext(tasks: readonly KanaUserTask[]): PromptContextState {
-  if (tasks.length === 0) {
-    return { status: "inactive", content: JSON.stringify({ tasks: [] }) };
-  }
-  return {
-    status: "active",
-    content: JSON.stringify({
-      tasks: tasks.map(({ id, task, status }) => ({ id, task, status })),
-    }),
   };
 }
 

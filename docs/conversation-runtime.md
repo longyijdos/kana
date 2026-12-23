@@ -11,8 +11,7 @@ TUI / Headless / Server
       │   ├→ Agent-owned inbox
       │   ├→ WakeScheduler
       │   ├→ KanaGoalController
-      │   ├→ session BackgroundJobClient
-      │   └→ session user tasks
+      │   └→ session BackgroundJobClient
       └→ Agent
   → KanaConversationHost
       ├→ HostedSessionRegistry
@@ -25,15 +24,15 @@ TUI / Headless / Server
 
 `KanaConversationHost` is the product composition boundary. It loads runtime configuration and approval state, initializes the selected session, owns the shared wake scheduler and MCP runtime, and creates every main Agent with the current model, prompt, built-in tools, MCP registry access, logger, journal, artifact store, background-job client, subagent client, todo state, and memory callbacks. It also constructs session-owned child Agents from validated role cards. It returns frontend-neutral operations and data; it does not render TUI components or project headless output. Frontends build their `ConversationRuntime` from the host's `runtimeOptions` (headless and server through `createRuntime()`), supplying only frontend behavior such as completion runs, scheduled runs, and the queued-run gate. In clean mode the host simply has no persistence or customization stores, so features that need them report that they are unavailable. The delegated contract belongs to [Subagents](subagents.md).
 
-`HostedSessionRegistry` owns the live resources associated with each session instance. A hosted record binds the session's in-memory mirror, optional journal, logger, artifact store, background-job client, subagent client, user-task manager, and pending fork snapshot. Persistent records also hold the session's ownership lock until the record is disposed or the host closes, so neither another record in the same registry nor another process can open that session meanwhile. `ConversationRuntime` selects and executes against those resources through host callbacks rather than opening storage or background processes itself.
+`HostedSessionRegistry` owns the live resources associated with each session instance. A hosted record binds the session's in-memory mirror, optional journal, logger, artifact store, background-job client, subagent client, session state controller, and pending fork snapshot. Persistent records also hold the session's ownership lock until the record is disposed or the host closes, so neither another record in the same registry nor another process can open that session meanwhile. `ConversationRuntime` selects and executes against those resources through host callbacks rather than opening storage or background processes itself.
 
 `ConversationRuntime` owns the current Agent and session snapshot. Each snapshot read queries the host’s latest committed timeline by session ID through `getSessionTimeline`. The runtime uses that timeline directly and takes messages and checkpoint from the Agent state; all of these are readonly values shared by reference. Every frontend binds this callback through the host's runtime options. Independent runtimes without it reuse the initial or loaded timeline, while query failures propagate rather than returning stale history. The runtime does not reconstruct journal entries from Agent events, and streaming deltas do not trigger timeline copying. Clean-mode sessions have no journal and an empty committed timeline.
 
-`ConversationInputCoordinator` is the narrower scheduling boundary beneath it: it observes the Agent inbox, wakes, Goals, background-job completions, subagent settlements, and user-task updates, publishes a readonly queue snapshot, and asks the runtime to execute each admitted new run. It does not keep another message queue.
+`ConversationInputCoordinator` is the narrower scheduling boundary beneath it: it observes the Agent inbox, wakes, Goals, background-job completions, and subagent settlements, publishes a readonly queue snapshot, and asks the runtime to execute each admitted new run. It does not keep another message queue.
 
 ## Run lifecycle and events
 
-A runtime run has one source: `user`, `scheduled`, `goal`, `job`, `subagent`, `user_task`, or `compaction`. The runtime rejects a new run, session transition, or Agent reconfiguration while another run or transition is active. It publishes these events:
+A runtime run has one source: `user`, `scheduled`, `goal`, `job`, `subagent`, or `compaction`. The runtime rejects a new run, session transition, or Agent reconfiguration while another run or transition is active. It publishes these events:
 
 ```text
 run_start
@@ -86,12 +85,6 @@ Observing a terminal Job through an Agent Job tool acknowledges it and cancels a
 Subagent settlement follows the same delivery lanes and ordering as Background Jobs. The notification contains only the child ID, profile, and terminal status; `wait_subagent` remains the result-consumption boundary. A terminal wait or tool-driven cancellation acknowledges the child and removes a pending notification, while `/agents` inspection and TUI cancellation do not. Adjacent Subagent notifications at the front of `next-turn` are submitted together without crossing other input kinds.
 
 Completion notifications are acknowledged when their Agent input is committed: at `turn_input` for `next-step`, or at `agent_start` after the new run's prompt is journaled for `next-turn`, including adjacent completions. Observed terminal records leave runtime context before the next model request, so the notification and its inactive state are visible together. A tool may acknowledge a terminal result earlier and remove its still-pending notification.
-
-## User tasks
-
-The TUI's `delegate_user_task` tool asks the user to accept a small parallel task. Declining returns a normal result without creating state. Acceptance creates a session-owned process-local task and immediately returns its ID, leaving the Agent free to continue. `/task` remains available even if the Agent tool is deselected; it lets the user submit a result or return a pending task to the Agent. Only those user actions queue a notification, using the same `next-step` or `next-turn` rule as Job and Subagent completions. Adjacent task notifications at the front of `next-turn` are submitted together.
-
-The notification carries the task ID, original task description, and full user response, so it does not depend on earlier history that may have been compacted. Accepted tasks and unobserved terminal tasks appear in a separate runtime-context source; observation at `turn_input` or committed `agent_start` removes terminal tasks and projects the source inactive when empty. Resuming in a runtime with user tasks enabled restores accepted uncompleted tasks into the task manager without triggering a model run; resuming without user tasks reports them unavailable via recovery. Fork never inherits pending user tasks from the parent session and notifies the fork on its first turn. Headless Agents do not receive the delegation tool. Goal continuation keeps its existing policy.
 
 ## Goals
 

@@ -28,11 +28,6 @@ export type AgentInputDelivery =
       readonly kind: "subagent";
       readonly displayContent: string;
       readonly agentId: string;
-    }
-  | {
-      readonly kind: "user_task";
-      readonly displayContent: string;
-      readonly taskId: string;
     };
 
 export type AgentInboxItem = {

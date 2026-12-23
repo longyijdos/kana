@@ -132,8 +132,6 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
         "[Subagent completion]",
         "Use wait_subagent ",
       );
-    case "user_task_completion":
-      return message.content.replace(/^\[User task update\]\n?/, "");
     case "recovery":
       if (message.content.startsWith("[Session fork]")) {
         return "Forked session; prior background tasks from the parent session were not inherited.";

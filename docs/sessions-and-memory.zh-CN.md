@@ -29,7 +29,7 @@ Clean 模式仍在进程内分配 session ID 供 runtime 关联状态，但使�
 
 ## 会话
 
-会话持久化实现位于 `src/kana/session/`：`format.ts` 定义并校验 V8 记录与 checkpoint 转换，`journal.ts` 维护追加顺序、通用 `state` 条目和中断恢复状态机，`ownership.ts` 提供跨进程单写者锁，`repository.ts` 负责创建、查找、读取、尾部修复和删除。内部与跨层调用方都通过 `session/index.ts` 的稳定领域导出使用这些能力。存储外围的活动产品资源与领域会话状态切片（`todo`、`user-tasks`、`background-jobs`、`subagents`、`wakes`、`goal`）由[对话运行时](conversation-runtime.zh-CN.md)所述的 hosted-session registry 持有。
+会话持久化实现位于 `src/kana/session/`：`format.ts` 定义并校验 V8 记录与 checkpoint 转换，`journal.ts` 维护追加顺序、通用 `state` 条目和中断恢复状态机，`ownership.ts` 提供跨进程单写者锁，`repository.ts` 负责创建、查找、读取、尾部修复和删除。内部与跨层调用方都通过 `session/index.ts` 的稳定领域导出使用这些能力。存储外围的活动产品资源与领域会话状态切片（`todo`、`background-jobs`、`subagents`、`wakes`、`goal`）由[对话运行时](conversation-runtime.zh-CN.md)所述的 hosted-session registry 持有。
 
 会话文件位于：
 
@@ -62,7 +62,7 @@ Header 还可包含可选的 `parentSessionPath`、`cacheAffinityId`（fork 时�
 
 动态 prompt 状态以内部 user-role 消息持久化，`provenance.kind` 为 `"runtime_context"`，并带有非空 `source`。每次变化后的已标识状态都会追加写入 JSONL；恢复后的 TUI 历史会隐藏这些内部消息。Active/inactive 转换与模型上下文投影见 [Agent 运行时](agent-runtime.zh-CN.md)。
 
-每条 `state` 记录保存一个具名会话状态切片（`key`，与其 `runtime_context` source 一致）的完整快照；若由 turn 内工具调用触发，则附带 `toolCallId` 及可选的 `parentToolCallId`。Session 持久化层本身与具体领域无关：加载时将所有 `state` 条目重放为按 `key` 聚合的最新值，并由各切片在恢复边界做 schema 校验。共有六个会话状态切片使用这套机制：持久型的 `todo`（fork 时继承）与 `user-tasks`（启用用户任务时在 resume 中还原，fork 不继承），以及进程绑定易失型的 `background-jobs`、`subagents`、`wakes`（仅限 Agent 自建 wake）与 `goal`（不复活，用于在 resume/fork 时生成准确的失效同步）。对于 `todo_write` 工具提交，journal 会在紧凑工具结果写入前同步写入 `state[key="todo"]`；若在两者之间中断，恢复可确定性补写成功确认，而未完成的外层 `run_code` 会保留已接受的 todo 状态并恢复为 unknown。会话文件一旦创建，turn 间的状态变更（如空闲时后台 Job 退出或用户完成 `/task`）也会直接追加写入，同时保留未触及空会话的惰性建文件语义。Clean 模式维持相同的内存状态变化，但不写 JSONL。
+每条 `state` 记录保存一个具名会话状态切片（`key`，与其 `runtime_context` source 一致）的完整快照；若由 turn 内工具调用触发，则附带 `toolCallId` 及可选的 `parentToolCallId`。Session 持久化层本身与具体领域无关：加载时将所有 `state` 条目重放为按 `key` 聚合的最新值，并由各切片在恢复边界做 schema 校验。共有五个会话状态切片使用这套机制：持久型的 `todo`（fork 时继承），以及进程绑定易失型的 `background-jobs`、`subagents`、`wakes`（仅限 Agent 自建 wake）与 `goal`（不复活，用于在 resume/fork 时生成准确的失效同步）。对于 `todo_write` 工具提交，journal 会在紧凑工具结果写入前同步写入 `state[key="todo"]`；若在两者之间中断，恢复可确定性补写成功确认，而未完成的外层 `run_code` 会保留已接受的 todo 状态并恢复为 unknown。会话文件一旦创建，turn 间的状态变更（如空闲时后台 Job 退出）也会直接追加写入，同时保留未触及空会话的惰性建文件语义。Clean 模式维持相同的内存状态变化，但不写 JSONL。
 
 工具结果策略可以追加另一类内部 user-role 消息，其 `provenance.kind` 为 `"tool_result_policy"`，并带有非空的策略 `source`。它在完整 sibling 工具结果组之后写入 journal，并在下一次模型请求前重放。恢复 session 时会保留它以维持模型上下文连续性；由于它不是人类输入，恢复后的 TUI 历史和自动 session 标题都会忽略它。
 
@@ -91,10 +91,10 @@ Header 还可包含可选的 `parentSessionPath`、`cacheAffinityId`（fork 时�
 ### 生命周期与容错
 
 - 活动资源释放与 host shutdown 顺序见[对话运行时](conversation-runtime.zh-CN.md)；本节只描述会留下持久结果的 journal 与 artifact 行为。
-- Agent journal 在任何模型 I/O 前写入 `turn_start`、本轮用户消息和所有有变化的 runtime-context 状态转换，并在 `turn_start` 之后立即刷出暂存的会话状态更新或易失态清空条目；完整 assistant 消息在其工具执行前写入，接受的 `todo_write` 会先写 `state[key="todo"]` 再写紧凑工具结果，`user-tasks`、`background-jobs`、`subagents`、`wakes` 与 `goal` 的实时变更也会追加各自对应的 `state` 快照。其他工具结果同样在执行结束后独立写入，全部 sibling 结果写完后、下一次模型请求前再写入带来源的工具结果策略上下文。压缩 checkpoint 也在 adopt 前写入。终态 `turn_end` 写入后才运行 `onRunCommitted` 的 accounting/记忆等聚合后处理，随后发布 `agent_end`。手动 `/compact` 同样先写 checkpoint 再 adopt。`waitForIdle()` 不会早于这些写入和后处理完成。
-- 加载发现未闭合 turn 时会直接修复原 JSONL：为每个没有结果的工具调用追加 `status: "unknown"` 的错误结果（若切片已原子提交关联该 `toolCallId` 的状态条目，则确定性补写对应工具结果），明确禁止自动重试，再追加内部 recovery 用户消息（一并列出原进程中未终结的后台 Job、Subagent、Agent 自建 wake、活动 Goal 授权或不可用的用户任务），清空已失效的易失状态键，最后追加 `outcome: "interrupted"` 的 `turn_end`。若最后一行是未完成的 JSON，则只截断这条未终止尾记录；已完成行中的损坏仍报错。恢复具有幂等性，因此第二次加载不会再次追加。
+- Agent journal 在任何模型 I/O 前写入 `turn_start`、本轮用户消息和所有有变化的 runtime-context 状态转换，并在 `turn_start` 之后立即刷出暂存的会话状态更新或易失态清空条目；完整 assistant 消息在其工具执行前写入，接受的 `todo_write` 会先写 `state[key="todo"]` 再写紧凑工具结果，`background-jobs`、`subagents`、`wakes` 与 `goal` 的实时变更也会追加各自对应的 `state` 快照。其他工具结果同样在执行结束后独立写入，全部 sibling 结果写完后、下一次模型请求前再写入带来源的工具结果策略上下文。压缩 checkpoint 也在 adopt 前写入。终态 `turn_end` 写入后才运行 `onRunCommitted` 的 accounting/记忆等聚合后处理，随后发布 `agent_end`。手动 `/compact` 同样先写 checkpoint 再 adopt。`waitForIdle()` 不会早于这些写入和后处理完成。
+- 加载发现未闭合 turn 时会直接修复原 JSONL：为每个没有结果的工具调用追加 `status: "unknown"` 的错误结果（若切片已原子提交关联该 `toolCallId` 的状态条目，则确定性补写对应工具结果），明确禁止自动重试，再追加内部 recovery 用户消息（一并列出原进程中未终结的后台 Job、Subagent、Agent 自建 wake 或活动 Goal 授权），清空已失效的易失状态键，最后追加 `outcome: "interrupted"` 的 `turn_end`。若最后一行是未完成的 JSON，则只截断这条未终止尾记录；已完成行中的损坏仍报错。恢复具有幂等性，因此第二次加载不会再次追加。
 - 持久 session 只有一个写入者。Kana 从创建或恢复开始持有一把跨进程排他锁，即 journal 旁的 `<session-file>.lock` 目录，直到该托管 session 的前台 run、后台 Job 与 subagent 全部结束。恢复会先获取这把锁，再做尾部修复或中断 turn 恢复，因此与之竞争的 CLI、headless 或 server 进程会以 session 正在使用的错误失败，且不改动 journal；Kana 不会接管仍然存活的持有者。持有者运行期间会持续刷新锁的 mtime，因此崩溃进程留下的锁约 10 秒后过期，之后的恢复可以接管。若锁被破坏，后续追加会失败，直到重新加载该 session。列出 session 不加锁，clean 模式的 session 也不加锁。
-- 恢复会重建 journal 中已提交的消息、最后一个 context checkpoint、最新会话 `state` 映射（`todo` 及启用时的持久 `user-tasks`）和当前有效的 `memoryPrompt`。若已闭合 turn 的会话恢复（或会话 fork）时存在未终结的后台 Job、Subagent、Agent 自建 wake、活动 Goal 授权或未继承/不可用的用户任务，Kana 会将恢复提示与易失态清空条目保留在内存中，不修改 JSONL 也不触发模型调用，直到下一次 turn 开始时一次性提交。会话销毁或退出前会先解绑状态持久化监听再取消活动资源，以确保退出时仍活跃的易失状态在下一次恢复时可见。外部世界能力（`environment`、`skills`、`mcp`、`subagent-profiles`）与前端控制态（`queue`、`steer`、用户 `/schedule` 定时器）不纳入 session `state`，详见[对话运行时](conversation-runtime.zh-CN.md)。
+- 恢复会重建 journal 中已提交的消息、最后一个 context checkpoint、最新会话 `state` 映射（`todo`）和当前有效的 `memoryPrompt`。若已闭合 turn 的会话恢复（或会话 fork）时存在未终结的后台 Job、Subagent、Agent 自建 wake 或活动 Goal 授权，Kana 会将恢复提示与易失态清空条目保留在内存中，不修改 JSONL 也不触发模型调用，直到下一次 turn 开始时一次性提交。会话销毁或退出前会先解绑状态持久化监听再取消活动资源，以确保退出时仍活跃的易失状态在下一次恢复时可见。外部世界能力（`environment`、`skills`、`mcp`、`subagent-profiles`）与前端控制态（`queue`、`steer`、用户 `/schedule` 定时器）不纳入 session `state`，详见[对话运行时](conversation-runtime.zh-CN.md)。
 - 恢复会检查每个保留 artifact 是否位于当前工作区的受管 `blobs/` 目录、是否为普通文件，以及大小是否与记录字节数一致。引用缺失或无效时记录安全诊断，但不会让 journal 无法读取，也不会修改其中的有界预览。
 - fork 与源会话共享工作区 blob 池，不再复制文件或改写继承工具消息和累计 checkpoint 摘要中的 locator，从而保持对话前缀逐字节一致以命中 provider prompt cache。Subagent journal 属于内部 child 资源而非对话历史，不会被复制。
 - 继续会话按当前工作目录查找；会话选择器同样只展示当前工作区的其他会话。

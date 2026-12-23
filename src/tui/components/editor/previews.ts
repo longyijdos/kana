@@ -22,11 +22,6 @@ export type EditorBackgroundActivityItem = {
   label: string;
 };
 
-export type EditorUserTaskItem = {
-  id: string;
-  label: string;
-};
-
 export type EditorNotice = {
   readonly text: string;
   readonly tone: "error" | "muted";
@@ -36,24 +31,21 @@ export type EditorInputPreviews = {
   readonly queuedInputs: readonly EditorQueuedInput[];
   readonly scheduledInputSummary?: EditorScheduledInputSummary;
   readonly backgroundActivity: readonly EditorBackgroundActivityItem[];
-  readonly pendingUserTasks: readonly EditorUserTaskItem[];
 };
 
 const QUEUED_INPUT_VISIBLE_LIMIT = 5;
 const BACKGROUND_ACTIVITY_VISIBLE_LIMIT = 4;
-const USER_TASK_VISIBLE_LIMIT = 4;
 
 export function hasInputPreviews(previews: EditorInputPreviews): boolean {
   return (
     previews.queuedInputs.length > 0 ||
     previews.scheduledInputSummary !== undefined ||
-    previews.pendingUserTasks.length > 0 ||
     previews.backgroundActivity.length > 0
   );
 }
 
 // Renders the sections below status within `availableHeight` rows: queued
-// inputs, scheduled wakes, active plan checklist, user tasks, then background work.
+// inputs, scheduled wakes, active plan checklist, then background work.
 export function renderInputPreviews(
   previews: EditorInputPreviews,
   width: number,
@@ -63,7 +55,7 @@ export function renderInputPreviews(
   if (availableHeight !== undefined && availableHeight <= 0) {
     return [];
   }
-  const { queuedInputs, scheduledInputSummary, pendingUserTasks, backgroundActivity } = previews;
+  const { queuedInputs, scheduledInputSummary, backgroundActivity } = previews;
   const remaining = (used: number) =>
     availableHeight === undefined ? undefined : Math.max(0, availableHeight - used);
 
@@ -108,16 +100,6 @@ export function renderInputPreviews(
     lines.push(...todoChecklist.render(width, remaining(lines.length)));
   }
 
-  lines.push(
-    ...renderSection(
-      "Your tasks",
-      `${pendingUserTasks.length} · /task`,
-      pendingUserTasks.map((task) => [`  ${task.id} · `, normalizeLabel(task.label)]),
-      USER_TASK_VISIBLE_LIMIT,
-      width,
-      remaining(lines.length),
-    ),
-  );
   lines.push(
     ...renderSection(
       "Background",

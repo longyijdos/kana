@@ -25,7 +25,6 @@ export type SlashCommandControllerOptions = {
   openSubagentManager?: () => void;
   startGoal?: (objective: string) => void;
   openTodo?: () => void;
-  openTask?: () => void;
   openToolHistory: () => void;
   attachImageFile: (path: string) => void;
   openApproval: () => void;
@@ -53,7 +52,6 @@ const NO_ARG_HANDLERS: Partial<Record<SlashCommand["name"], NoArgHandler>> = {
     runOptional(options, options.openBackgroundJobManager, "Background Job management"),
   agents: (options) => runOptional(options, options.openSubagentManager, "Subagent management"),
   todo: (options) => runOptional(options, options.openTodo, "Todo viewer"),
-  task: (options) => options.openTask?.(),
   tools: (options) => options.openToolHistory(),
   approval: (options) => options.openApproval(),
   model: (options) => {

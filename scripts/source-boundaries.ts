@@ -63,7 +63,6 @@ const KANA_INTERNAL_LAYERS: Readonly<Record<string, number>> = {
   "goal-controller": 0,
   path: 0,
   todo: 0,
-  "user-tasks": 0,
   "wake-scheduler": 0,
   accounting: 1,
   artifacts: 1,

@@ -12,7 +12,6 @@ import type { KanaGoalSnapshot, KanaGoalUpdate } from "../goal-controller";
 import type { KanaSessionMetadata, KanaSessionTimelineEntry } from "../session";
 import type { KanaSubagentClient } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
-import type { KanaUserTaskManager } from "../user-tasks";
 import { createWakeScheduler, type WakeEvent, type WakeScheduler } from "../wake-scheduler";
 import {
   ConversationInputCoordinator,
@@ -133,7 +132,6 @@ export type ConversationRuntimeOptions<TConfiguration> = {
   deleteSession?: (sessionId: string) => Promise<boolean> | boolean;
   getBackgroundJobs?: (sessionId: string) => BackgroundJobClient | undefined;
   getSubagents?: (sessionId: string) => KanaSubagentClient | undefined;
-  getUserTasks?: (sessionId: string) => KanaUserTaskManager | undefined;
   onGoalStateChanged?: (sessionId: string | undefined, goal: KanaGoalSnapshot) => void;
   disposeSession?: (
     sessionId: string,
@@ -174,7 +172,6 @@ export class ConversationRuntime<TConfiguration = never> {
       subagentCompletionRuns: options.subagentCompletionRuns,
       getBackgroundJobs: options.getBackgroundJobs,
       getSubagents: options.getSubagents,
-      getUserTasks: options.getUserTasks,
       isRunActive: () => this.isRunning,
       canSteer: () => this.canSteer,
       canStartQueuedRun: options.canStartQueuedRun,

@@ -228,7 +228,6 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
         void memoryCompact.compact(scope, request);
       },
       getApprovalMode: () => toolApproval.mode,
-      getUserTasks: forActiveSession(options.conversation.getUserTasks),
       onApprovalModeSelect: (mode) => {
         bottomArea.showFallback();
         params.setToolApprovalMode(mode);
@@ -340,7 +339,6 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
       editor.clear();
       overlays.open(contentViewer, () => informationViewer.openTodos());
     },
-    openTask: () => slashCommandOptions.openTask(),
     openToolHistory: () => {
       editor.clear();
       overlays.open(toolHistory, () => toolHistory.open());
