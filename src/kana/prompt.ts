@@ -10,6 +10,7 @@ import {
   type PromptToolSection,
 } from "@/agent";
 import type { BackgroundJobSummary } from "@/jobs";
+import type { McpServerCatalogEntry } from "@/mcp";
 import {
   type CollectKanaEnvironmentContextOptions,
   collectKanaEnvironmentContext,
@@ -18,7 +19,7 @@ import {
 import type { KanaGoalSnapshot } from "./goal-controller";
 import { formatKanaMemoryForPrompt } from "./memory/prompt";
 import { getKanaConfigPaths } from "./path";
-import { formatKanaSkillsForPrompt } from "./skills/prompt";
+import { formatKanaSkillsForPrompt, KANA_SKILLS_SYSTEM_INSTRUCTIONS } from "./skills/prompt";
 import type { KanaSkill } from "./skills/types";
 import type { KanaSubagentSummary } from "./subagents";
 import type { KanaTodoItem } from "./todo";
@@ -32,10 +33,17 @@ type LoadKanaSystemPromptOptions = {
   env?: NodeJS.ProcessEnv;
 };
 
+type KanaSubagentProfileContext = {
+  readonly name: string;
+  readonly description: string;
+  readonly availableTools: readonly string[];
+};
+
 export type BuildKanaPromptAssemblyOptions = CollectKanaEnvironmentContextOptions & {
   env?: NodeJS.ProcessEnv;
   memoryEnabled?: boolean;
   skills?: readonly KanaSkill[];
+  resolveSkills?: () => readonly KanaSkill[];
   instructionSections?: readonly PromptSystemSection[];
   resolveBackgroundJobState?: () => readonly BackgroundJobSummary[];
   toolSections?: readonly PromptToolSection[];
@@ -43,6 +51,8 @@ export type BuildKanaPromptAssemblyOptions = CollectKanaEnvironmentContextOption
   resolveUserTaskState?: () => readonly KanaUserTask[];
   resolveGoalState?: () => KanaGoalSnapshot | undefined;
   resolveSubagentState?: () => readonly KanaSubagentSummary[];
+  resolveSubagentProfiles?: () => readonly KanaSubagentProfileContext[];
+  resolveMcpCatalog?: () => readonly McpServerCatalogEntry[];
 };
 
 export function loadKanaInstructionSections(
@@ -80,9 +90,13 @@ export function buildKanaPromptAssembly(
 ): PromptAssembly {
   const memoryPrompt = options.memoryEnabled ? formatKanaMemoryForPrompt(options) : undefined;
   const instructionSections = options.instructionSections ?? [];
-  const skillsPrompt = formatKanaSkillsForPrompt(options.skills ?? []);
+  const hasSkills = options.resolveSkills !== undefined || options.skills !== undefined;
+  const resolveSkills =
+    options.resolveSkills ?? (options.skills ? () => options.skills! : undefined);
   const resolveBackgroundJobState = options.resolveBackgroundJobState;
   const resolveSubagentState = options.resolveSubagentState;
+  const resolveSubagentProfiles = options.resolveSubagentProfiles;
+  const resolveMcpCatalog = options.resolveMcpCatalog;
   const contextSections: PromptContextSection[] = [
     {
       name: "environment",
@@ -91,6 +105,30 @@ export function buildKanaPromptAssembly(
         content: formatKanaEnvironmentContext(collectKanaEnvironmentContext(options)),
       }),
     },
+    ...(resolveSkills
+      ? [
+          {
+            name: "skills",
+            render: () => formatKanaSkillsRuntimeContext(resolveSkills()),
+          },
+        ]
+      : []),
+    ...(resolveMcpCatalog
+      ? [
+          {
+            name: "mcp",
+            render: () => formatMcpCatalogRuntimeContext(resolveMcpCatalog()),
+          },
+        ]
+      : []),
+    ...(resolveSubagentProfiles
+      ? [
+          {
+            name: "subagent-profiles",
+            render: () => formatSubagentProfilesRuntimeContext(resolveSubagentProfiles()),
+          },
+        ]
+      : []),
     ...(resolveBackgroundJobState
       ? [
           {
@@ -138,11 +176,56 @@ export function buildKanaPromptAssembly(
       ...(memoryPrompt ? [{ name: "memory", content: memoryPrompt }] : []),
       { name: "assistant", content: DEFAULT_SYSTEM_PROMPT },
       ...instructionSections,
-      ...(skillsPrompt ? [{ name: "skills", content: skillsPrompt }] : []),
+      ...(hasSkills ? [{ name: "skills", content: KANA_SKILLS_SYSTEM_INSTRUCTIONS }] : []),
     ],
     context: contextSections,
     tools: options.toolSections,
   });
+}
+
+export function formatMcpCatalogRuntimeContext(
+  catalog: readonly McpServerCatalogEntry[],
+): PromptContextState {
+  if (catalog.length === 0) {
+    return { status: "inactive", content: JSON.stringify({ servers: [] }) };
+  }
+  return {
+    status: "active",
+    content: JSON.stringify({
+      servers: catalog.map(({ name, description }) => ({
+        name,
+        ...(description ? { description } : {}),
+      })),
+    }),
+  };
+}
+
+function formatKanaSkillsRuntimeContext(skills: readonly KanaSkill[]): PromptContextState {
+  if (skills.length === 0) {
+    return { status: "inactive", content: JSON.stringify({ skills: [] }) };
+  }
+  return {
+    status: "active",
+    content: formatKanaSkillsForPrompt(skills),
+  };
+}
+
+function formatSubagentProfilesRuntimeContext(
+  profiles: readonly KanaSubagentProfileContext[],
+): PromptContextState {
+  if (profiles.length === 0) {
+    return { status: "inactive", content: JSON.stringify({ profiles: [] }) };
+  }
+  return {
+    status: "active",
+    content: JSON.stringify({
+      profiles: profiles.map(({ name, description, availableTools }) => ({
+        name,
+        description,
+        availableTools,
+      })),
+    }),
+  };
 }
 
 function formatSubagentContext(visible: readonly KanaSubagentSummary[]): PromptContextState {

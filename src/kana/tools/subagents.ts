@@ -87,7 +87,6 @@ const cancelParameters = strictObject({
 export type CreateKanaSubagentToolsOptions = {
   subagents: KanaSubagentClient;
   profiles: readonly KanaSubagentProfile[];
-  availableTools(profile: KanaSubagentProfile): readonly string[];
   run(context: KanaSubagentRunContext): Promise<KanaSubagentRunResult>;
 };
 
@@ -101,11 +100,7 @@ export function createSpawnSubagentTool(
       "Start a new configured, session-owned subagent and return immediately with its stable ID.",
       "The child continues independently after this call returns, and completion is delivered back to the parent Agent automatically, even after you end your turn. When you have no other independent work to do while waiting for it, reply briefly and end your turn without calling more tools; do not poll solely to detect completion.",
       "The child receives only its profile instructions and the task argument, so make the task self-contained.",
-      "Choose only from these profiles:",
-      ...options.profiles.map((profile) => {
-        const tools = options.availableTools(profile);
-        return `- ${profile.name}: ${profile.description} Available tools: ${tools.length > 0 ? tools.join(", ") : "none"}.`;
-      }),
+      "Choose only a profile listed in runtime context.",
     ].join("\n"),
     parameters: spawnParameters,
     outputSchema: Type.Object({
@@ -115,6 +110,7 @@ export function createSpawnSubagentTool(
     execution: { concurrency: "parallel" },
     execute: (args, context) => {
       if (context.signal?.aborted) throw new Error("Subagent spawn was cancelled.");
+      if (profiles.size === 0) throw new Error("No subagent profiles are configured.");
       const profile = profiles.get(args.profile);
       if (!profile) throw new Error(`Unknown subagent profile: ${args.profile}`);
       const task = args.task.trim();

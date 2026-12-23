@@ -167,6 +167,69 @@ describe("Kana prompt assembly", () => {
     );
     await manager.close();
   });
+
+  test("projects skills, MCP catalog, and subagent profiles in runtime context without changing system", async () => {
+    let skills = [
+      {
+        name: "lint",
+        description: "Run linting.",
+        filePath: "/repo/.kana/skills/lint/SKILL.md",
+        baseDir: "/repo/.kana/skills/lint",
+      },
+    ];
+    let servers = [{ name: "github", description: "Issues and PRs." }];
+    let profiles = [
+      { name: "explorer", description: "Explore repo", availableTools: ["read", "mcp_call"] },
+    ];
+    const assembly = buildKanaPromptAssembly({
+      resolveSkills: () => skills,
+      resolveMcpCatalog: () => servers,
+      resolveSubagentProfiles: () => profiles,
+    });
+    const signal = new AbortController().signal;
+
+    const active = await assembly.assemble({ signal });
+    expect(active.system).toContain("Skills listed in runtime context");
+    expect(active.system).not.toContain("lint");
+    expect(active.system).not.toContain("github");
+    expect(active.system).not.toContain("explorer");
+    expect(active.context.find((s) => s.source === "skills")).toMatchObject({
+      status: "active",
+      content: expect.stringContaining("<name>lint</name>"),
+    });
+    expect(active.context.find((s) => s.source === "mcp")).toEqual({
+      source: "mcp",
+      status: "active",
+      content: '{"servers":[{"name":"github","description":"Issues and PRs."}]}',
+    });
+    expect(active.context.find((s) => s.source === "subagent-profiles")).toEqual({
+      source: "subagent-profiles",
+      status: "active",
+      content:
+        '{"profiles":[{"name":"explorer","description":"Explore repo","availableTools":["read","mcp_call"]}]}',
+    });
+
+    skills = [];
+    servers = [];
+    profiles = [];
+    const inactive = await assembly.assemble({ signal });
+    expect(inactive.system).toBe(active.system);
+    expect(inactive.context.find((s) => s.source === "skills")).toEqual({
+      source: "skills",
+      status: "inactive",
+      content: '{"skills":[]}',
+    });
+    expect(inactive.context.find((s) => s.source === "mcp")).toEqual({
+      source: "mcp",
+      status: "inactive",
+      content: '{"servers":[]}',
+    });
+    expect(inactive.context.find((s) => s.source === "subagent-profiles")).toEqual({
+      source: "subagent-profiles",
+      status: "inactive",
+      content: '{"profiles":[]}',
+    });
+  });
 });
 
 describe("Kana static prompt", () => {

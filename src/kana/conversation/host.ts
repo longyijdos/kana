@@ -548,13 +548,17 @@ export class KanaConversationHost<TConfiguration = never> {
       logger,
       artifactStore: sessionBinding.artifactStore,
       backgroundJobs: sessionBinding.backgroundJobs,
-      subagents: sessionBinding.subagents,
+      subagents: this.persistent ? sessionBinding.subagents : undefined,
       userTasks: this.enableUserTasks ? sessionBinding.userTasks : undefined,
       subagentProfiles: this.subagentProfileSnapshot.profiles,
-      skills: this.customizations?.skills.load().skills.filter((skill) => skill.enabled) ?? [],
+      resolveSkills: this.customizations
+        ? () => this.customizations!.skills.load().skills.filter((skill) => skill.enabled)
+        : undefined,
       customProviderSnapshot: this.customProviderSnapshot,
       instructionSections: this.instructionSections,
-      runSubagent: (context) => this.runSubagent(context, bindToolExecution, config, logger),
+      runSubagent: this.persistent
+        ? (context) => this.runSubagent(context, bindToolExecution, config, logger)
+        : undefined,
       wakeScheduler: this.enableScheduledWakeTool ? this.wakeScheduler : undefined,
       messages: options.messages ?? sessionBinding.messages,
       inbox: options.inbox,

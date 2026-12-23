@@ -3,10 +3,11 @@ import type { McpToolRegistry } from "@/mcp";
 import { type Tool, validateToolArguments } from "@/tools";
 import { strictObject } from "@/utils";
 
-export function createMcpTools(registry: McpToolRegistry): Tool[] {
-  const catalog = registry.catalog
-    .map(({ name, description }) => `- ${name}${description ? `: ${description}` : ""}`)
-    .join("\n");
+export function createMcpTools(
+  registryOrResolver: McpToolRegistry | (() => McpToolRegistry | undefined),
+): Tool[] {
+  const resolveRegistry =
+    typeof registryOrResolver === "function" ? registryOrResolver : () => registryOrResolver;
 
   return [
     {
@@ -20,15 +21,17 @@ export function createMcpTools(registry: McpToolRegistry): Tool[] {
         ),
         nextOffset: Type.Optional(Type.Number()),
       }),
-      description: `List tool names and descriptions for an enabled MCP server.\n\nAvailable MCP servers:\n${catalog}`,
+      description:
+        "List tool names and descriptions for an enabled MCP server listed in runtime context.",
       parameters: strictObject({
-        name: Type.String({ description: "MCP server name from the catalog." }),
+        name: Type.String({ description: "MCP server name from runtime context." }),
         offset: Type.Optional(Type.Integer({ minimum: 0 })),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
       }),
       execution: { concurrency: "parallel" },
       execute({ name, offset = 0, limit = 20 }) {
-        if (!registry.catalog.some((server) => server.name === name)) {
+        const registry = resolveRegistry();
+        if (!registry?.catalog.some((server) => server.name === name)) {
           throw new Error(`MCP server "${name}" is not available.`);
         }
         const tools = registry.listTools(name);
@@ -48,14 +51,15 @@ export function createMcpTools(registry: McpToolRegistry): Tool[] {
         inputSchema: Type.Record(Type.String(), Type.Unknown()),
         outputSchema: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       }),
-      description: "Get a tool's input schema from an enabled MCP server.",
+      description:
+        "Get a tool's input schema from an enabled MCP server listed in runtime context.",
       parameters: strictObject({
         server: Type.String(),
         tool: Type.String(),
       }),
       execution: { concurrency: "parallel" },
       execute({ server, tool: name }) {
-        const tool = registry.getTool(server, name);
+        const tool = resolveRegistry()?.getTool(server, name);
         if (!tool) {
           throw new Error(`MCP tool "${server}/${name}" is not available.`);
         }
@@ -73,14 +77,15 @@ export function createMcpTools(registry: McpToolRegistry): Tool[] {
     },
     {
       name: "mcp_call",
-      description: "Call a tool on an enabled MCP server. Arguments must match its input schema.",
+      description:
+        "Call a tool on an enabled MCP server listed in runtime context. Arguments must match its input schema.",
       parameters: strictObject({
         server: Type.String(),
         tool: Type.String(),
         arguments: Type.Object({}, { additionalProperties: true }),
       }),
       async execute({ server, tool: name, arguments: args }, context) {
-        const tool = registry.getTool(server, name);
+        const tool = resolveRegistry()?.getTool(server, name);
         if (!tool) {
           throw new Error(`MCP tool "${server}/${name}" is not available.`);
         }

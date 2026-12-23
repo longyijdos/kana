@@ -41,8 +41,12 @@ describe("MCP gateway tools", () => {
       "mcp_get_tool",
       "mcp_call",
     ]);
-    expect(listTools!.description).toContain("- alpha: GitHub issues.");
-    expect(listTools!.description).toContain("- beta: Server-provided summary.");
+    expect(listTools!.description).toContain("listed in runtime context");
+    expect(listTools!.description).not.toContain("alpha");
+    expect(listTools!.description).not.toContain("beta");
+
+    const disconnected = createMcpTools(() => undefined);
+    expect(() => disconnected[0]!.execute({ name: "alpha" }, context)).toThrow("not available");
 
     const firstPage = await listTools!.execute({ name: "alpha", limit: 1 }, context);
     expect(firstPage).toEqual({

@@ -24,12 +24,13 @@ describe("subagent tools", () => {
     const spawn = createSpawnSubagentTool({
       subagents: client,
       profiles: [profile()],
-      availableTools: () => ["read"],
       run: () => run.promise,
     });
     const wait = createWaitSubagentTool(client);
     expect(spawn.description.toLowerCase()).toContain("completion is delivered");
     expect(spawn.description.toLowerCase()).toContain("do not poll solely");
+    expect(spawn.description).toContain("Choose only a profile listed in runtime context.");
+    expect(spawn.description).not.toContain("explorer");
     expect(wait.description.toLowerCase()).toContain("notify the parent agent automatically");
     expect(wait.description.toLowerCase()).toContain("instead of repeatedly polling");
     const invocation = new AbortController();
