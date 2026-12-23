@@ -10,7 +10,6 @@ import {
   type KanaGoalUpdate,
 } from "../goal-controller";
 import type { KanaSubagentClient } from "../subagents";
-import type { KanaUserTaskManager } from "../user-tasks";
 import type { WakeEvent, WakeEventOrigin, WakeScheduler } from "../wake-scheduler";
 import {
   COMPLETION_ID_FIELDS,
@@ -24,16 +23,9 @@ import {
   formatSubagentCompletion,
   ownedTaskCompletions,
   readCompletionId,
-  userTaskCompletions,
 } from "./completion-bridge";
 
-export type ConversationInputRunSource =
-  | "user"
-  | "scheduled"
-  | "goal"
-  | "job"
-  | "subagent"
-  | "user_task";
+export type ConversationInputRunSource = "user" | "scheduled" | "goal" | "job" | "subagent";
 
 export type ConversationInputDisposition = "steered" | "queued" | "discarded";
 
@@ -74,13 +66,6 @@ type ConversationPendingInput =
       kind: "subagent";
       content: string;
       agentId: string;
-      imageCount?: number;
-    }
-  | {
-      id: MessageId;
-      kind: "user_task";
-      content: string;
-      taskId: string;
       imageCount?: number;
     };
 
@@ -124,13 +109,16 @@ type ConversationInputCoordinatorOptions = {
   subagentCompletionRuns?: boolean;
   getBackgroundJobs?: (sessionId: string) => BackgroundJobClient | undefined;
   getSubagents?: (sessionId: string) => KanaSubagentClient | undefined;
-  getUserTasks?: (sessionId: string) => KanaUserTaskManager | undefined;
   isRunActive: () => boolean;
   canSteer: () => boolean;
   canStartQueuedRun?: () => boolean;
   requestRun: (request: ConversationInputRunRequest) => Promise<ConversationInputRunResult>;
   onQueueChanged: (queue: ConversationInputQueueSnapshot) => void;
-  onGoalChanged: (change: ConversationGoalStateChange, goal: KanaGoalSnapshot) => void;
+  onGoalChanged: (
+    change: ConversationGoalStateChange,
+    goal: KanaGoalSnapshot,
+    discardReason?: "agent_reconfigured" | "session_changed" | "shutdown",
+  ) => void;
   getLogger: () => Logger;
 };
 
@@ -211,8 +199,7 @@ export class ConversationInputCoordinator {
     input: UserMessage,
     source: ConversationInputRunSource,
   ): Promise<ConversationInputRunResult> {
-    const completionKind =
-      source === "job" || source === "subagent" || source === "user_task" ? source : undefined;
+    const completionKind = source === "job" || source === "subagent" ? source : undefined;
     const adjacentCompletions = completionKind
       ? this.takePendingCompletionInputs(completionKind)
       : [];
@@ -284,7 +271,7 @@ export class ConversationInputCoordinator {
     if (!discarded) {
       return;
     }
-    this.options.onGoalChanged("discarded", discarded);
+    this.options.onGoalChanged("discarded", discarded, reason);
     this.options.getLogger().info("conversation.goal_discarded", {
       goalId: discarded.id,
       admittedRounds: discarded.admittedRounds,
@@ -615,7 +602,6 @@ export class ConversationInputCoordinator {
     const { sessionId } = this;
     this.backgroundJobs = sessionId ? this.options.getBackgroundJobs?.(sessionId) : undefined;
     this.subagents = sessionId ? this.options.getSubagents?.(sessionId) : undefined;
-    const userTasks = sessionId ? this.options.getUserTasks?.(sessionId) : undefined;
     this.completionSources = [
       ...(this.backgroundJobs
         ? [ownedTaskCompletions("job", this.backgroundJobs, formatBackgroundJobCompletion)]
@@ -623,7 +609,6 @@ export class ConversationInputCoordinator {
       ...(this.subagents
         ? [ownedTaskCompletions("subagent", this.subagents, formatSubagentCompletion)]
         : []),
-      ...(userTasks ? [userTaskCompletions(userTasks)] : []),
     ];
     this.unsubscribeCompletions = this.completionSources.map((source) =>
       source.subscribe({
@@ -668,9 +653,7 @@ export class ConversationInputCoordinator {
     }
   }
 
-  private takePendingCompletionInputs(
-    kind: "job" | "subagent" | "user_task",
-  ): readonly UserMessage[] {
+  private takePendingCompletionInputs(kind: "job" | "subagent"): readonly UserMessage[] {
     const inputs: UserMessage[] = [];
     while (this.agent.inbox.nextTurn[0]?.delivery.kind === kind) {
       const item = this.agent.shiftNextTurnInput();
@@ -689,9 +672,7 @@ export class ConversationInputCoordinator {
         ? (["job", provenance.jobId] as const)
         : provenance.kind === "subagent_completion"
           ? (["subagent", provenance.agentId, provenance.runNumber ?? 1] as const)
-          : provenance.kind === "user_task_completion"
-            ? (["user_task", provenance.taskId] as const)
-            : undefined;
+          : undefined;
     if (completed === undefined) return;
     const [kind, id, runNumber] = completed;
     this.completionSources.find((source) => source.kind === kind)?.observe(id, runNumber);

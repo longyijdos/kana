@@ -21,8 +21,6 @@ export const DEFAULT_KANA_TOOL_APPROVALS: KanaToolApprovals = {
   },
 };
 
-const ALWAYS_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["delegate_user_task"]);
-
 const NON_APPROVAL_BUILT_IN_TOOLS: ReadonlySet<string> = new Set([
   "run_code",
   "mcp_list_tools",
@@ -49,9 +47,6 @@ export function shouldRequestToolApproval(
   approvals: KanaToolApprovals,
   toolCall: ToolCallContent,
 ): boolean {
-  if (ALWAYS_APPROVAL_TOOLS.has(toolCall.name)) {
-    return true;
-  }
   if (NON_APPROVAL_BUILT_IN_TOOLS.has(toolCall.name)) {
     return false;
   }

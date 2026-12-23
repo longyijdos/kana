@@ -26,8 +26,16 @@ import {
   parseTimelineEntry,
   SESSION_VERSION,
 } from "./format";
-import { createKanaSessionJournal } from "./journal";
+import { createKanaSessionJournal, type RecoverInterruptedTurnOptions } from "./journal";
 import { acquireKanaSessionOwnership, type KanaSessionOwnership } from "./ownership";
+
+export type OpenKanaSessionOptions = FindKanaSessionOptions & {
+  readonly recoverInterruptedTurn?: (context: {
+    readonly metadata: KanaSessionMetadata;
+    readonly state: ReadonlyMap<string, unknown>;
+    readonly timeline: readonly KanaSessionTimelineEntry[];
+  }) => RecoverInterruptedTurnOptions | undefined;
+};
 
 type OpenedKanaSession = {
   session: LoadKanaSessionResult;
@@ -60,7 +68,7 @@ export function createKanaSession(options: CreateKanaSessionOptions = {}): KanaS
 // after acquiring ownership. The caller keeps it for every later append.
 export function openKanaSession(
   sessionId: string,
-  options: FindKanaSessionOptions = {},
+  options: OpenKanaSessionOptions = {},
 ): OpenedKanaSession {
   const metadata = findKanaSession(sessionId, options);
 
@@ -70,7 +78,10 @@ export function openKanaSession(
 
   const ownership = acquireKanaSessionOwnership(metadata);
   try {
-    return { session: loadKanaSessionFile(metadata.path), ownership };
+    return {
+      session: loadKanaSessionFile(metadata.path, options.recoverInterruptedTurn),
+      ownership,
+    };
   } catch (error) {
     ownership.release();
     throw error;
@@ -79,11 +90,29 @@ export function openKanaSession(
 
 export function loadKanaSession(
   sessionId: string,
-  options: FindKanaSessionOptions = {},
+  options: OpenKanaSessionOptions = {},
 ): LoadKanaSessionResult {
   const { session, ownership } = openKanaSession(sessionId, options);
   ownership.release();
   return session;
+}
+
+export function readKanaSessionSnapshot(filePath: string): {
+  readonly header: KanaSessionHeader;
+  readonly timeline: readonly KanaSessionTimelineEntry[];
+} {
+  const { headerLine, recordLines } = readSessionLines(filePath, false);
+  const header = parseHeader(headerLine, filePath);
+  const timeline: KanaSessionTimelineEntry[] = [];
+  for (let index = 0; index < recordLines.length; index += 1) {
+    try {
+      timeline.push(parseTimelineEntry(recordLines[index]!, filePath, index + 2));
+    } catch {
+      // Stop at a truncated/corrupt tail without modifying the inspected file.
+      break;
+    }
+  }
+  return { header, timeline };
 }
 
 export function listKanaSessions(options: FindKanaSessionOptions = {}): KanaSessionMetadata[] {
@@ -170,7 +199,10 @@ function findKanaSession(
   return listKanaSessions(options).find((session) => session.id === sessionId);
 }
 
-function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
+function loadKanaSessionFile(
+  filePath: string,
+  recoverInterruptedTurn?: OpenKanaSessionOptions["recoverInterruptedTurn"],
+): LoadKanaSessionResult {
   const parsed = readKanaSessionFile(filePath);
   const truncatedTailBytes = parsed.truncatedTailBytes;
   let timeline = parsed.timeline;
@@ -183,7 +215,12 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
   );
   const journal = createKanaSessionJournal(initialMetadata, timeline);
   if (journal.activeTurnId) {
-    const recovered = journal.recoverInterruptedTurn();
+    const recoveryOptions = recoverInterruptedTurn?.({
+      metadata: initialMetadata,
+      state: collectSessionState(timeline),
+      timeline,
+    });
+    const recovered = journal.recoverInterruptedTurn(recoveryOptions);
     recoveredInterruptedTurn = {
       turnId: recovered.turnId,
       unknownToolCallCount: recovered.unknownToolCallCount,
@@ -198,8 +235,8 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
   );
   const messages: Message[] = [];
   const messageIds = new Map<string, number>();
+  const state = new Map<string, unknown>();
   let contextCheckpoint: ContextCheckpoint | undefined;
-  let todoState = [] as LoadKanaSessionResult["todoState"];
   let memoryPrompt = parsed.header.memoryPrompt || undefined;
 
   for (const entry of timeline) {
@@ -208,8 +245,8 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
       messageIds.set(entry.id, messages.length);
       continue;
     }
-    if (entry.type === "todo_state") {
-      todoState = entry.items;
+    if (entry.type === "state") {
+      state.set(entry.key, entry.value);
       continue;
     }
     if (entry.type !== "context_compaction") {
@@ -227,12 +264,24 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
     metadata,
     messages,
     timeline,
-    todoState,
+    state,
     contextCheckpoint,
     memoryPrompt,
     recoveredInterruptedTurn,
     truncatedTailBytes,
   };
+}
+
+function collectSessionState(
+  timeline: readonly KanaSessionTimelineEntry[],
+): ReadonlyMap<string, unknown> {
+  const state = new Map<string, unknown>();
+  for (const entry of timeline) {
+    if (entry.type === "state") {
+      state.set(entry.key, entry.value);
+    }
+  }
+  return state;
 }
 
 function loadKanaSessionMetadata(filePath: string): KanaSessionMetadata {

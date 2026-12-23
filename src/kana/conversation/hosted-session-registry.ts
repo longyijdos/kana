@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AgentJournal, ContextCheckpoint } from "@/agent";
+import type { AgentConfig, AgentJournal, ContextCheckpoint } from "@/agent";
 import type { Message } from "@/core";
 import { type BackgroundJobClient, BackgroundJobManager } from "@/jobs";
 import { createNoopLogger, createSessionLogger, type Logger, type LogLevel } from "@/logging";
@@ -13,6 +13,7 @@ import {
   type KanaArtifactCleanupResult,
   type KanaSessionArtifactStore,
 } from "../artifacts";
+import type { KanaGoalSnapshot } from "../goal-controller";
 import { formatKanaMemoryForPrompt } from "../memory";
 import { getKanaSessionLogPath } from "../path";
 import {
@@ -28,12 +29,18 @@ import {
 } from "../session";
 import { type KanaSubagentClient, KanaSubagentManager } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
-import { KanaUserTaskManager } from "../user-tasks";
+import type { WakeScheduler } from "../wake-scheduler";
 import {
-  commitSessionTodoState,
   createSessionAgentJournal,
+  createSessionStateJournalSink,
   type JournaledHostedSession,
 } from "./session-journal-adapter";
+import {
+  type KanaSessionRecoveryReason,
+  KanaSessionStateController,
+  planKanaSessionRecovery,
+  resolveCommittedSessionStateToolResult,
+} from "./session-state";
 
 type HostedSessionSelection =
   | { type: "new" }
@@ -55,7 +62,7 @@ export type HostedSessionAgentBinding = {
   artifactStore?: KanaSessionArtifactStore;
   backgroundJobs?: BackgroundJobClient;
   subagents?: KanaSubagentClient;
-  userTasks?: KanaUserTaskManager;
+  resolveLeadingMessages?: AgentConfig["resolveLeadingMessages"];
   journal?: AgentJournal;
   resolveMemoryPrompt?: () => string | undefined;
   resolveTodoState?: () => readonly KanaTodoItem[];
@@ -73,13 +80,14 @@ type HostedSessionRegistryOptions = {
   getBackgroundJobMaxConcurrent: () => number;
   getSubagentMaxLive: () => number;
   isMemoryEnabled: () => boolean;
+  wakeScheduler?: WakeScheduler;
 };
 
 type HostedSession = JournaledHostedSession & {
   artifactStore: KanaSessionArtifactStore;
   backgroundJobs: BackgroundJobClient;
   subagents: KanaSubagentClient;
-  userTasks: KanaUserTaskManager;
+  state: KanaSessionStateController;
   disposal?: Promise<void>;
   artifactCleanup?: Promise<void>;
 };
@@ -139,8 +147,9 @@ export class HostedSessionRegistry {
     return this.sessions.get(sessionId)?.subagents;
   }
 
-  getUserTasks(sessionId: string): KanaUserTaskManager | undefined {
-    return this.sessions.get(sessionId)?.userTasks;
+  recordGoalState(sessionId: string | undefined, goal: KanaGoalSnapshot): void {
+    if (sessionId === undefined) return;
+    this.sessions.get(sessionId)?.state.recordGoal(goal);
   }
 
   getActiveSession(): HostedSessionIdentity | undefined {
@@ -173,7 +182,7 @@ export class HostedSessionRegistry {
       artifactStore: hostedSession.artifactStore,
       backgroundJobs: hostedSession.backgroundJobs,
       subagents: hostedSession.subagents,
-      userTasks: hostedSession.userTasks,
+      resolveLeadingMessages: () => hostedSession.state.resolveLeadingMessages(),
       journal:
         hostedSession.journal === undefined
           ? undefined
@@ -184,11 +193,11 @@ export class HostedSessionRegistry {
                 this.resumableSessionId = id;
               },
               () => this.readCompactionMemoryPrompt(hostedSession.data.metadata.cwd),
+              (runId) => hostedSession.state.flushOnTurnStart(runId),
             ),
       resolveMemoryPrompt: () => hostedSession.data.memoryPrompt,
-      resolveTodoState: () => hostedSession.data.todoState,
-      commitTodoState: (change) =>
-        commitSessionTodoState(hostedSession, change, onTodoStateCommitted),
+      resolveTodoState: () => hostedSession.state.todoState,
+      commitTodoState: (change) => hostedSession.state.commitTodo(change, onTodoStateCommitted),
     };
   }
 
@@ -208,7 +217,7 @@ export class HostedSessionRegistry {
       metadata: this.createSessionMetadata(undefined, undefined, memoryPrompt),
       messages: [],
       timeline: [],
-      todoState: [],
+      state: new Map(),
       memoryPrompt,
     });
     hosted.logger.info("session.created");
@@ -233,7 +242,7 @@ export class HostedSessionRegistry {
         metadata: this.createSessionMetadata(undefined, undefined, initialMemoryPrompt),
         messages: [],
         timeline: [],
-        todoState: [],
+        state: new Map(),
         memoryPrompt: initialMemoryPrompt,
       });
     }
@@ -244,14 +253,19 @@ export class HostedSessionRegistry {
       source.data.memoryPrompt,
       cacheAffinityId,
     );
-    const hosted = this.registerSession({
-      metadata,
-      messages,
-      timeline: [],
-      todoState: source.data.todoState,
-      contextCheckpoint,
-      memoryPrompt: source.data.memoryPrompt,
-    });
+    const inheritedState = source.state.collectInheritableForkState();
+    const forkSourceState = source.state.snapshotLiveState();
+    const hosted = this.registerSession(
+      {
+        metadata,
+        messages,
+        timeline: [],
+        state: inheritedState,
+        contextCheckpoint,
+        memoryPrompt: source.data.memoryPrompt,
+      },
+      { recoveryReason: "fork", forkSourceState },
+    );
     if (this.options.persistent) {
       hosted.pendingForkMessages = messages;
       hosted.pendingForkCheckpoint =
@@ -261,7 +275,7 @@ export class HostedSessionRegistry {
               ...contextCheckpoint,
               baseCompactionId: undefined,
             };
-      hosted.pendingForkTodoState = source.data.todoState;
+      hosted.pendingForkState = inheritedState;
     }
     hosted.logger.info("session.forked", {
       sourceSessionId: source.data.metadata.id,
@@ -270,7 +284,7 @@ export class HostedSessionRegistry {
       id: hosted.data.metadata.id,
       messages,
       contextCheckpoint,
-      todoState: hosted.data.todoState,
+      todoState: hosted.state.todoState,
     };
   }
 
@@ -387,6 +401,9 @@ export class HostedSessionRegistry {
 
   async close(foregroundSettled: Promise<void> = Promise.resolve()): Promise<void> {
     const sessions = [...this.hostedSessions];
+    for (const session of sessions) {
+      session.state.detach();
+    }
     try {
       await Promise.all([
         this.backgroundJobManager.close(),
@@ -395,7 +412,6 @@ export class HostedSessionRegistry {
       ]);
     } finally {
       for (const session of sessions) {
-        session.userTasks.close();
         this.releaseOwnership(session);
       }
       await Promise.all(sessions.map((session) => this.cleanupArtifactStore(session, "shutdown")));
@@ -423,7 +439,7 @@ export class HostedSessionRegistry {
       metadata: this.createSessionMetadata(undefined, undefined, memoryPrompt),
       messages: [],
       timeline: [],
-      todoState: [],
+      state: new Map(),
       memoryPrompt,
     });
     hosted.logger.info("session.started", {
@@ -437,19 +453,40 @@ export class HostedSessionRegistry {
     const { session, ownership } = openKanaSession(sessionId, {
       cwd: process.cwd(),
       env: this.options.env,
+      recoverInterruptedTurn: ({ metadata, state }) => {
+        const plan = planKanaSessionRecovery({
+          reason: "resume",
+          state,
+          sessionId: metadata.id,
+          cwd: metadata.cwd,
+          env: this.options.env,
+        });
+        return {
+          resolveCommittedToolResult: resolveCommittedSessionStateToolResult,
+          extraRecoveryLines: plan.lines,
+          postRecoveryState: plan.clearedEphemeralState,
+        };
+      },
     });
-    return this.registerSession(session, ownership);
+    return this.registerSession(session, {
+      openedOwnership: ownership,
+      recoveryReason: "resume",
+    });
   }
 
   private registerSession(
     data: LoadKanaSessionResult,
-    openedOwnership?: KanaSessionOwnership,
+    options: {
+      readonly openedOwnership?: KanaSessionOwnership;
+      readonly recoveryReason?: KanaSessionRecoveryReason;
+      readonly forkSourceState?: ReadonlyMap<string, unknown>;
+    } = {},
   ): HostedSession {
     const ownership =
-      openedOwnership ??
+      options.openedOwnership ??
       (this.options.persistent ? acquireKanaSessionOwnership(data.metadata) : undefined);
     try {
-      return this.createHostedSession(data, ownership);
+      return this.createHostedSession(data, ownership, options);
     } catch (error) {
       ownership?.release();
       throw error;
@@ -459,8 +496,13 @@ export class HostedSessionRegistry {
   private createHostedSession(
     data: LoadKanaSessionResult,
     ownership: KanaSessionOwnership | undefined,
+    options: {
+      readonly recoveryReason?: KanaSessionRecoveryReason;
+      readonly forkSourceState?: ReadonlyMap<string, unknown>;
+    } = {},
   ): HostedSession {
     const { persistent } = this.options;
+    const { recoveryReason, forkSourceState } = options;
     const logger = persistent
       ? createSessionLogger({
           path: getKanaSessionLogPath(data.metadata.id, {
@@ -471,39 +513,86 @@ export class HostedSessionRegistry {
           level: this.options.logLevel,
         })
       : createNoopLogger();
+    const backgroundJobs = this.backgroundJobManager.bind(
+      this.backgroundJobManager.createOwner(data.metadata.id),
+      {
+        maxConcurrent: this.options.getBackgroundJobMaxConcurrent(),
+        logger,
+      },
+    );
+    const subagents = this.subagentManager.bind(
+      this.subagentManager.createOwner({
+        sessionId: data.metadata.id,
+        cwd: data.metadata.cwd,
+        persistent,
+      }),
+      {
+        maxLive: this.options.getSubagentMaxLive(),
+        logger,
+      },
+    );
+
+    const recoveryPlan =
+      recoveryReason === undefined
+        ? undefined
+        : planKanaSessionRecovery({
+            reason: recoveryReason,
+            state: recoveryReason === "fork" ? (forkSourceState ?? new Map()) : data.state,
+            ...(recoveryReason === "resume"
+              ? {
+                  sessionId: data.metadata.id,
+                  cwd: data.metadata.cwd,
+                  env: this.options.env,
+                }
+              : {}),
+          });
+    if (
+      recoveryPlan &&
+      (recoveryPlan.jobs.length > 0 ||
+        recoveryPlan.subagents.length > 0 ||
+        recoveryPlan.wakes.length > 0 ||
+        recoveryPlan.goal !== undefined)
+    ) {
+      logger.info("session.runtime_state_recovered", {
+        reason: recoveryPlan.reason,
+        staleJobCount: recoveryPlan.jobs.length,
+        staleSubagentCount: recoveryPlan.subagents.length,
+        settledSubagentCount: recoveryPlan.subagents.filter(
+          (item) => item.persistedOutcome?.kind === "settled" || item.status !== "running",
+        ).length,
+        staleWakeCount: recoveryPlan.wakes.length,
+        staleGoal: recoveryPlan.goal !== undefined,
+      });
+    }
+
+    const journal = persistent ? createKanaSessionJournal(data.metadata, data.timeline) : undefined;
     // Temporary sessions retain normal identity but use process-scoped storage
     // so runtime correlation works without crossing the clean-mode boundary.
     const hosted: HostedSession = {
-      data: data,
+      data,
       artifactStore: persistent
         ? createPersistentKanaArtifactStore({
             cwd: data.metadata.cwd,
             env: this.options.env,
           })
         : createTemporaryKanaSessionArtifactStore(),
-      backgroundJobs: this.backgroundJobManager.bind(
-        this.backgroundJobManager.createOwner(data.metadata.id),
-        {
-          maxConcurrent: this.options.getBackgroundJobMaxConcurrent(),
-          logger,
-        },
-      ),
-      subagents: this.subagentManager.bind(
-        this.subagentManager.createOwner({
-          sessionId: data.metadata.id,
-          cwd: data.metadata.cwd,
-          persistent,
-        }),
-        {
-          maxLive: this.options.getSubagentMaxLive(),
-          logger,
-        },
-      ),
-      userTasks: new KanaUserTaskManager(),
-      ...(persistent ? { journal: createKanaSessionJournal(data.metadata, data.timeline) } : {}),
+      backgroundJobs,
+      subagents,
+      state: undefined as unknown as KanaSessionStateController,
+      ...(journal ? { journal } : {}),
       ownership,
       logger,
     };
+    hosted.state = new KanaSessionStateController({
+      sessionId: data.metadata.id,
+      initialPersistedState: data.state,
+      backgroundJobs,
+      subagents,
+      wakeScheduler: this.options.wakeScheduler,
+      journal: journal ? createSessionStateJournalSink(hosted, journal) : undefined,
+      logger,
+      ...(recoveryPlan ? { initialRecovery: recoveryPlan } : {}),
+    });
     this.sessions.set(hosted.data.metadata.id, hosted);
     this.hostedSessions.add(hosted);
     if (persistent) {
@@ -528,12 +617,12 @@ export class HostedSessionRegistry {
     source: HostedSessionDisposalSource,
     foregroundSettled: Promise<void>,
   ): Promise<void> {
+    session.state.detach();
     const settlements = await Promise.allSettled([
       session.backgroundJobs.close(source),
       session.subagents.close(source),
       foregroundSettled,
     ]);
-    session.userTasks.close();
     const failure = settlements.find((settlement) => settlement.status === "rejected");
     if (failure?.status === "rejected") {
       throw failure.reason;

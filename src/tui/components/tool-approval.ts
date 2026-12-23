@@ -1,5 +1,4 @@
 import type { ToolCallContent } from "@/core";
-import { stripTerminalControlSequences } from "../render";
 import { type Component, isShiftTab } from "../runtime";
 import { tuiTheme } from "../theme";
 import { formatToolApproval, highlightOverwriteMarker, type ToolApprovalSource } from "../tools";
@@ -23,28 +22,17 @@ export class ToolApproval implements Component {
     onDecision: (decision: ToolApprovalDecision) => void,
     options: ToolApprovalOptions = {},
   ) {
-    const userTask = toolCall.name === "delegate_user_task";
-    this.onNeverAsk = userTask ? undefined : options.onNeverAsk;
-    const text = userTask
-      ? {
-          title: "Kana has a task for you",
-          detail: readUserTaskDescription(toolCall.args),
-        }
-      : formatToolApproval(toolCall, options.source, options.requesterName);
+    this.onNeverAsk = options.onNeverAsk;
+    const text = formatToolApproval(toolCall, options.source, options.requesterName);
 
     this.prompt = new ChoicePrompt({
       title: text.title,
       titleHint: this.onNeverAsk ? "Shift+Tab to skip approvals" : undefined,
       detail: text.detail,
-      dimDetail: !userTask,
-      options: userTask
-        ? [
-            { value: "yes" as const, label: "Accept task" },
-            { value: "no" as const, label: "Let Kana handle it" },
-          ]
-        : createOptions(options),
-      defaultValue: userTask ? "no" : "yes",
-      titleColor: userTask ? tuiTheme.accent : tuiTheme.warning,
+      dimDetail: true,
+      options: createOptions(options),
+      defaultValue: "yes",
+      titleColor: tuiTheme.warning,
       highlight: highlightOverwriteMarker,
       onSelect: onDecision,
       onCancel: () => onDecision("no"),
@@ -63,11 +51,6 @@ export class ToolApproval implements Component {
 
     this.prompt.handleInput(data);
   }
-}
-
-function readUserTaskDescription(args: unknown): string {
-  if (typeof args !== "object" || args === null || !("task" in args)) return "";
-  return typeof args.task === "string" ? stripTerminalControlSequences(args.task) : "";
 }
 
 function createOptions(

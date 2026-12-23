@@ -77,6 +77,7 @@ import {
   type ConversationRuntimeOptions,
   type ConversationSessionSnapshot,
 } from "./runtime";
+import { readPersistedTodoState } from "./session-state";
 import { runHostedSubagent } from "./subagent-runner";
 
 export type KanaLaunchMode = "normal" | "clean";
@@ -114,7 +115,6 @@ export type CreateKanaConversationHostOptions<TConfiguration = never> = {
   launchMode?: KanaLaunchMode;
   configOverrides?: readonly string[];
   enableScheduledWakeTool?: boolean;
-  enableUserTasks?: boolean;
   applyAgentConfiguration?: (draft: KanaConfigDraft, configuration: TConfiguration) => void;
   onMcpProgress?: (event: KanaMcpRuntimeProgressEvent) => void;
   openMcpOAuthAuthorizationUrl?: (serverId: string, url: string) => Promise<void>;
@@ -134,7 +134,6 @@ export class KanaConversationHost<TConfiguration = never> {
   private readonly toolApprovalStore: KanaToolApprovalStore;
   private readonly createAgentProduct: KanaAgentProductFactory;
   private readonly enableScheduledWakeTool: boolean;
-  private readonly enableUserTasks: boolean;
   private readonly applyAgentConfiguration?: (
     draft: KanaConfigDraft,
     configuration: TConfiguration,
@@ -182,8 +181,8 @@ export class KanaConversationHost<TConfiguration = never> {
       : [];
     this.createAgentProduct = options.createAgent ?? createKanaConversationAgent;
     this.enableScheduledWakeTool = options.enableScheduledWakeTool ?? true;
-    this.enableUserTasks = options.enableUserTasks ?? false;
     this.applyAgentConfiguration = options.applyAgentConfiguration;
+    this.wakeScheduler = createWakeScheduler();
     this.sessionRegistry = new HostedSessionRegistry({
       env: this.env,
       persistent: this.persistent,
@@ -191,10 +190,10 @@ export class KanaConversationHost<TConfiguration = never> {
       getBackgroundJobMaxConcurrent: () => this.configData.agent.backgroundJobs.maxConcurrent,
       getSubagentMaxLive: () => this.configData.agent.subagents.maxLive,
       isMemoryEnabled: () => this.customizations !== undefined && this.configData.memory.enabled,
+      wakeScheduler: this.wakeScheduler,
     });
     this.memoryConsolidationQueue = createMemoryConsolidationQueue();
     this.memoryConsolidation = this.createMemoryConsolidation();
-    this.wakeScheduler = createWakeScheduler();
 
     this.initialSession = this.sessionRegistry.initialize(options.session ?? { type: "new" });
 
@@ -283,9 +282,7 @@ export class KanaConversationHost<TConfiguration = never> {
       deleteSession: (sessionId) => registry.deleteSession(sessionId),
       getBackgroundJobs: (sessionId) => registry.getBackgroundJobs(sessionId),
       getSubagents: (sessionId) => registry.getSubagents(sessionId),
-      ...(this.enableUserTasks
-        ? { getUserTasks: (sessionId: string) => registry.getUserTasks(sessionId) }
-        : {}),
+      onGoalStateChanged: (sessionId, goal) => registry.recordGoalState(sessionId, goal),
       disposeSession: (sessionId, source, foregroundSettled) =>
         registry.disposeSession(sessionId, source, foregroundSettled),
       wakeScheduler: this.wakeScheduler,
@@ -554,7 +551,7 @@ export class KanaConversationHost<TConfiguration = never> {
       artifactStore: sessionBinding.artifactStore,
       backgroundJobs: sessionBinding.backgroundJobs,
       subagents: this.persistent ? sessionBinding.subagents : undefined,
-      userTasks: this.enableUserTasks ? sessionBinding.userTasks : undefined,
+      resolveLeadingMessages: sessionBinding.resolveLeadingMessages,
       subagentProfiles: this.subagentProfileSnapshot.profiles,
       resolveSkills: this.customizations
         ? () => this.customizations!.skills.load().skills.filter((skill) => skill.enabled)
@@ -772,7 +769,7 @@ function toSessionSnapshot(session: LoadKanaSessionResult): ConversationSessionS
     id: session.metadata.id,
     messages: session.messages,
     timeline: session.timeline,
-    todoState: session.todoState,
+    todoState: readPersistedTodoState(session.state),
     contextCheckpoint: session.contextCheckpoint,
   };
 }

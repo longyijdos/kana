@@ -65,6 +65,7 @@ export type AgentConfig = {
   beforeToolExecution?: BeforeToolExecutionHook;
   onRunCommitted?: AgentRunCommittedHook;
   onCompactionCommitted?: AgentCompactionCommittedHook;
+  resolveLeadingMessages?: AgentLeadingMessagesHook;
   journal?: AgentJournal;
   logger?: Logger;
   context?: Omit<ContextManagerConfig, "logger">;
@@ -113,6 +114,13 @@ export type AgentCompactionCommittedHook = (commit: {
   state: AgentState;
 }) => Promise<void> | void;
 
+export type AgentLeadingMessages = {
+  readonly messages: readonly UserMessage[];
+  readonly commit?: () => void;
+};
+
+type AgentLeadingMessagesHook = () => AgentLeadingMessages | undefined;
+
 type ActiveRun = {
   promise: Promise<void>;
   abortController: AbortController;
@@ -135,6 +143,7 @@ export class Agent {
   private readonly beforeToolExecution?: BeforeToolExecutionHook;
   private readonly onRunCommitted?: AgentRunCommittedHook;
   private readonly onCompactionCommitted?: AgentCompactionCommittedHook;
+  private readonly resolveLeadingMessages?: AgentLeadingMessagesHook;
   private readonly journal?: AgentJournal;
   private readonly contextManager?: ContextManager;
   private readonly messageIds = new Set<MessageId>();
@@ -179,6 +188,7 @@ export class Agent {
     this.beforeToolExecution = options.beforeToolExecution;
     this.onRunCommitted = options.onRunCommitted;
     this.onCompactionCommitted = options.onCompactionCommitted;
+    this.resolveLeadingMessages = options.resolveLeadingMessages;
     this.journal = options.journal;
     this.contextManager = options.context
       ? new ContextManager({ ...options.context, logger: this.logger })
@@ -404,11 +414,17 @@ export class Agent {
     };
 
     try {
+      const leading = this.resolveLeadingMessages?.();
+      const startMessages = leading?.messages.length
+        ? [...leading.messages, ...promptMessages]
+        : promptMessages;
+      this.assertNewMessages(startMessages);
       // A run cannot begin model I/O until its prompt is durable. Later
       // messages use the same ordering before they enter Agent history.
-      await writeJournal(() => this.journal?.startRun({ runId, messages: promptMessages }));
+      await writeJournal(() => this.journal?.startRun({ runId, messages: startMessages }));
+      leading?.commit?.();
       journalOpen = true;
-      this.appendHistory(promptMessages);
+      this.appendHistory(startMessages);
       this.updateStableContext(this.system, this.messages, this.tools);
       this.resetToolResultPoliciesFor(promptMessages);
       this.logger.info("agent.run_started", { promptMessageCount: promptMessages.length });
@@ -463,7 +479,7 @@ export class Agent {
 
       phase = "commit";
       await this.onRunCommitted?.({
-        messages: [...promptMessages, ...end.messages],
+        messages: [...startMessages, ...end.messages],
         compactions: runContextManager?.compactions ?? [],
         state: this.state,
         event: end,

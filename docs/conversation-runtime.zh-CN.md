@@ -11,8 +11,7 @@ TUI / Headless / Server
       │   ├→ Agent-owned inbox
       │   ├→ WakeScheduler
       │   ├→ KanaGoalController
-      │   ├→ session BackgroundJobClient
-      │   └→ session 用户任务
+      │   └→ session BackgroundJobClient
       └→ Agent
   → KanaConversationHost
       ├→ HostedSessionRegistry
@@ -25,15 +24,15 @@ TUI / Headless / Server
 
 `KanaConversationHost` 是产品装配边界。它加载运行配置与审批状态，初始化选中的 session，持有共享 wake scheduler 和 MCP runtime，并使用当前模型、prompt、内置工具、MCP registry 访问能力、logger、journal、artifact store、background-job client、subagent client、todo 状态与记忆回调构造每个主 Agent；同时根据已校验角色卡构造归 session 所有的 child Agent。它只返回与前端无关的操作和数据，不渲染 TUI 组件，也不投影 headless 输出。前端通过 Host 的 `runtimeOptions` 构造自己的 `ConversationRuntime`（headless 与 server 使用 `createRuntime()`），只提供前端自身的行为，例如完成通知触发的运行、定时运行和排队运行的放行条件。Clean mode 下 Host 不持有持久化与自定义相关的 store，依赖它们的功能会报告不可用。委派契约归 [Subagent](subagents.zh-CN.md)所有。
 
-`HostedSessionRegistry` 持有每个 session 实例关联的活动资源。每条托管记录绑定 session 内存镜像、可选 journal、logger、artifact store、background-job client、subagent client、用户任务管理器与待写入的 fork snapshot。持久记录还持有该 session 的所有权锁，直到记录释放或 Host 关闭；在此期间，同一 registry 中的其他记录和其他进程都无法打开该 session。`ConversationRuntime` 通过 Host 回调选择并使用这些资源，不直接打开存储或后台进程。
+`HostedSessionRegistry` 持有每个 session 实例关联的活动资源。每条托管记录绑定 session 内存镜像、可选 journal、logger、artifact store、background-job client、subagent client、会话状态控制器与待写入的 fork snapshot。持久记录还持有该 session 的所有权锁，直到记录释放或 Host 关闭；在此期间，同一 registry 中的其他记录和其他进程都无法打开该 session。`ConversationRuntime` 通过 Host 回调选择并使用这些资源，不直接打开存储或后台进程。
 
 `ConversationRuntime` 持有当前 Agent 与 session 快照。每次读取快照时，通过 `getSessionTimeline` 按 session ID 查询 Host 最新已提交的 timeline。Runtime 直接使用这份 timeline，并从 Agent state 获取 messages 与 checkpoint；这些值都是按引用共享的只读值。所有前端都通过 Host 的 runtime options 绑定此回调。未提供回调的独立 runtime 直接复用初始或加载的 timeline；查询失败会向上传播，不会回退到陈旧历史。Runtime 不从 Agent event 重建 journal entry，流式 delta 也不会触发 timeline 拷贝。Clean-mode session 没有 journal，已提交 timeline 为空。
 
-Runtime 下面更窄的 `ConversationInputCoordinator` 是调度边界：观察 Agent inbox、wake、Goal、后台 Job 完成事件、subagent 结算与用户任务更新，发布只读的队列快照，并请求 runtime 执行每个获准的新 run。它不维护第二条消息队列。
+Runtime 下面更窄的 `ConversationInputCoordinator` 是调度边界：观察 Agent inbox、wake、Goal、后台 Job 完成事件与 subagent 结算，发布只读的队列快照，并请求 runtime 执行每个获准的新 run。它不维护第二条消息队列。
 
 ## Run 生命周期与事件
 
-Runtime run 的来源只能是 `user`、`scheduled`、`goal`、`job`、`subagent`、`user_task` 或 `compaction`。另一 run 或 session 切换活动时，runtime 会拒绝新 run、session 切换与 Agent 重配置。它发布以下事件：
+Runtime run 的来源只能是 `user`、`scheduled`、`goal`、`job`、`subagent` 或 `compaction`。另一 run 或 session 切换活动时，runtime 会拒绝新 run、session 切换与 Agent 重配置。它发布以下事件：
 
 ```text
 run_start
@@ -69,7 +68,7 @@ Coordinator 的 drain loop 是启动排队 run 的唯一边界。它只会在以
 
 ## 定时输入
 
-`WakeScheduler` 在内存中保存一次性和周期 timer。每个事件属于一个 session，包含到期时间和来源，并可带替换 key；相同 session/key 的新事件会移除旧 timer。事件先按到期时间、再按 `MessageId` 排序；投递前不会写入 session journal，进程退出后也不会恢复。
+`WakeScheduler` 在内存中保存一次性和周期 timer。每个事件属于一个 session，包含到期时间和来源，并可带替换 key；相同 session/key 的新事件会移除旧 timer。事件先按到期时间、再按 `MessageId` 排序；投递前不会写入 session journal，进程退出后也不会恢复。活动的 `origin: "agent"` wake 通过 `wakes` runtime-context source 投影（不包含用户的 `/schedule` 定时器）；因进程退出或 fork 丢失的未完成 Agent wake 会在下一轮通过 session recovery 一次性告知模型。
 
 Scheduler 创建 timer 时分配稳定计划 ID。一次性 timer 到期后被移除，同一个 ID 带 scheduled provenance 进入 Agent 的 `next-turn` lane。周期 timer 保留计划 ID，通过 `everyMinutes` 暴露间隔，每次投递分配新的消息 ID；从上次计划时间推进以避免漂移，跳过休眠期间错过的次数，且上次消息仍在排队时跳过本次投递。取消操作只检查当前 session 的 timer，返回 `future` 或 `not_found`；仅停止后续触发，不撤回已送达或排队的消息。定时器管理不负责 pending 输入队列。
 
@@ -87,19 +86,13 @@ Subagent 结算沿用 Background Job 的投递 lane 与顺序。通知只包含 
 
 完成通知在 Agent 输入提交后确认：`next-step` 在 `turn_input` 时确认；`next-turn` 在新 run 的 prompt 写入 journal 后，于 `agent_start` 时确认，包括同批相邻通知。已确认的终态记录会在下一次模型请求前退出 runtime context，因此通知与其 inactive 状态会一起进入模型上下文。工具也可以提前确认终态结果，并移除尚未投递的通知。
 
-## 用户任务
-
-TUI 的 `delegate_user_task` 工具询问用户是否接受一个可并行处理的小任务。拒绝会返回正常结果且不创建状态；接受后立即创建当前 session 的进程内任务并返回 ID，Agent 可继续自己的工作。即使 Agent 工具被取消选择，`/task` 仍可使用；用户可以提交结果或将待处理任务返还给 Agent。只有这两种用户操作会投递通知，沿用 Job 和 Subagent 完成事件的 `next-step`／`next-turn` 选择规则。位于 `next-turn` 队首的相邻任务通知会一起提交。
-
-通知包含任务 ID、原始任务描述和完整用户回复，因此不依赖可能已被压缩的早期历史。已接受的任务及尚未 observe 的终态任务由独立 runtime-context source 投影；在 `turn_input` 或已提交的 `agent_start` 时 observe 后，终态任务退出投影，空列表变为 inactive。Resume 和 fork 不恢复任务管理器，但已接受的工具结果和已投递的通知仍保留在普通 session 历史中。Headless Agent 不获得委派工具。Goal 续轮策略保持现状。
-
 ## Goals
 
 Goal 是进程内控制状态，不是 session 历史。启动时会校验目标，快照当前正整数 `goal_max_rounds`，创建第一轮普通用户 run，并通过 runtime context 暴露活动 Goal。模型可以调用 `update_goal` 将其结束为 `completed` 或 `blocked`。
 
 一轮 Goal run 结算后，只有 `next-turn` 为空时 coordinator 才会允许 continuation；此前排队的人类、scheduled、deferred 与 Job 输入都会排在 Goal continuation 前。每次获准的 continuation 都是带 round metadata 的具名内部消息。达到快照上限会产生 `round_limit`，不再启动新 run。
 
-用户 abort 会取消活动 Goal。Agent 重配置、session 替换与 shutdown 会因授权执行上下文改变而丢弃它。Goal run 出错或 Agent 以 aborted 结束会把 Goal 标记为 blocked。Goal controller 状态与 run budget 不从 session 恢复；此前 Goal run 已提交的消息仍是普通、可审计的历史。
+用户 abort 会取消活动 Goal。Agent 重配置、session 替换与 shutdown 会因授权执行上下文改变而丢弃它。Goal run 出错或 Agent 以 aborted 结束会把 Goal 标记为 blocked。Goal controller 状态与 run budget 不从 session 恢复；但活动 Goal 会作为易失型 session `state` 切片记录检查点，因此带着活动 Goal 退出后恢复或 fork 会通过 recovery 明确告知模型此前的授权已失效。此前 Goal run 已提交的消息仍是普通、可审计的历史。
 
 ## Agent 替换与 session 切换
 

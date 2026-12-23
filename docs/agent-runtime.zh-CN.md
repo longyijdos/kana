@@ -56,7 +56,7 @@ Provider 失败导致 run 结束时，进程内 `agent_end` 事件携带 `errorM
 
 每个 runtime-context renderer 必须返回带稳定 source、明确且非空的 `active` 或 `inactive` 状态。初始就是 inactive 的 source 不产生消息；激活后，每次变化都会成为内部 user message，并与普通 run 输入一样遵循“先写入、后调用模型”；未变化状态不会重复。
 
-Runtime-context 消息是权威状态，不是对话。稳定 system 指令只让每个 source 的最后一次转换生效。未压缩的 model projection 保留全部转换，因此无需重写更早的 provider-message prefix。Kana 为 environment、Skills、MCP server 目录、subagent profile、后台 Job、subagent 运行状态、todo、用户任务与 Goal 授权使用独立 source；Agent 协议不依赖这些产品 renderer。
+Runtime-context 消息是权威状态，不是对话。稳定 system 指令只让每个 source 的最后一次转换生效。未压缩的 model projection 保留全部转换，因此无需重写更早的 provider-message prefix。Kana 为 environment、Skills、MCP server 目录、subagent profile、后台 Job、subagent 运行状态、todo、定时 wake 与 Goal 授权使用独立 source；Agent 协议不依赖这些产品 renderer。
 
 `AgentConfig.promptAssembly` 不能与旧的 `system` 和 `tools` 输入组合。尚未采用动态 source 的嵌入方会把旧形式转换成单个不可变 assembly。
 

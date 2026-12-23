@@ -1,12 +1,5 @@
-import type {
-  KanaModelProvider,
-  KanaToolApprovalMode,
-  KanaUsageScope,
-  KanaUserTaskManager,
-} from "@/kana";
-import { shortId } from "@/utils";
-import { ChoicePrompt, ContentViewer, type Editor, TextPrompt } from "../components";
-import { summarizeText } from "../render";
+import type { KanaModelProvider, KanaToolApprovalMode, KanaUsageScope } from "@/kana";
+import { ChoicePrompt, type Editor, TextPrompt } from "../components";
 import type { Component } from "../runtime";
 import { tuiTheme } from "../theme";
 import type { TuiThemeOption } from "../themes";
@@ -24,7 +17,6 @@ export type SlashCommandOptionsControllerOptions = {
   onMemoryCompact: (scope: MemoryScope, request: string | undefined) => void;
   getApprovalMode: () => KanaToolApprovalMode;
   onApprovalModeSelect: (mode: KanaToolApprovalMode) => void;
-  getUserTasks?: () => KanaUserTaskManager | undefined;
   collapseLongPastes?: boolean;
   getModelSettings?: () => TuiModelSettings;
   onModelSelect?: (selection: TuiModelSelection) => void;
@@ -71,82 +63,6 @@ export class SlashCommandOptionsController {
     this.close();
     this.options.editor.clear();
     this.showApprovalMode();
-  }
-
-  openTask(defaultTaskId?: string): void {
-    this.close();
-    this.options.editor.clear();
-    const tasks =
-      this.options
-        .getUserTasks?.()
-        ?.list()
-        .filter((task) => task.status === "pending") ?? [];
-    const prompt = new ChoicePrompt<string>({
-      title: "Your tasks",
-      detail: tasks.length === 0 ? "No pending tasks. Press Esc to close." : undefined,
-      options: tasks.map((task) => ({
-        value: task.id,
-        label: `${shortId(task.id)} · ${summarizeText(task.task, 64)}`,
-      })),
-      defaultValue: defaultTaskId ?? tasks[0]?.id ?? "",
-      onSelect: (taskId) => {
-        const task = tasks.find((item) => item.id === taskId);
-        if (task) this.replace(prompt, () => this.showTaskAction(task.id, task.task));
-      },
-      onCancel: () => this.close(),
-    });
-    this.show(prompt);
-  }
-
-  private showTaskDetail(taskId: string, description: string): void {
-    const viewer = new ContentViewer(
-      {
-        title: `Task ${shortId(taskId)}`,
-        render: () => [description],
-      },
-      { onClose: () => this.replace(viewer, () => this.showTaskAction(taskId, description)) },
-    );
-    this.show(viewer);
-  }
-
-  private showTaskAction(taskId: string, description: string): void {
-    const prompt = new ChoicePrompt<"view" | "done" | "return">({
-      title: `Task ${shortId(taskId)}`,
-      options: [
-        { value: "view", label: "View full task" },
-        { value: "done", label: "Submit completed result" },
-        { value: "return", label: "Return to Kana" },
-      ],
-      defaultValue: "view",
-      onSelect: (action) =>
-        this.replace(prompt, () =>
-          action === "view"
-            ? this.showTaskDetail(taskId, description)
-            : this.showTaskResponse(taskId, description, action),
-        ),
-      onCancel: () => this.openTask(taskId),
-    });
-    this.show(prompt);
-  }
-
-  private showTaskResponse(taskId: string, description: string, action: "done" | "return"): void {
-    const prompt = new TextPrompt({
-      title: action === "done" ? "Your result (required)" : "Reason for returning (optional)",
-      collapseLongPastes: this.options.collapseLongPastes,
-      onSubmit: (value) => {
-        try {
-          const tasks = this.options.getUserTasks?.();
-          if (!tasks) throw new Error("User tasks are unavailable.");
-          if (action === "done") tasks.done(taskId, value);
-          else tasks.returnToAgent(taskId, value);
-          this.finish(prompt, () => {});
-        } catch (error) {
-          this.options.showError?.(error);
-        }
-      },
-      onCancel: () => this.replace(prompt, () => this.showTaskAction(taskId, description)),
-    });
-    this.show(prompt);
   }
 
   openModel(): boolean {
@@ -235,8 +151,7 @@ export class SlashCommandOptionsController {
   private showNeverAskConfirmation(): void {
     const prompt = new ChoicePrompt<"yes" | "no">({
       title: "Disable tool approvals?",
-      detail:
-        "Ordinary Agent tools will run without approval for this session. User task invitations still ask.",
+      detail: "Agent tools will run without approval for this session.",
       options: [
         { value: "no", label: "No, keep current mode" },
         { value: "yes", label: "Yes, never ask" },

@@ -105,9 +105,6 @@ export class ToolInvoker {
         onAbortRun?.();
         return finish(createCancelledToolResult(), { abortRun: true, cancelled: true });
       }
-      if (approval.type === "return") {
-        return finish(normalizeToolResult(approval.result));
-      }
 
       const scope = parentToolCallId === undefined ? {} : { parentToolCallId };
       await events.emit({

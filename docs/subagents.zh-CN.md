@@ -65,7 +65,7 @@ Parent runtime context 只投影活动和未观察终态 child 的身份、轮�
 <KANA_HOME>/sessions/<encoded-workspace>/.subagents/<parent-session-id>/<timestamp>_<child-id>.jsonl
 ```
 
-同一 child 的各轮都追加到同一份 journal。它复用 session turn record 格式，但 header 额外包含 parent ID、spawn tool-call ID 与完整 profile 快照。这些文件是用于调试、审计、accounting 与未来历史浏览的持久化日志；它们不是 runtime manager state、普通可恢复 session，也不会出现在 `/resume`。新的 Kana 进程绝不会把这些文件恢复进 `KanaSubagentManager`。Fork parent 不复制 child journal；删除 parent 会移除完整 child-journal 目录，并按工作区引用关系回收不再被其他存活会话引用的 artifact blob。Child 结束或 Kana 退出后，其 artifact 仍保留。
+同一 child 的各轮都追加到同一份 journal。它复用 session turn record 格式，但 header 额外包含 parent ID、spawn tool-call ID 与完整 profile 快照。这些文件是用于调试、审计、accounting 与只读恢复检查的持久化日志；它们不是 runtime manager state、普通可恢复 session，也不会出现在 `/resume`。新的 Kana 进程绝不会把这些文件恢复进 `KanaSubagentManager`，但 session recovery 会以只读方式检查它们，以区分在退出前已结束的 child（附带有限长度的最终输出预览）与结果未知的中断 child。Fork parent 不复制 child journal；删除 parent 会移除完整 child-journal 目录，并按工作区引用关系回收不再被其他存活会话引用的 artifact blob。Child 结束或 Kana 退出后，其 artifact 仍保留。
 
 主 Agent 运行期间也可使用 `/agents`。面板显示启动时 profile 快照，以及当前 hosted session instance 中活动和仍被保留的终态 record 及其最新轮次；方向键选择，`Enter` 打开当前进程内的最新进展快照，`K` 取消活动 child 但不确认其 completion，`R` 刷新选中 child 的预览。在详情中按 `Esc` 会返回列表并保留选中项；在列表中按 `Esc` 才关闭面板。启动时的无效 profile 诊断也会显示在面板中。退出 Kana 会丢弃这些 runtime state；以后恢复 parent session 时不会从 child journal 重新填充。
 

@@ -35,37 +35,13 @@ describe("tool approval", () => {
     );
   });
 
-  test("shows a task invitation with readable full-brightness content", () => {
-    const approval = new ToolApproval(
-      {
-        type: "tool_call",
-        id: "call_task",
-        name: "delegate_user_task",
-        args: { task: "Check whether the labels are readable.\u001b]0;owned\u0007" },
-      },
-      () => {},
-    );
-
-    const rendered = approval.render(80);
-    expect(rendered[0]).toBe(bold(color("Kana has a task for you", tuiTheme.accent)));
-    expect(rendered).toContain("Check whether the labels are readable.");
-    expect(rendered.join("\n")).not.toContain("owned");
-    expect(rendered.map(stripAnsi)).toContain("› Let Kana handle it");
-    expect(rendered.map(stripAnsi)).toContain("  Accept task");
-  });
-
-  test("shows and handles the session shortcut only for ordinary tool approvals", () => {
+  test("shows and handles the session shortcut for tool approvals", () => {
     let neverAskCount = 0;
     const onNeverAsk = () => {
       neverAskCount += 1;
     };
     const approval = new ToolApproval(
       { type: "tool_call", id: "call_1", name: "shell", args: { command: "bun test" } },
-      () => {},
-      { onNeverAsk },
-    );
-    const task = new ToolApproval(
-      { type: "tool_call", id: "task", name: "delegate_user_task", args: { task: "Review" } },
       () => {},
       { onNeverAsk },
     );
@@ -79,10 +55,8 @@ describe("tool approval", () => {
         color(" (Shift+Tab to skip approvals)", tuiTheme.command),
     );
     expect(rendered.map(stripAnsi)).toContain("› Allow once");
-    expect(task.render(80).map(stripAnsi).join("\n")).not.toContain("Shift+Tab");
 
     approval.handleInput("\x1b[Z");
-    task.handleInput("\x1b[Z");
     expect(neverAskCount).toBe(1);
   });
 

@@ -44,7 +44,6 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
     openKanaOAuthAuthorizationUrl(url, { getLogger: () => host.getLogger() });
   const host = createKanaConversationHost<TuiModelSelection>({
     launchMode: options.launchMode,
-    enableUserTasks: true,
     configOverrides: options.configOverrides,
     session,
     applyAgentConfiguration: applyTuiModelSelection,

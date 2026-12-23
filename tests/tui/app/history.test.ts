@@ -340,12 +340,13 @@ describe("tui history transcript", () => {
         message: assistant,
       },
       {
-        type: "todo_state",
+        type: "state",
         id: "todo-entry",
         parentId: "assistant-entry",
         timestamp: "2026-08-24T00:00:01.000Z",
+        key: "todo",
         toolCallId: "call-todo-history",
-        items: [
+        value: [
           { content: "Persist the accepted snapshot", status: "in_progress" },
           { content: "Replay it in the TUI", status: "completed" },
         ],
@@ -446,6 +447,30 @@ describe("tui history transcript", () => {
       "Previous agent run was interrupted; recorded history was recovered safely.",
     );
     expect(marker).toContain(`\x1b[38;2;${tuiTheme.textMuted.join(";")}m`);
+
+    const syncTranscript = new Transcript();
+    addHistoryTimelineToTranscript(
+      syncTranscript,
+      timelineFromMessages([
+        {
+          ...createMessageIdentity({ kind: "recovery" }),
+          role: "user",
+          content:
+            "[Session recovery]\nThis session resumed in a new Kana process. The following runtime items from the previous process are no longer active:\n- Background Job job_1",
+        },
+        {
+          ...createMessageIdentity({ kind: "recovery" }),
+          role: "user",
+          content:
+            "[Session fork]\nThis session forked from an earlier conversation. Process-local runtime items from the parent session were not inherited:\n- Background Job job_1",
+        },
+      ]),
+    );
+    expect(syncTranscript.render(100).map(stripAnsi)).toEqual([
+      "Session resumed; prior runtime state was synced.",
+      "",
+      "Forked session; prior background tasks from the parent session were not inherited.",
+    ]);
   });
 
   test("renders context compaction markers in timeline order", () => {

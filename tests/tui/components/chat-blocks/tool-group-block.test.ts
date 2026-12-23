@@ -167,7 +167,7 @@ describe("ToolGroupBlock", () => {
     expect(collectTranscriptToolBlocks(transcript)).toEqual([todo, cleared]);
   });
 
-  test("formats built-in job, subagent, task, and wake tools with semantic wording", () => {
+  test("formats built-in job, subagent, and wake tools with semantic wording", () => {
     const group = new ToolGroupBlock([
       completed("job_list", {}, []),
       completed("job_output", { jobId: "job-1" }, { status: "running", chunks: [] }),
@@ -186,14 +186,12 @@ describe("ToolGroupBlock", () => {
       completed("wait_subagent", { agentId: "ag-1" }, { status: "completed", output: "ok" }),
       completed("continue_subagent", { agentId: "ag-1", message: "Check tests" }, {}),
       completed("cancel_subagent", { agentId: "ag-1" }, { status: "cancelled" }),
-      completed("delegate_user_task", { task: "Verify visual layout" }, { taskId: "task-1" }),
     ]);
 
     expect(secondGroup.render(100).map(stripAnsi)).toEqual([
       "◆ Checked subagent ag-1 (completed)",
       "◆ Continued subagent ag-1 · Check tests",
       "◆ Stopped subagent ag-1",
-      "◆ Delegated task Verify visual layout",
     ]);
 
     const wakeAndMemoryGroup = new ToolGroupBlock([
@@ -436,20 +434,11 @@ describe("ToolGroupBlock", () => {
     ]);
   });
 
-  test("reflects declined delegate_user_task and missing cancel_wake outcomes in summaries", () => {
-    const declined = completed(
-      "delegate_user_task",
-      { task: "Do it" },
-      { status: "declined" },
-      false,
-    );
+  test("reflects missing cancel_wake outcomes in summaries", () => {
     const missing = completed("cancel_wake", { id: "missing" }, { cancelled: false }, false);
-    const group = new ToolGroupBlock([declined, missing]);
+    const group = new ToolGroupBlock([missing]);
 
-    expect(group.render(100).map(stripAnsi)).toEqual([
-      "◆ Task declined · Do it",
-      "◆ Wake not found · missing",
-    ]);
+    expect(group.render(100).map(stripAnsi)).toEqual(["◆ Wake not found · missing"]);
   });
 
   test("renders single-row done stats for run_code, shell outcomes, exploration, and queries", () => {

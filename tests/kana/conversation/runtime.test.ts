@@ -22,11 +22,12 @@ describe("ConversationRuntime", () => {
     async (live) => {
       const baseline: KanaSessionTimelineEntry[] = [
         {
-          type: "todo_state",
+          type: "state",
           id: "baseline",
           parentId: null,
           timestamp: "2026-10-07T00:00:00.000Z",
-          items: [{ content: "Baseline", status: "pending" }],
+          key: "todo",
+          value: [{ content: "Baseline", status: "pending" }],
         },
       ];
       const committed = structuredClone(baseline);

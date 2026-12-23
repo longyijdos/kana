@@ -47,7 +47,6 @@ import {
   createCancelSubagentTool,
   createCancelWakeTool,
   createContinueSubagentTool,
-  createDelegateUserTaskTool,
   createListWakesTool,
   createMcpTools,
   createRememberTool,
@@ -57,7 +56,6 @@ import {
   createUpdateGoalTool,
   createWaitSubagentTool,
 } from "./tools";
-import type { KanaUserTaskManager } from "./user-tasks";
 import type { WakeScheduler } from "./wake-scheduler";
 
 export { KANA_BUILT_IN_TOOL_NAMES } from "./config";
@@ -69,6 +67,7 @@ export type KanaAgentOptions = Pick<
   | "messages"
   | "onRunCommitted"
   | "onCompactionCommitted"
+  | "resolveLeadingMessages"
   | "journal"
   | "logger"
 > & {
@@ -89,7 +88,6 @@ export type KanaAgentOptions = Pick<
   onMemoryRecorded?: (entry: KanaMemoryEntry) => void;
   subagentProfile?: KanaSubagentProfile;
   subagents?: KanaSubagentClient;
-  userTasks?: KanaUserTaskManager;
   subagentProfiles?: readonly KanaSubagentProfile[];
   runSubagent?: (context: KanaSubagentRunContext) => Promise<KanaSubagentRunResult>;
   skills?: readonly KanaSkill[];
@@ -231,7 +229,6 @@ export function createKanaAgent(
         createTodoWriteTool({
           commit: options.commitTodoState,
         }),
-        ...(options.userTasks ? [createDelegateUserTaskTool(options.userTasks)] : []),
       ]),
     });
   }
@@ -318,9 +315,10 @@ export function createKanaAgent(
         resolveBackgroundJobState: backgroundJobs ? () => backgroundJobs.context() : undefined,
         toolSections,
         resolveTodoState: options.resolveTodoState,
-        resolveUserTaskState: options.userTasks
-          ? () => options.userTasks?.context() ?? []
-          : undefined,
+        resolveWakeState:
+          options.wakeScheduler && options.sessionId
+            ? () => options.wakeScheduler!.list(options.sessionId)
+            : undefined,
         resolveGoalState: resolveGoal,
         resolveSubagentState: hasSubagents ? () => subagents.context() : undefined,
         resolveSubagentProfiles: hasSubagents
@@ -355,6 +353,7 @@ export function createKanaAgent(
     beforeToolExecution: options.beforeToolExecution,
     inbox: options.inbox,
     messages: subagentProfile ? undefined : options.messages,
+    resolveLeadingMessages: subagentProfile ? undefined : options.resolveLeadingMessages,
     onRunCommitted: options.onRunCommitted,
     onCompactionCommitted: options.onCompactionCommitted,
     journal: options.journal,

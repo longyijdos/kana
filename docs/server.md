@@ -16,7 +16,7 @@ This frontend serves HTTP only. HTTPS, certificates, renewal, public ingress, an
 
 Startup creates a fresh session and initializes selected MCP servers before accepting requests. Non-ready MCP diagnostics are printed to stderr. Normal sessions persist using the same workspace-scoped storage as the TUI. Restart does not automatically resume an old session or interrupted execution. Wakes, queued input, Goals, Jobs, and pending approvals are not restored on restart. Client disconnect never cancels Agent execution or pending approval. `SIGINT` and `SIGTERM` stop ingress and close event streams, then settle the runtime and host in their usual order.
 
-Clean mode retains temporary session creation and core execution but removes durable resources and optional project capabilities. Fork, resume, and saved-session deletion return 400 in clean mode. This API does not register `delegate_user_task`, parse TUI slash commands, or provide model/Skill/MCP management endpoints.
+Clean mode retains temporary session creation and core execution but removes durable resources and optional project capabilities. Fork, resume, and saved-session deletion return 400 in clean mode. This API does not parse TUI slash commands or provide model/Skill/MCP management endpoints.
 
 ## HTTP contract
 

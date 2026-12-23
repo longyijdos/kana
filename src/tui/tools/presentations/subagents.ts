@@ -94,23 +94,4 @@ export const subagentPresentations: Readonly<Record<string, ToolPresentation>> =
       return sections;
     },
   },
-
-  delegate_user_task: {
-    detailTitle: "Delegate task",
-    wording: ["delegate task", "delegate a task?", "Delegated task", "delegating task"],
-    target: (toolCall) => getStringProperty(toolCall.args, "task"),
-    formatTitle: (toolCall, state, result) => {
-      if (state === "done" && getStringProperty(result, "status") === "declined") {
-        const target = getStringProperty(toolCall.args, "task");
-        return { activity: target ? "Task declined ·" : "Task declined", target };
-      }
-      return undefined;
-    },
-    detailSections: (args, { result }) => {
-      const sections: ToolDetailSection[] = [];
-      pushSection(sections, "Task", getStringProperty(args, "task"));
-      pushSection(sections, "Task ID", getStringProperty(result, "taskId"));
-      return sections;
-    },
-  },
 };

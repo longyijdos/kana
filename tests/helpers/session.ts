@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { ContextCheckpoint } from "@/agent";
 import type { Message } from "@/core";
+import { parseKanaTodoState } from "../../src/kana/conversation/session-state";
 import { listKanaSessions } from "../../src/kana/session";
 import {
   type KanaSessionMetadata,
@@ -49,7 +50,13 @@ export function readOwnedSession(
     timeline,
     messages: timeline.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
     todoState:
-      timeline.flatMap((entry) => (entry.type === "todo_state" ? [entry.items] : [])).at(-1) ?? [],
+      timeline
+        .flatMap((entry) => {
+          if (entry.type !== "state" || entry.key !== "todo") return [];
+          const items = parseKanaTodoState(entry.value);
+          return items === undefined ? [] : [items];
+        })
+        .at(-1) ?? [],
   };
 }
 

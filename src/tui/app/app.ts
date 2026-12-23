@@ -232,7 +232,6 @@ export class KanaTuiApp {
       tui: this.tui,
       getJobs: this.forActiveSession(this.options.conversation.getBackgroundJobs),
       getSubagents: this.forActiveSession(this.options.conversation.getSubagents),
-      getUserTasks: this.forActiveSession(this.options.conversation.getUserTasks),
     });
     this.backgroundActivity.bind();
     this.memoryActivity = new MemoryActivityController({

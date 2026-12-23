@@ -23,7 +23,7 @@ import { formatKanaSkillsForPrompt, KANA_SKILLS_SYSTEM_INSTRUCTIONS } from "./sk
 import type { KanaSkill } from "./skills/types";
 import type { KanaSubagentSummary } from "./subagents";
 import type { KanaTodoItem } from "./todo";
-import type { KanaUserTask } from "./user-tasks";
+import type { WakeEvent } from "./wake-scheduler";
 
 const DEFAULT_SYSTEM_PROMPT =
   "You are Kana, a concise, practical assistant working in the user's current environment.";
@@ -50,7 +50,7 @@ export type BuildKanaPromptAssemblyOptions = CollectKanaEnvironmentContextOption
   resolveBackgroundJobState?: () => readonly BackgroundJobSummary[];
   toolSections?: readonly PromptToolSection[];
   resolveTodoState?: () => readonly KanaTodoItem[];
-  resolveUserTaskState?: () => readonly KanaUserTask[];
+  resolveWakeState?: () => readonly WakeEvent[];
   resolveGoalState?: () => KanaGoalSnapshot | undefined;
   resolveSubagentState?: () => readonly KanaSubagentSummary[];
   resolveSubagentProfiles?: () => readonly KanaSubagentProfileContext[];
@@ -166,11 +166,11 @@ export function buildKanaPromptAssembly(
           },
         ]
       : []),
-    ...(options.resolveUserTaskState
+    ...(options.resolveWakeState
       ? [
           {
-            name: "user-tasks",
-            render: () => formatUserTaskContext(options.resolveUserTaskState?.() ?? []),
+            name: "wakes",
+            render: () => formatWakeContext(options.resolveWakeState?.() ?? []),
           },
         ]
       : []),
@@ -309,14 +309,20 @@ function formatKanaTodoRuntimeContext(items: readonly KanaTodoItem[]): PromptCon
   };
 }
 
-function formatUserTaskContext(tasks: readonly KanaUserTask[]): PromptContextState {
-  if (tasks.length === 0) {
-    return { status: "inactive", content: JSON.stringify({ tasks: [] }) };
+function formatWakeContext(wakes: readonly WakeEvent[]): PromptContextState {
+  const agentWakes = wakes.filter((wake) => wake.origin === "agent");
+  if (agentWakes.length === 0) {
+    return { status: "inactive", content: JSON.stringify({ wakes: [] }) };
   }
   return {
     status: "active",
     content: JSON.stringify({
-      tasks: tasks.map(({ id, task, status }) => ({ id, task, status })),
+      wakes: agentWakes.map((wake) => ({
+        id: wake.id,
+        dueAt: wake.dueAt.toISOString(),
+        ...(wake.everyMinutes === undefined ? {} : { everyMinutes: wake.everyMinutes }),
+        ...(wake.key === undefined ? {} : { key: wake.key }),
+      })),
     }),
   };
 }

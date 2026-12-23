@@ -7,6 +7,7 @@ import {
   type KanaTodoItem,
   loadKanaSession,
 } from "@/kana";
+import { resolveCommittedSessionStateToolResult } from "../../../src/kana/conversation/session-state";
 import { messageIdentityForTest } from "../../helpers/messages";
 import { appendSessionSnapshot } from "../../helpers/session";
 import { createSessionFixture } from "./session-fixture";
@@ -76,10 +77,10 @@ describe("Kana session journal", () => {
     expect(loaded.recoveredInterruptedTurn).toBeUndefined();
   });
 
-  test("persists accepted todo snapshots and reconstructs the latest whole-list replacement", () => {
+  test("persists generic state snapshots both in-turn and between turns", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
-    const session = createKanaSession({ cwd, env, id: "todo-state" });
+    const session = createKanaSession({ cwd, env, id: "generic-state" });
     const journal = createKanaSessionJournal(session);
 
     appendTodoTurn(journal, "turn-todo-1", "call-todo-1", [
@@ -89,24 +90,31 @@ describe("Kana session journal", () => {
     appendTodoTurn(journal, "turn-todo-2", "call-todo-2", [
       { content: "Implement replay", status: "completed" },
     ]);
+    journal.appendState("goal", { status: "active", objective: "Ship V8" });
 
     const replaced = loadKanaSession(session.id, { env, cwd });
-    expect(replaced.todoState).toEqual([{ content: "Implement replay", status: "completed" }]);
+    expect(replaced.state.get("todo")).toEqual([
+      { content: "Implement replay", status: "completed" },
+    ]);
+    expect(replaced.state.get("goal")).toEqual({ status: "active", objective: "Ship V8" });
     expect(
       replaced.timeline
-        .filter((entry) => entry.type === "todo_state")
-        .map((entry) => ({ toolCallId: entry.toolCallId, items: entry.items })),
+        .filter(
+          (entry): entry is Extract<typeof entry, { type: "state" }> =>
+            entry.type === "state" && entry.key === "todo",
+        )
+        .map((entry) => ({ toolCallId: entry.toolCallId, value: entry.value })),
     ).toEqual([
       {
         toolCallId: "call-todo-1",
-        items: [
+        value: [
           { content: "Inspect persistence", status: "completed" },
           { content: "Implement replay", status: "in_progress" },
         ],
       },
       {
         toolCallId: "call-todo-2",
-        items: [{ content: "Implement replay", status: "completed" }],
+        value: [{ content: "Implement replay", status: "completed" }],
       },
     ]);
     expect(
@@ -117,7 +125,7 @@ describe("Kana session journal", () => {
 
     appendTodoTurn(journal, "turn-todo-clear", "call-todo-clear", []);
     const cleared = loadKanaSession(session.id, { env, cwd });
-    expect(cleared.todoState).toEqual([]);
+    expect(cleared.state.get("todo")).toEqual([]);
     expect(cleared.messages.at(-1)).toMatchObject({
       role: "tool",
       toolCallId: "call-todo-clear",
@@ -126,10 +134,10 @@ describe("Kana session journal", () => {
     });
   });
 
-  test("retains nested todo state while recovering the unfinished outer script", () => {
+  test("retains nested tool-scoped state while recovering the unfinished outer call", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
-    const session = createKanaSession({ cwd, env, id: "interrupted-nested-todo" });
+    const session = createKanaSession({ cwd, env, id: "interrupted-nested-state" });
     const journal = createKanaSessionJournal(session);
     journal.startTurn("turn-code", [
       { ...messageIdentityForTest("user"), role: "user", content: "Track the work" },
@@ -140,17 +148,27 @@ describe("Kana session journal", () => {
       stopReason: "toolUse",
       content: [{ type: "tool_call", id: "outer", name: "run_code", args: { code: "" } }],
     });
-    journal.appendTodoState("turn-code", "inner-1", [{ content: "Draft", status: "pending" }], {
+    journal.appendState("todo", [{ content: "Draft", status: "pending" }], {
+      turnId: "turn-code",
+      toolCallId: "inner-1",
       parentToolCallId: "outer",
     });
     const items: KanaTodoItem[] = [{ content: "Resume safely", status: "in_progress" }];
-    journal.appendTodoState("turn-code", "inner-2", items, { parentToolCallId: "outer" });
+    journal.appendState("todo", items, {
+      turnId: "turn-code",
+      toolCallId: "inner-2",
+      parentToolCallId: "outer",
+    });
     expect(() =>
-      journal.appendTodoState("turn-code", "inner-2", [], { parentToolCallId: "outer" }),
+      journal.appendState("todo", [], {
+        turnId: "turn-code",
+        toolCallId: "inner-2",
+        parentToolCallId: "outer",
+      }),
     ).toThrow("already been persisted");
 
     const loaded = loadKanaSession(session.id, { env, cwd });
-    expect(loaded.todoState).toEqual(items);
+    expect(loaded.state.get("todo")).toEqual(items);
     expect(loaded.recoveredInterruptedTurn).toEqual({
       turnId: "turn-code",
       unknownToolCallCount: 1,
@@ -163,13 +181,13 @@ describe("Kana session journal", () => {
       isError: true,
       result: { status: "unknown" },
     });
-    expect(loadKanaSession(session.id, { env, cwd }).todoState).toEqual(items);
+    expect(loadKanaSession(session.id, { env, cwd }).state.get("todo")).toEqual(items);
   });
 
-  test("validates the outer run_code owner when writing and loading nested todo state", () => {
+  test("validates toolCallId and parentToolCallId references when writing and loading state", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
-    const session = createKanaSession({ cwd, env, id: "invalid-nested-todo-owner" });
+    const session = createKanaSession({ cwd, env, id: "invalid-nested-state-owner" });
     const journal = createKanaSessionJournal(session);
     journal.startTurn("turn-code", [
       { ...messageIdentityForTest("user"), role: "user", content: "Track the work" },
@@ -178,28 +196,29 @@ describe("Kana session journal", () => {
       ...messageIdentityForTest("assistant"),
       role: "assistant",
       stopReason: "toolUse",
-      content: [
-        { type: "tool_call", id: "outer", name: "run_code", args: { code: "" } },
-        { type: "tool_call", id: "ordinary", name: "read", args: {} },
-      ],
+      content: [{ type: "tool_call", id: "outer", name: "run_code", args: { code: "" } }],
     });
-    for (const parentToolCallId of ["missing", "ordinary"]) {
-      expect(() => journal.appendTodoState("turn-code", "inner", [], { parentToolCallId })).toThrow(
-        `unknown run_code call ${parentToolCallId}`,
-      );
-    }
-    journal.appendTodoState("turn-code", "inner", [], { parentToolCallId: "outer" });
+    expect(() =>
+      journal.appendState("todo", [], {
+        turnId: "turn-code",
+        toolCallId: "inner",
+        parentToolCallId: "missing",
+      }),
+    ).toThrow("unknown tool call missing");
+    journal.appendState("todo", [], {
+      turnId: "turn-code",
+      toolCallId: "inner",
+      parentToolCallId: "outer",
+    });
     const lines = readFileSync(session.path, "utf8").trim().split("\n");
     const entry = JSON.parse(lines.at(-1)!);
-    entry.parentToolCallId = "ordinary";
+    entry.parentToolCallId = "missing";
     lines[lines.length - 1] = JSON.stringify(entry);
     writeFileSync(session.path, `${lines.join("\n")}\n`);
-    expect(() => loadKanaSession(session.id, { env, cwd })).toThrow(
-      "unknown run_code call ordinary",
-    );
+    expect(() => loadKanaSession(session.id, { env, cwd })).toThrow("unknown tool call missing");
   });
 
-  test("recovers a durably accepted todo call without downgrading it to unknown", () => {
+  test("recovers a durably accepted todo call via resolveCommittedToolResult", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
     const session = createKanaSession({ cwd, env, id: "interrupted-todo" });
@@ -222,11 +241,20 @@ describe("Kana session journal", () => {
         },
       ],
     });
-    journal.appendTodoState("turn-interrupted-todo", "call-interrupted-todo", items);
+    journal.appendState("todo", items, {
+      turnId: "turn-interrupted-todo",
+      toolCallId: "call-interrupted-todo",
+    });
 
-    const loaded = loadKanaSession(session.id, { env, cwd });
+    const loaded = loadKanaSession(session.id, {
+      env,
+      cwd,
+      recoverInterruptedTurn: () => ({
+        resolveCommittedToolResult: resolveCommittedSessionStateToolResult,
+      }),
+    });
 
-    expect(loaded.todoState).toEqual(items);
+    expect(loaded.state.get("todo")).toEqual(items);
     expect(loaded.recoveredInterruptedTurn).toEqual({
       turnId: "turn-interrupted-todo",
       unknownToolCallCount: 0,
@@ -355,7 +383,7 @@ function appendTodoTurn(
     stopReason: "toolUse",
     content: [{ type: "tool_call", id: toolCallId, name: "todo_write", args: { items } }],
   });
-  journal.appendTodoState(turnId, toolCallId, items);
+  journal.appendState("todo", items, { turnId, toolCallId });
   journal.appendMessage(turnId, {
     ...messageIdentityForTest("tool"),
     role: "tool",

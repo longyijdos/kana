@@ -61,6 +61,7 @@ export {
   createKanaConversationHost,
   type KanaConversationHostSession,
   type KanaLaunchMode,
+  parseKanaTodoState,
 } from "./conversation";
 export { loadKanaEnvironment } from "./env";
 export type { KanaGoalSnapshot } from "./goal-controller";
@@ -156,7 +157,6 @@ export {
   type UpdateKanaOptions,
   updateKana,
 } from "./update";
-export { KanaUserTaskManager } from "./user-tasks";
 export {
   createWakeScheduler,
   type WakeEvent,

@@ -36,7 +36,7 @@ K3  memory、subagents                                                 复合领
 K2  mcp、model.ts、model-management.ts、session、skills               领域能力与持久化
 K1  accounting、artifacts、auth、config、env.ts、prompts、update      配置、凭据与独立存储
 K0  context.ts、file-lock.ts、frontmatter.ts、goal-controller.ts、    无内部 kana 依赖的叶子原语
-    path.ts、todo.ts、user-tasks.ts、wake-scheduler.ts
+    path.ts、todo.ts、wake-scheduler.ts
 ```
 
 共享 `KANA_HOME` 路径构造位于 K0 的 `path.ts`，以便所有更高层 domain 消费而不引入跨 domain 耦合。

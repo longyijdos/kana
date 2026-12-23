@@ -53,7 +53,7 @@ describe("Kana session repository", () => {
     >;
 
     expect(existsSync(session.path)).toBe(true);
-    expect(header).toMatchObject({ type: "session", version: 7, id: "session-1" });
+    expect(header).toMatchObject({ type: "session", version: 8, id: "session-1" });
     expect(header.model).toBeUndefined();
     expect(loaded.metadata).toEqual({
       ...session,

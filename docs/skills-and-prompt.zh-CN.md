@@ -59,7 +59,7 @@ enabled = ["release-check", "database-migrations"]
 Runtime-context 状态转换协议
 ```
 
-每次模型调用前，Agent 会解析 Kana 的动态 runtime-context source（`environment`、`skills`、`mcp`、`subagent-profiles`、`background-jobs`、`subagents`、`todo`、`user-tasks` 和 `goal`）。初始为空的 source 返回 `inactive`，在激活前不产生消息。稳定 system 前缀与工具声明表在会话内的状态变化期间均保持静态，以便 provider prompt cache 复用。动态状态转换见 [Agent 运行时](agent-runtime.zh-CN.md)，Goal 的 runtime 所有权见[对话运行时](conversation-runtime.zh-CN.md)，可执行能力规则见[工具与执行](tools.zh-CN.md)。
+每次模型调用前，Agent 会解析 Kana 的动态 runtime-context source（`environment`、`skills`、`mcp`、`subagent-profiles`、`background-jobs`、`subagents`、`todo`、`wakes` 和 `goal`）。初始为空的 source 返回 `inactive`，在激活前不产生消息。稳定 system 前缀与工具声明表在会话内的状态变化期间均保持静态，以便 provider prompt cache 复用。动态状态转换见 [Agent 运行时](agent-runtime.zh-CN.md)，Goal 的 runtime 所有权见[对话运行时](conversation-runtime.zh-CN.md)，可执行能力规则见[工具与执行](tools.zh-CN.md)。
 
 `--clean` 会完全绕过全局和项目 Skills 发现、`skills.toml` 激活读取、两级 memory 与两级 `AGENTS.md`。此时稳定 system 提示词包含默认助手指令和 runtime-context 协议，动态环境上下文仍然可用；Agent 不注册 `remember`、subagent 工具或 MCP 入口。TUI 的 `/skills` 和 `/memory` 也会报告在 Clean 模式下不可用。`.env`、provider/model 和其它运行配置仍按普通启动流程加载，但 `/model` 的选择只保留在当前临时进程中。
 

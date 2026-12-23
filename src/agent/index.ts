@@ -1,6 +1,7 @@
 export {
   Agent,
   type AgentConfig,
+  type AgentLeadingMessages,
   type AgentStableContext,
   type AgentState,
 } from "./agent";
