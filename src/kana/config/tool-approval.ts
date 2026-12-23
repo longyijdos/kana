@@ -110,8 +110,10 @@ export function addTrustedShellCommand(
 
 export function createKanaToolApprovalStore(
   env: NodeJS.ProcessEnv = process.env,
+  options: { persistent?: boolean } = {},
 ): KanaToolApprovalStore {
-  let snapshot = loadKanaToolApprovals(env);
+  const persistent = options.persistent ?? true;
+  let snapshot = persistent ? loadKanaToolApprovals(env) : DEFAULT_KANA_TOOL_APPROVALS;
 
   return {
     load: () => snapshot,
@@ -121,7 +123,9 @@ export function createKanaToolApprovalStore(
         return snapshot;
       }
 
-      addTrustedShellCommand(normalized, env);
+      if (persistent) {
+        addTrustedShellCommand(normalized, env);
+      }
       snapshot = {
         ...snapshot,
         shell: {

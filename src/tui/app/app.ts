@@ -143,7 +143,7 @@ export class KanaTuiApp {
     this.editor = new Editor({
       cleanMode,
       collapseLongPastes: options.ui.config.collapseLongPastes,
-      promptTemplates: options.ui.promptTemplates,
+      promptTemplates: cleanMode ? [] : options.ui.promptTemplates,
       skills: cleanMode ? [] : options.skills.load().skills,
       model: formatStatusModel(
         this.conversation.state.model.metadata,

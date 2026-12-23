@@ -164,7 +164,9 @@ export class KanaConversationHost<TConfiguration = never> {
       options.configOverrides,
     );
     this.configData = this.configStore.load();
-    this.toolApprovalStore = createKanaToolApprovalStore(this.env);
+    this.toolApprovalStore = createKanaToolApprovalStore(this.env, {
+      persistent: this.persistent,
+    });
     this.customProviderSnapshot = loadKanaCustomProviderSnapshot(this.env);
     this.customizations = this.persistent
       ? {

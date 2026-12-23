@@ -62,7 +62,7 @@ kana auth logout openai-codex
 
 `kana serve` 在 `127.0.0.1` 常驻一个 conversation runtime，要求 Bearer 鉴权，并暴露 session、输入、SSE 事件和远程审批。API 与部署边界见[实验性 HTTP 服务](server.zh-CN.md)。
 
-`--clean` 用于新建 TUI、`exec` 或 `serve` 会话；与 `resume` 或 `exec resume` 组合会在相应前端启动边界失败。它创建只存在于当前进程的临时 session：不创建 session journal、session logger 或 accounting 记录，也不会出现在恢复列表中。Clean 模式不读取全局或项目 `AGENTS.md`、global/project memory、全局或项目 Skills、用户 subagent 角色卡，以及 MCP 定义和启用状态；不会注册 `remember`、启动记忆合并或连接 MCP server。它继续加载 `<KANA_HOME>/.env` 和 `config.toml`，沿用当前 provider/model、Agent 运行参数、工具选择、OAuth 凭据、审批规则与通知。选中的核心文件/Shell 工具、`todo_write` 和 TUI 的进程内 `schedule_wake`、`list_wakes`、`cancel_wake`、`delegate_user_task` 会在对应工具入选时保持可用。Clean mode 不加载任何 subagent profile，因此 subagent 工具不会注册；clean-mode child 状态只保存在内存。`/todo` 会显示临时 session 的当前 todo 状态；TUI 中 `/skills`、`/mcp`、`/memory`、`/agents`、`/fork`、`/resume` 与 `/usage` 的 Session 范围不可用；`/model` 会校验并切换当前 Agent，但不写回 `config.toml`。Clean 模式不是文件/进程沙箱：内置工具、provider、审批或认证流程仍可能产生其本来的外部副作用。
+`--clean` 用于新建 TUI、`exec` 或 `serve` 会话；与 `resume` 或 `exec resume` 组合会在相应前端启动边界失败。它创建只存在于当前进程的临时 session：不创建 session journal、session logger 或 accounting 记录，也不会出现在恢复列表中。Clean 模式不读取全局或项目 `AGENTS.md`、global/project memory、全局或项目 Skills、用户 subagent 角色卡、用户 prompt template、`approvals.json`，以及 MCP 定义和启用状态；不会注册 `remember`、启动记忆合并或连接 MCP server。它继续加载 `<KANA_HOME>/.env` 和 `config.toml`，沿用当前 provider/model、Agent 运行参数、工具选择、OAuth 凭据、配置的审批模式与通知；工具审批从内置默认规则开始，信任精确 shell 命令只保存在当前进程内存中，不写回 `approvals.json`。选中的核心文件/Shell 工具、`todo_write` 和 TUI 的进程内 `schedule_wake`、`list_wakes`、`cancel_wake`、`delegate_user_task` 会在对应工具入选时保持可用。Clean mode 不加载任何 subagent profile，因此 subagent 工具不会注册；clean-mode child 状态只保存在内存。`/todo` 会显示临时 session 的当前 todo 状态；TUI 中 `/skills`、`/mcp`、`/memory`、`/agents`、`/fork`、`/resume` 与 `/usage` 的 Session 范围不可用；`/model` 会校验并切换当前 Agent，但不写回 `config.toml`。Clean 模式不是文件/进程沙箱：内置工具、provider、审批或认证流程仍可能产生其本来的外部副作用。
 
 `kana install` 是幂等初始化：它不会为了表达内置默认值而创建 `config.toml`，缺少该文件时 Kana 直接使用默认配置；对 `mcp.json`、`mcp-enabled.json`、`approvals.json` 和 `skills/skills.toml` 也只创建缺失文件，不覆盖已有内容。`config.example.toml`、`providers/custom.example.toml`、`agents/profile.md.example` 和 `prompts/template.md.example` 是 Kana 管理的生成参考；install 会创建其父目录、与当前 schema 比较，并且只在文件缺失或内容落后时创建或刷新。运行时忽略这些 example。需要覆盖默认值时，只把相应字段复制到 `config.toml`；编辑 Custom 配置前把对应 example 复制为 `providers/<name>.toml`；使用 subagent template 前把它复制或重命名为 `agents/<profile-name>.md`；使用 prompt template 前则复制为 `prompts/<template-name>.md`。install 不会覆盖真正的用户 profile 或 prompt template、安装 Skills 仓库或创建 `~/.kana/AGENTS.md`。
 
@@ -461,7 +461,7 @@ DEEPSEEK_API_KEY=sk-...
 
 `shell` 与 `job_start` 共用这些规则。`exactCommands` 是去掉首尾空白后的完整 shell 命令列表。TUI 中选择“Always allow this command”会把该命令追加到这里。`readOnlyCommands` 只能包含没有空白和 `/` 的可执行文件名；只有简单单命令的首个单词在此列表中时才被自动信任。含有 `;`、`|`、重定向、命令替换、反引号、反斜杠或换行的 shell 命令不会被当作只读。
 
-Host 在启动时只加载一次审批规则，因此直接编辑要到下次启动才生效。TUI 信任精确命令时，只会把该命令加入 Host 快照；持久化则单独锁定 `approvals.json`、重读最新规则，在不改变两个已有列表的前提下追加命令并原子替换文件。只存在于最新磁盘版本中的规则不会进入当前进程。
+Host 在启动时只加载一次审批规则，因此直接编辑要到下次启动才生效。普通会话中 TUI 或 HTTP 服务信任精确命令时，只会把该命令加入 Host 快照；持久化则单独锁定 `approvals.json`、重读最新规则，在不改变两个已有列表的前提下追加命令并原子替换文件。只存在于最新磁盘版本中的规则不会进入当前进程。Clean 模式会忽略 `approvals.json`，从上述默认规则开始，且信任的命令只保存在内存中。
 
 审批模式的效果：
 

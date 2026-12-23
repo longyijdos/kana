@@ -400,6 +400,32 @@ describe("Kana tool approval", () => {
     });
   });
 
+  test("keeps non-persistent approval stores isolated from approvals.json", () => {
+    const env = createTempEnv();
+    const { approvalsPath } = getKanaConfigPaths(env);
+    mkdirSync(path.dirname(approvalsPath), { recursive: true });
+    writeFileSync(approvalsPath, "not valid json");
+
+    const store = createKanaToolApprovalStore(env, { persistent: false });
+
+    expect(store.load()).toEqual(DEFAULT_KANA_TOOL_APPROVALS);
+    expect(store.addTrustedShellCommand(" git status ")).toEqual({
+      version: 3,
+      shell: {
+        exactCommands: ["git status"],
+        readOnlyCommands: DEFAULT_KANA_TOOL_APPROVALS.shell.readOnlyCommands,
+      },
+    });
+    expect(store.addTrustedShellCommand("git status")).toEqual({
+      version: 3,
+      shell: {
+        exactCommands: ["git status"],
+        readOnlyCommands: DEFAULT_KANA_TOOL_APPROVALS.shell.readOnlyCommands,
+      },
+    });
+    expect(readFileSync(approvalsPath, "utf8")).toBe("not valid json");
+  });
+
   test("rejects read-only shell command entries with arguments or paths", () => {
     const env = createTempEnv();
 

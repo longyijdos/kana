@@ -18,6 +18,7 @@ import {
   createKanaConversationHost,
   createKanaSession,
   createKanaSessionJournal,
+  DEFAULT_KANA_TOOL_APPROVALS,
   getKanaConfigPaths,
   type KanaModelProvider,
   KanaSessionInUseError,
@@ -1079,6 +1080,13 @@ describe("Kana conversation host", () => {
     runtime.setBeforeToolExecution(() => ({ type: "continue" }));
 
     runtime.reconfigure("deepseek-v4-pro");
+    expect(host.addTrustedShellCommand("git status")).toEqual({
+      version: 3,
+      shell: {
+        exactCommands: ["git status"],
+        readOnlyCommands: DEFAULT_KANA_TOOL_APPROVALS.shell.readOnlyCommands,
+      },
+    });
     await runtime.submit({
       ...messageIdentityForTest("user"),
       role: "user",
@@ -1110,6 +1118,7 @@ describe("Kana conversation host", () => {
   test("keeps customizations disabled across the clean host lifecycle", async () => {
     const env = createTempEnv();
     writeFileSync(path.join(env.KANA_HOME ?? "", "mcp.json"), "invalid MCP config");
+    writeFileSync(path.join(env.KANA_HOME ?? "", "approvals.json"), "invalid approvals");
     let mcpStartCount = 0;
     const seenOptions: Array<{ mcp: boolean; memory: boolean | undefined }> = [];
     const host = createKanaConversationHost({
@@ -1144,6 +1153,11 @@ describe("Kana conversation host", () => {
     expect(mcpStartCount).toBe(0);
     expect(mcpSnapshot).toEqual({ diagnostics: [], selectedServerIds: [] });
     expect(host.loadMcpServers()).toEqual([]);
+    expect(host.toolApprovals).toEqual(DEFAULT_KANA_TOOL_APPROVALS);
+    expect(host.addTrustedShellCommand("git status").shell.exactCommands).toEqual(["git status"]);
+    expect(readFileSync(path.join(env.KANA_HOME ?? "", "approvals.json"), "utf8")).toBe(
+      "invalid approvals",
+    );
     expect(() => host.loadMemory("global")).toThrow("Memory is unavailable in clean mode.");
     await expect(
       host.compactMemory("project", undefined, new AbortController().signal),

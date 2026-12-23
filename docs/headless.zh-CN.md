@@ -40,7 +40,7 @@ kana exec resume <session-id> --timeout 30m 继续任务
 
 Conversation runtime 关闭后，共享 Host 清理会先等待自动记忆任务结束，再关闭 MCP；准确资源顺序见[对话运行时](conversation-runtime.zh-CN.md)。此时 `remember` 条目已经写入 daily 暂存，因此取消会保留该条目，也不会提交未完成的长期记忆 transaction。
 
-`--clean` 创建随本次进程结束即丢弃的临时 session。它仍加载 `config.toml`、`<KANA_HOME>/.env`、provider/model、OAuth 与审批规则，但不读取全局或项目 `AGENTS.md`、记忆、Skills 与 MCP 配置，不连接 MCP server，也不创建 session journal、session log 或 accounting 记录。`exec resume` 与 `--clean` 组合会在启动时以退出码 `1` 失败；JSON 模式会输出相应的 startup `error` 事件。纯净模式不是 sandbox 或隐私边界，内置工具和 provider 仍可能产生外部副作用。
+`--clean` 创建随本次进程结束即丢弃的临时 session。它仍加载 `config.toml`、`<KANA_HOME>/.env`、provider/model、OAuth 与配置的审批模式，并使用内置默认审批规则而不读取 `approvals.json`；不读取全局或项目 `AGENTS.md`、记忆、Skills 与 MCP 配置，不连接 MCP server，也不创建 session journal、session log 或 accounting 记录。`exec resume` 与 `--clean` 组合会在启动时以退出码 `1` 失败；JSON 模式会输出相应的 startup `error` 事件。纯净模式不是 sandbox 或隐私边界，内置工具和 provider 仍可能产生外部副作用。
 
 无头模式省略 wake 工具（`schedule_wake`、`list_wakes`、`cancel_wake`）和 `delegate_user_task`。前者依赖退出后无法兑现的进程内定时器；后者需要用户在 TUI 接受并随后完成任务。`--allow-all-tools` 不会启用这两种省略的能力。其它内置工具继续使用相同的并发策略、deadline 和结果语义。普通模式会在执行开始前加载 MCP；server 失败会产生 warning，成功连接的 server 仍然可用。纯净模式完全跳过这一步。无头模式不会打开浏览器完成 MCP OAuth，因此需要交互授权的 server 应预先在 TUI 中授权。
 

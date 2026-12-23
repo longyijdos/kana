@@ -74,7 +74,9 @@ export async function startTui(options: StartTuiOptions = {}): Promise<void> {
     logger: host.getLogger(),
     close: () => host.close(),
   });
-  const promptTemplateResult = loadKanaPromptTemplates();
+  const promptTemplateResult = cleanMode
+    ? { templates: [], diagnostics: [] }
+    : loadKanaPromptTemplates();
   for (const diagnostic of promptTemplateResult.diagnostics) {
     host.getLogger().warn("tui.prompt_template_load_failed", {
       code: diagnostic.code,

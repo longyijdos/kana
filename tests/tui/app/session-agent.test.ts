@@ -147,6 +147,18 @@ describe("session-scoped agents", () => {
     const app = new KanaTuiApp(() => createAgentStub(), createTerminal(), {
       ...appOptions,
       launch: { mode: "clean" },
+      ui: {
+        ...appOptions.ui,
+        promptTemplates: [
+          {
+            name: "review",
+            description: "Review recent changes",
+            body: "Review the diff.",
+            arguments: [],
+            sourcePath: "/tmp/review.md",
+          },
+        ],
+      },
       conversation: {
         ...appOptions.conversation,
         forkSession: () => {
@@ -162,6 +174,7 @@ describe("session-scoped agents", () => {
       },
     });
     const internal = app as unknown as {
+      editor: { setText(text: string): void; render(width: number): string[] };
       handleCommand(command: {
         name: "skills" | "mcp" | "memory" | "agents" | "fork" | "resume";
         arguments: string;
@@ -173,6 +186,12 @@ describe("session-scoped agents", () => {
 
     app.start();
     const renderLayout = () => stripAnsi(internal.layout.render(120).join("\n"));
+
+    internal.editor.setText(":rev");
+    expect(stripAnsi(internal.editor.render(120).join("\n"))).not.toContain(
+      "Review recent changes",
+    );
+    internal.editor.setText("");
 
     internal.handleCommand({ name: "skills", arguments: "", raw: "/skills" });
     expect(renderLayout()).toContain("Skills are unavailable in clean mode.");
