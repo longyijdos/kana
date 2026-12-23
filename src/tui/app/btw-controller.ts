@@ -137,7 +137,7 @@ export class BtwController {
     };
     try {
       const prefix = await prepareBtwPrefix(snapshot, prompt, slot.abortController.signal);
-      await runPrefixedTextTurn({
+      const result = await runPrefixedTextTurn({
         model: snapshot.model,
         prefix,
         prompt,
@@ -166,6 +166,16 @@ export class BtwController {
           requestRender();
         },
       });
+      const stopReason = result.message.stopReason;
+      if (stopReason === "length") {
+        outcome = "Truncated";
+      } else if (stopReason !== "stop") {
+        throw new Error(
+          stopReason === "toolUse"
+            ? "BTW request attempted to use tools despite tools being disabled."
+            : `BTW request did not complete successfully (stop reason: ${stopReason ?? "unknown"}).`,
+        );
+      }
     } catch (error) {
       if (slot.abortController.signal.aborted) {
         outcome = "Cancelled";

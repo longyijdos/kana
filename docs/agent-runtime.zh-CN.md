@@ -124,7 +124,7 @@ maxSummaryTokens = min(Agent 输出上限, promptBudget × 10%, targetTokens × 
 
 Runtime-context 消息永不进入摘要策略输入。在 checkpoint 边界，每个 source 的最后状态只有仍 active 时才紧接摘要重新投影；边界后的全部转换保持原顺序。Tool-result policy context 仍是普通的可摘要对话上下文，除非其 provenance 合同另有定义。
 
-注入的 `CompactPolicy` 生成实际摘要。Kana 默认模型策略会优先通过共用的同前缀纯文本回合（`runPrefixedTextTurn`）复用主 Agent 精确的已投影前缀（`system`、`tools`、`webSearch`、`imageInput`、`parallelToolCalls` 以及包含 runtime-context 消息在内的被覆盖消息），仅在末尾追加摘要指令 user 消息。该回合不执行任何工具；若模型误发 `toolUse`，则在同前缀后追加错误工具结果重试一次，同时保持前缀缓存命中。仅当该前缀放不下、触发 `ContextWindowExceededError` 或重试后仍返回 `toolUse` 时，才回退到独立的无工具 `generate()` JSON 请求（输入上一份累计摘要与本次新覆盖的非 runtime 消息，省略 assistant thinking、assistant usage 和结构化 host result，保留模型可见工具内容、错误与符合条件的视觉观察）。两条路径都使用剩余输出上限，让推理模型保持 completion 容量；可见摘要必须以 `stop` 结束并进入摘要预算，否则继续使用此前 checkpoint。
+注入的 `CompactPolicy` 生成实际摘要。Kana 默认模型策略会优先通过共用的同前缀纯文本回合（`runPrefixedTextTurn`）复用主 Agent 精确的已投影前缀（`system`、`tools`、`webSearch`、`imageInput`、`parallelToolCalls` 以及包含 runtime-context 消息在内的被覆盖消息），通过 `toolChoice: "none"` 在保留工具与托管搜索声明以维持前缀缓存的同时禁止调用工具，并仅在末尾追加摘要指令 user 消息。该回合不执行任何工具；若某 provider 仍误发 `toolUse`，则在同前缀后追加错误工具结果重试一次，同时保持前缀缓存命中。当该前缀加上压缩指令后剩余空间不足以容纳摘要预算，或前缀请求触发 `ContextWindowExceededError`、`length` 或重试后仍返回 `toolUse` 时，回退到独立的无工具 `generate()` JSON 请求（输入上一份累计摘要与本次新覆盖的非 runtime 消息，省略 assistant thinking、assistant usage 和结构化 host result，保留模型可见工具内容、错误与符合条件的视觉观察）。两条路径都使用剩余输出上限，让推理模型保持 completion 容量；可见摘要必须以 `stop` 结束并进入摘要预算，否则继续使用此前 checkpoint。
 
 图片观察遵循当前有效的模型与 Agent 图片策略。支持图片的请求会收到结构化图片和元数据，让摘要把视觉事实保留为文本；图片输入不受支持或被关闭时只接收 omission metadata，不带 base64，但压缩仍可完成。
 

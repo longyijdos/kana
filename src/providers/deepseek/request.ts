@@ -34,6 +34,6 @@ export function buildDeepSeekRequest(
     ...(config.reasoningEffort === undefined
       ? {}
       : { reasoning: { effort: config.reasoningEffort } }),
-    ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
+    ...(tools.length > 0 ? { tools, tool_choice: context.toolChoice ?? "auto" } : {}),
   };
 }

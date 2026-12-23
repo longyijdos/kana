@@ -1340,6 +1340,7 @@ describe("model compaction policy", () => {
     expect(observedContexts).toHaveLength(2);
     expect(observedContexts[0]?.system).toBe("Main system prompt");
     expect(observedContexts[0]?.tools).toEqual(tools);
+    expect(observedContexts[0]?.toolChoice).toBe("none");
     expect(observedContexts[0]?.webSearch).toBe(true);
     expect(observedContexts[0]?.parallelToolCalls).toBe(true);
     expect(observedContexts[0]?.imageInput).toBe(true);
@@ -1349,6 +1350,7 @@ describe("model compaction policy", () => {
       role: "user",
       provenance: { kind: "compaction_request" },
     });
+    expect(observedContexts[1]?.toolChoice).toBe("none");
     expect(observedContexts[1]?.messages.slice(0, 3)).toEqual([
       ...(observedContexts[0]?.messages ?? []),
     ]);
@@ -1402,6 +1404,103 @@ describe("model compaction policy", () => {
     expect(observedContexts[1]?.tools).toBeUndefined();
     expect(observedContexts[1]?.messages).toHaveLength(1);
     expect(result.summary).toBe("Fallback summary.");
+  });
+
+  test("skips prefixed compaction when remaining budget cannot fit the compaction prompt and summary", async () => {
+    const observedContexts: ModelContext[] = [];
+    const model = new TestModel((stream, context) => {
+      observedContexts.push({ ...context, messages: [...context.messages] });
+      emitTextMessage(stream, "Standalone summary.");
+    }, MODEL_METADATA);
+    const messages: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Old question" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Old answer" }],
+      },
+    ];
+    const policy = createModelCompactPolicy(model);
+
+    // Remaining budget exceeds maxSummaryTokens alone, but after subtracting
+    // the appended compaction instruction prompt it leaves less than 200 tokens.
+    const result = await policy({
+      messages,
+      prefix: {
+        system: "Main system prompt",
+        messages,
+        maxOutputTokens: 250,
+      },
+      prefixRemainingBudget: 250,
+      maxSummaryTokens: 200,
+      maxOutputTokens: 500,
+    });
+
+    expect(observedContexts).toHaveLength(1);
+    expect(observedContexts[0]?.system).toContain("You compress earlier conversation history");
+    expect(observedContexts[0]?.tools).toBeUndefined();
+    expect(observedContexts[0]?.maxOutputTokens).toBe(500);
+    expect(result.summary).toBe("Standalone summary.");
+  });
+
+  test("falls back to standalone JSON compaction when prefixed compaction stops for length", async () => {
+    const observedContexts: ModelContext[] = [];
+    const model = new TestModel((stream, context, attempt) => {
+      observedContexts.push({ ...context, messages: [...context.messages] });
+      if (attempt === 1) {
+        const truncated: AssistantMessage = {
+          ...messageIdentityForTest("assistant"),
+          role: "assistant",
+          stopReason: "length",
+          usage: { promptTokens: 400, completionTokens: 200, totalTokens: 600 },
+          content: [{ type: "text", text: "Truncated summary" }],
+        };
+        stream.push({ type: "start", snapshot: truncated });
+        stream.end({
+          type: "done",
+          reason: "length",
+          message: truncated,
+          usage: truncated.usage,
+        });
+        return;
+      }
+      emitTextMessage(stream, "Standalone fallback summary.", {
+        usage: { promptTokens: 150, completionTokens: 40, totalTokens: 190 },
+      });
+    }, MODEL_METADATA);
+    const messages: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Old question" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Old answer" }],
+      },
+    ];
+    const policy = createModelCompactPolicy(model);
+
+    const result = await policy({
+      messages,
+      prefix: {
+        system: "Main system prompt",
+        messages,
+        maxOutputTokens: 400,
+      },
+      prefixRemainingBudget: 600,
+      maxSummaryTokens: 200,
+      maxOutputTokens: 500,
+    });
+
+    expect(observedContexts).toHaveLength(2);
+    expect(observedContexts[0]?.system).toBe("Main system prompt");
+    expect(observedContexts[0]?.toolChoice).toBe("none");
+    expect(observedContexts[0]?.maxOutputTokens).toBeLessThan(500);
+    expect(observedContexts[1]?.system).toContain("You compress earlier conversation history");
+    expect(result).toEqual({
+      summary: "Standalone fallback summary.",
+      usage: { promptTokens: 550, completionTokens: 240, totalTokens: 790 },
+    });
   });
 });
 

@@ -51,6 +51,7 @@ export async function runPrefixedTextTurn(
     options.signal?.throwIfAborted();
     const response = options.model.stream({
       ...options.prefix,
+      toolChoice: "none",
       messages,
       signal: options.signal,
     });

@@ -7,6 +7,7 @@ export type ModelContext = {
   readonly system?: string;
   readonly messages: readonly Message[];
   readonly tools?: readonly ToolSpec[];
+  readonly toolChoice?: "auto" | "none";
   readonly webSearch?: boolean;
   readonly imageInput?: boolean;
   readonly parallelToolCalls?: boolean;

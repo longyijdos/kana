@@ -10,7 +10,8 @@ import {
   type UserImage,
 } from "@/core";
 import type { CompactPolicy, CompactPolicyInput } from "./context-manager";
-import { runPrefixedTextTurn } from "./prefixed-text-turn";
+import { type PrefixedTextTurnPrefix, runPrefixedTextTurn } from "./prefixed-text-turn";
+import { estimateMessageTokens } from "./token-estimate";
 
 const COMPACTION_SYSTEM_PROMPT = [
   "You compress earlier conversation history for another language model.",
@@ -31,12 +32,14 @@ export function createModelCompactPolicy(
 ): CompactPolicy {
   return async (input) => {
     let priorUsage: ModelUsage | undefined;
-    if (input.prefix && input.prefix.messages.length > 0) {
+    const prompt = createPrefixedCompactionPrompt(input.maxSummaryTokens);
+    const prefixedContext = resolvePrefixedCompactionContext(input, prompt);
+    if (prefixedContext) {
       try {
         const prefixed = await runPrefixedTextTurn({
           model,
-          prefix: input.prefix,
-          prompt: createPrefixedCompactionPrompt(input.maxSummaryTokens),
+          prefix: prefixedContext,
+          prompt,
           signal: input.signal,
         });
         if (prefixed.message.stopReason === "stop") {
@@ -45,7 +48,7 @@ export function createModelCompactPolicy(
             usage: prefixed.usage,
           };
         }
-        if (prefixed.message.stopReason !== "toolUse") {
+        if (prefixed.message.stopReason !== "toolUse" && prefixed.message.stopReason !== "length") {
           throw new Error(
             `Compact model did not complete successfully (stop reason: ${prefixed.message.stopReason ?? "unknown"}).`,
           );
@@ -69,6 +72,36 @@ export function createModelCompactPolicy(
       summary: standalone.summary,
       usage: combineUsage(priorUsage, standalone.usage),
     };
+  };
+}
+
+function resolvePrefixedCompactionContext(
+  input: CompactPolicyInput,
+  prompt: ReturnType<typeof createPrefixedCompactionPrompt>,
+): PrefixedTextTurnPrefix | undefined {
+  if (!input.prefix || input.prefix.messages.length === 0) {
+    return undefined;
+  }
+
+  const requiredOutputTokens = Math.min(input.maxOutputTokens, input.maxSummaryTokens);
+  if (input.prefixRemainingBudget !== undefined) {
+    const availableOutputTokens = input.prefixRemainingBudget - estimateMessageTokens(prompt);
+    if (availableOutputTokens < requiredOutputTokens) {
+      return undefined;
+    }
+    return {
+      ...input.prefix,
+      maxOutputTokens: Math.min(input.maxOutputTokens, availableOutputTokens),
+    };
+  }
+
+  const maxOutputTokens = input.prefix.maxOutputTokens ?? input.maxOutputTokens;
+  if (maxOutputTokens < requiredOutputTokens) {
+    return undefined;
+  }
+  return {
+    ...input.prefix,
+    maxOutputTokens,
   };
 }
 

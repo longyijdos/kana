@@ -38,7 +38,7 @@ export function buildOpenAICodexRequest(
     input,
     include: ["reasoning.encrypted_content"],
     tools,
-    tool_choice: "auto",
+    tool_choice: context.toolChoice ?? "auto",
     parallel_tool_calls: context.parallelToolCalls === true,
     ...(config.sessionId === undefined ? {} : { prompt_cache_key: config.sessionId }),
     ...(config.reasoningEffort === undefined

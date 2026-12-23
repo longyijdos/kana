@@ -39,7 +39,7 @@ export function buildOpenAICompatibleRequest(
   }
   if (context.tools?.length) {
     request.tools = context.tools.map(toTool);
-    request.tool_choice = "auto";
+    request.tool_choice = context.toolChoice ?? "auto";
     if (context.parallelToolCalls !== undefined) {
       request.parallel_tool_calls = context.parallelToolCalls;
     }

@@ -56,6 +56,9 @@ export type CompactPolicyInput = {
   // Exact projected model request prefix covering the messages to compact,
   // enabling cache-preserving summarization before falling back to JSON.
   prefix?: PrefixedTextTurnPrefix;
+  // Remaining token capacity after the projected prefix before hitting the
+  // prompt budget, shared by the appended compaction instruction and summary.
+  prefixRemainingBudget?: number;
   maxSummaryTokens: number;
   maxOutputTokens: number;
   signal?: AbortSignal;
@@ -353,16 +356,18 @@ export class ContextManager {
 
     const previousCheckpoint = this.checkpointData;
     const previousMeasurement = this.usageMeasurement;
-    const { signal: _prefixSignal, ...rawPrefix } = this.createModelContext({
+    const prefixSource: ModelContext = {
       ...context,
       messages: context.messages.slice(0, coveredMessageCount),
-    });
-    const remainingPrefixBudget = this.promptBudget - estimateContextTokens(rawPrefix);
+    };
+    const { signal: _prefixSignal, ...rawPrefix } = this.createModelContext(prefixSource);
+    const prefixRemainingBudget =
+      this.promptBudget - this.estimateNextPrompt(prefixSource, rawPrefix);
     const prefix: PrefixedTextTurnPrefix | undefined =
-      remainingPrefixBudget > 0
+      prefixRemainingBudget >= this.maxSummaryTokens
         ? {
             ...rawPrefix,
-            maxOutputTokens: Math.min(this.maxOutputTokens, remainingPrefixBudget),
+            maxOutputTokens: Math.min(this.maxOutputTokens, prefixRemainingBudget),
           }
         : undefined;
     try {
@@ -373,7 +378,7 @@ export class ContextManager {
         messages: compactedMessages
           .filter((message) => !isRuntimeContextMessage(message))
           .map(messageForCompaction),
-        ...(prefix ? { prefix } : {}),
+        ...(prefix ? { prefix, prefixRemainingBudget } : {}),
         maxSummaryTokens: this.maxSummaryTokens,
         maxOutputTokens: this.maxOutputTokens,
         signal: options.signal,

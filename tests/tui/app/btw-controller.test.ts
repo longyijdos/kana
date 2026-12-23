@@ -53,6 +53,7 @@ describe("BTW controller", () => {
     expect(main.estimateContextTokens()).toBeGreaterThan(16_000 * 0.8);
     expect(context.system).toBe("Main instructions");
     expect(context.tools).toEqual([probeTool]);
+    expect(context.toolChoice).toBe("none");
     expect(context.webSearch).toBe(true);
     expect(context.parallelToolCalls).toBe(true);
     expect(context.imageInput).toBe(true);
@@ -74,6 +75,7 @@ describe("BTW controller", () => {
     );
     await waitFor(() => model.requests.length === 2);
     expect(toolExecuted).toBe(0);
+    expect(model.requests[1]!.context.toolChoice).toBe("none");
     expect(model.requests[1]!.context.messages.at(-1)).toMatchObject({
       role: "tool",
       toolCallId: "call-1",
@@ -161,6 +163,42 @@ describe("BTW controller", () => {
     expect(model.requests[1]!.context.signal?.aborted).toBe(true);
     harness.controller.handle("");
     expect(harness.errors[0]).toContain("no previous BTW question");
+  });
+
+  test("reports failure instead of Done when consecutive toolUse responses exhaust retries", async () => {
+    const model = new ControlledModel();
+    const harness = createHarness(new Agent({ model }));
+    harness.controller.handle("Persistent tool question");
+    await waitFor(() => model.requests.length === 1);
+    model.requests[0]!.complete(
+      [{ type: "tool_call", id: "call-1", name: "read", args: {} }],
+      "toolUse",
+    );
+    await waitFor(() => model.requests.length === 2);
+    model.requests[1]!.complete(
+      [{ type: "tool_call", id: "call-2", name: "read", args: {} }],
+      "toolUse",
+    );
+    await waitFor(
+      () =>
+        harness.render().includes("Failed") && harness.render().includes("attempted to use tools"),
+    );
+    expect(harness.render()).not.toContain("Done");
+    await harness.controller.dispose();
+  });
+
+  test("marks output as Truncated when the model stops for length", async () => {
+    const model = new ControlledModel();
+    const harness = createHarness(new Agent({ model }));
+    harness.controller.handle("Long answer");
+    await waitFor(() => model.requests.length === 1);
+    model.requests[0]!.update("Partial answer");
+    model.requests[0]!.complete("Partial answer", "length");
+    await waitFor(
+      () => harness.render().includes("Truncated") && harness.render().includes("Partial answer"),
+    );
+    expect(harness.render()).not.toContain("Done");
+    await harness.controller.dispose();
   });
 });
 
