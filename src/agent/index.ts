@@ -20,6 +20,7 @@ export {
 } from "./inbox";
 export type { AgentJournal } from "./journal";
 export { createModelCompactPolicy } from "./model-compact-policy";
+export { type PrefixedTextTurnPrefix, runPrefixedTextTurn } from "./prefixed-text-turn";
 export {
   createPromptAssembly,
   PromptAssembly,

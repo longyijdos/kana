@@ -47,7 +47,7 @@ export type AgentLoopConfig = {
   logger?: Logger;
   onMessageCommitted?: (message: Message) => Promise<void> | void;
   onCompactionCommitted?: (compaction: ContextCheckpoint) => Promise<void> | void;
-  onStableContext?: (context: Pick<AgentContext, "system" | "messages">) => void;
+  onStableContext?: (context: Pick<AgentContext, "system" | "messages" | "tools">) => void;
   consumeTurnInputs?: () => Promise<UserMessage[]>;
   assemblePrompt?: () => Promise<AssembledPrompt>;
 };
@@ -253,6 +253,7 @@ function publishStableContext(context: AgentContext, config: AgentLoopConfig): v
   config.onStableContext?.({
     system: context.system,
     messages: [...context.messages],
+    tools: context.tools ?? [],
   });
 }
 
@@ -320,6 +321,9 @@ async function requestAssistantTurn(
     system: context.system,
     messages: [...context.messages],
     tools: context.tools,
+    webSearch: settings.webSearch,
+    imageInput: settings.imageInput,
+    parallelToolCalls: settings.parallelToolCalls,
     signal,
   };
   const prepared = config.contextManager
@@ -333,13 +337,7 @@ async function requestAssistantTurn(
       ).context
     : modelContext;
   const response = settings.model.stream({
-    system: prepared.system,
-    messages: prepared.messages,
-    tools: prepared.tools,
-    webSearch: settings.webSearch,
-    imageInput: settings.imageInput,
-    parallelToolCalls: settings.parallelToolCalls,
-    maxOutputTokens: prepared.maxOutputTokens,
+    ...prepared,
     signal,
   });
   let addedAssistantMessage = false;

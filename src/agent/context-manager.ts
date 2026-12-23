@@ -10,6 +10,7 @@ import {
 } from "@/core";
 import { createNoopLogger, type Logger } from "@/logging";
 import { sliceUtf8Prefix, sliceUtf8Suffix } from "@/utils";
+import type { PrefixedTextTurnPrefix } from "./prefixed-text-turn";
 import { isRuntimeContextMessage, resolveRuntimeContextMessages } from "./prompt-assembly";
 import {
   estimateContextTokens,
@@ -52,6 +53,9 @@ export type ContextCheckpoint = {
 export type CompactPolicyInput = {
   previousSummary?: string;
   messages: readonly Message[];
+  // Exact projected model request prefix covering the messages to compact,
+  // enabling cache-preserving summarization before falling back to JSON.
+  prefix?: PrefixedTextTurnPrefix;
   maxSummaryTokens: number;
   maxOutputTokens: number;
   signal?: AbortSignal;
@@ -340,6 +344,18 @@ export class ContextManager {
 
     const previousCheckpoint = this.checkpointData;
     const previousMeasurement = this.usageMeasurement;
+    const { signal: _prefixSignal, ...rawPrefix } = this.createModelContext({
+      ...context,
+      messages: context.messages.slice(0, coveredMessageCount),
+    });
+    const remainingPrefixBudget = this.promptBudget - estimateContextTokens(rawPrefix);
+    const prefix: PrefixedTextTurnPrefix | undefined =
+      remainingPrefixBudget > 0
+        ? {
+            ...rawPrefix,
+            maxOutputTokens: Math.min(this.maxOutputTokens, remainingPrefixBudget),
+          }
+        : undefined;
     try {
       const result = await this.compactPolicy({
         previousSummary: this.checkpointData?.summary,
@@ -348,6 +364,7 @@ export class ContextManager {
         messages: compactedMessages
           .filter((message) => !isRuntimeContextMessage(message))
           .map(messageForCompaction),
+        ...(prefix ? { prefix } : {}),
         maxSummaryTokens: this.maxSummaryTokens,
         maxOutputTokens: this.maxOutputTokens,
         signal: options.signal,
@@ -443,10 +460,8 @@ export class ContextManager {
     }
 
     return {
-      system: context.system,
+      ...context,
       messages,
-      tools: context.tools,
-      signal: context.signal,
     };
   }
 

@@ -88,7 +88,10 @@ export type AgentStableContext = {
   readonly model: Model;
   readonly system?: string;
   readonly messages: readonly Message[];
+  readonly tools: readonly Tool[];
+  readonly webSearch: boolean;
   readonly imageInput: boolean;
+  readonly parallelToolCalls: boolean;
   readonly contextLimit?: number;
   readonly maxOutputTokens?: number;
   readonly contextCheckpoint?: ContextCheckpoint;
@@ -143,7 +146,10 @@ export class Agent {
   private pendingToolCalls: ReadonlySet<string> = new Set();
   private error?: unknown;
   private activeRun?: ActiveRun;
-  private stableContext: Pick<AgentStableContext, "system" | "messages" | "contextCheckpoint">;
+  private stableContext: Pick<
+    AgentStableContext,
+    "system" | "messages" | "tools" | "contextCheckpoint"
+  >;
 
   constructor(options: AgentConfig) {
     if (options.promptAssembly && (options.system !== undefined || options.tools !== undefined)) {
@@ -184,6 +190,7 @@ export class Agent {
     this.stableContext = {
       system: this.system,
       messages: this.messages,
+      tools: this.tools,
       contextCheckpoint: this.contextManager?.checkpoint,
     };
     this.logger.debug("agent.configured", {
@@ -223,7 +230,9 @@ export class Agent {
   getStableContext(): AgentStableContext {
     return {
       model: this.settings.model,
+      webSearch: this.settings.webSearch,
       imageInput: this.settings.imageInput,
+      parallelToolCalls: this.settings.parallelToolCalls,
       contextLimit: this.contextManager?.contextLimit,
       maxOutputTokens: this.contextManager?.maxOutputTokens,
       ...this.stableContext,
@@ -287,7 +296,15 @@ export class Agent {
       const runContextManager = contextManager.fork();
       const prepared = await prepareWithCompaction(
         runContextManager,
-        { system: this.system, messages: this.messages, tools: this.tools, signal },
+        {
+          system: this.system,
+          messages: this.messages,
+          tools: this.tools,
+          webSearch: this.settings.webSearch,
+          imageInput: this.settings.imageInput,
+          parallelToolCalls: this.settings.parallelToolCalls,
+          signal,
+        },
         {
           signal,
           forceCompaction: true,
@@ -300,7 +317,7 @@ export class Agent {
               state: { ...this.state, contextCheckpoint: compaction },
             });
             contextManager.adopt(runContextManager);
-            this.updateStableContext(this.system, this.messages);
+            this.updateStableContext(this.system, this.messages, this.tools);
           },
         },
         (event) => this.processEvent(event),
@@ -356,7 +373,7 @@ export class Agent {
     this.steering.clear();
     this.resetToolResultPolicies();
     this.contextManager?.reset();
-    this.updateStableContext(this.system, this.messages);
+    this.updateStableContext(this.system, this.messages, this.tools);
   }
 
   private async runPrompt(
@@ -391,7 +408,7 @@ export class Agent {
       await writeJournal(() => this.journal?.startRun({ runId, messages: promptMessages }));
       journalOpen = true;
       this.appendHistory(promptMessages);
-      this.updateStableContext(this.system, this.messages);
+      this.updateStableContext(this.system, this.messages, this.tools);
       this.resetToolResultPoliciesFor(promptMessages);
       this.logger.info("agent.run_started", { promptMessageCount: promptMessages.length });
 
@@ -413,7 +430,12 @@ export class Agent {
             return consumed;
           },
           onStableContext: (context) =>
-            this.updateStableContext(context.system, context.messages, runContextManager),
+            this.updateStableContext(
+              context.system,
+              context.messages,
+              context.tools ?? this.tools,
+              runContextManager,
+            ),
         }),
         async (event) => {
           if (event.type === "agent_end") {
@@ -551,9 +573,10 @@ export class Agent {
   private updateStableContext(
     system: string | undefined,
     messages: readonly Message[],
+    tools: readonly Tool[],
     contextManager = this.contextManager,
   ): void {
-    this.stableContext = { system, messages, contextCheckpoint: contextManager?.checkpoint };
+    this.stableContext = { system, messages, tools, contextCheckpoint: contextManager?.checkpoint };
   }
 
   private assertNewMessages(messages: readonly Message[]): void {
