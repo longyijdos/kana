@@ -14,6 +14,7 @@ export type PromptAssemblyContext = {
 export type PromptSystemSection = {
   name: string;
   content: string;
+  resolve?(): string | undefined;
 };
 
 export type PromptContextState =
@@ -70,9 +71,21 @@ export class PromptAssembly {
     assertUniqueSectionNames(this.systemSections, "system");
     assertUniqueSectionNames(this.contextSections, "context");
     assertUniqueSectionNames(this.toolSections, "tool");
-    this.initialSystem = formatSystemSections(this.systemSections, this.contextSections.length > 0);
+    this.initialSystem = formatSystemSections(
+      this.systemSections.map((section) => section.content),
+      this.contextSections.length > 0,
+    );
     this.initialTools = this.toolSections.flatMap((section) => section.tools);
     assertUniqueToolNames(this.initialTools);
+  }
+
+  resolveSystem(): string | undefined {
+    return formatSystemSections(
+      this.systemSections.map((section) =>
+        section.resolve ? (section.resolve() ?? "") : section.content,
+      ),
+      this.contextSections.length > 0,
+    );
   }
 
   async assemble(context: PromptAssemblyContext): Promise<AssembledPrompt> {
@@ -101,7 +114,7 @@ export class PromptAssembly {
     assertUniqueToolNames(tools);
 
     return {
-      system: this.initialSystem,
+      system: this.resolveSystem(),
       context: snapshots,
       tools,
     };
@@ -139,11 +152,11 @@ export function resolveRuntimeContextMessages(
 }
 
 function formatSystemSections(
-  sections: readonly PromptSystemSection[],
+  sections: readonly string[],
   includeRuntimeContextInstructions: boolean,
 ): string | undefined {
   const content = [
-    ...sections.map((section) => section.content.trimEnd()),
+    ...sections.map((section) => section.trimEnd()),
     ...(includeRuntimeContextInstructions ? [RUNTIME_CONTEXT_INSTRUCTIONS] : []),
   ]
     .filter(Boolean)

@@ -3,7 +3,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ContextCheckpoint } from "@/agent";
 import { createMessageIdentity, type Message } from "@/core";
-import { createKanaSession, listKanaSessions, loadKanaSession } from "@/kana";
+import {
+  createKanaSession,
+  createKanaSessionJournal,
+  listKanaSessions,
+  loadKanaSession,
+} from "@/kana";
 import { messageIdentityForTest } from "../../helpers/messages";
 import { appendSessionSnapshot } from "../../helpers/session";
 import { createSessionFixture } from "./session-fixture";
@@ -13,7 +18,7 @@ const { cleanupTempDirs, createTempEnv } = createSessionFixture();
 describe("Kana session format", () => {
   afterEach(cleanupTempDirs);
 
-  test("keeps the V6 JSONL byte layout stable", () => {
+  test("keeps the V7 JSONL byte layout stable", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
     const session = createKanaSession({ cwd, env, id: "byte-layout" });
@@ -36,7 +41,7 @@ describe("Kana session format", () => {
       `${[
         {
           type: "session",
-          version: 6,
+          version: 7,
           id: "byte-layout",
           createdAt: session.createdAt,
           title: "Byte layout",
@@ -69,7 +74,7 @@ describe("Kana session format", () => {
         .map((record) => JSON.stringify(record))
         .join("\n")}\n`,
     );
-    expect(header).toMatchObject({ version: 6, id: "byte-layout" });
+    expect(header).toMatchObject({ version: 7, id: "byte-layout" });
   });
 
   test("round-trips completion inputs without using them as the session title", () => {
@@ -371,10 +376,77 @@ describe("Kana session format", () => {
     expect(loaded.contextCheckpoint).toEqual(secondCheckpoint);
   });
 
-  test("does not list or load pre-V6 sessions", () => {
+  test("persists header memoryPrompt and updates or clears it on context_compaction", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
-    for (const version of [1, 2, 3, 4, 5]) {
+    const initialMemory =
+      '<memory>\n<memory_reference scope="global">\nV1\n</memory_reference>\n</memory>';
+    const updatedMemory =
+      '<memory>\n<memory_reference scope="global">\nV2\n</memory_reference>\n</memory>';
+    const session = createKanaSession({
+      cwd,
+      env,
+      id: "memory-snapshots",
+      memoryPrompt: initialMemory,
+    });
+    const journal = createKanaSessionJournal(session);
+    const firstTurn: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Turn 1" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Answer 1" }],
+      },
+    ];
+    journal.appendSnapshot(firstTurn);
+    expect(loadKanaSession(session.id, { env, cwd }).memoryPrompt).toBe(initialMemory);
+
+    const firstCheckpoint: ContextCheckpoint = {
+      id: "compact-1",
+      summary: "Turn 1 summary.",
+      coveredMessageCount: 2,
+      createdAfterMessageCount: 2,
+      compactedMessageCount: 2,
+      reason: "manual",
+      beforeTokens: 1_000,
+      estimatedAfterTokens: 200,
+      createdAt: "2026-07-24T00:00:01.000Z",
+    };
+    journal.appendCompaction(firstCheckpoint, { memoryPrompt: updatedMemory });
+    const afterUpdate = loadKanaSession(session.id, { env, cwd });
+    expect(afterUpdate.metadata.memoryPrompt).toBe(initialMemory);
+    expect(afterUpdate.memoryPrompt).toBe(updatedMemory);
+
+    journal.appendSnapshot([
+      { ...messageIdentityForTest("user"), role: "user", content: "Turn 2" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Answer 2" }],
+      },
+    ]);
+    const secondCheckpoint: ContextCheckpoint = {
+      id: "compact-2",
+      baseCompactionId: "compact-1",
+      summary: "Turn 1 and 2 summary.",
+      coveredMessageCount: 4,
+      createdAfterMessageCount: 4,
+      compactedMessageCount: 2,
+      reason: "manual",
+      beforeTokens: 1_000,
+      estimatedAfterTokens: 200,
+      createdAt: "2026-07-24T00:00:02.000Z",
+    };
+    journal.appendCompaction(secondCheckpoint, { memoryPrompt: "" });
+    expect(loadKanaSession(session.id, { env, cwd }).memoryPrompt).toBeUndefined();
+  });
+
+  test("does not list or load pre-V7 sessions", () => {
+    const env = createTempEnv();
+    const cwd = path.join(env.HOME ?? "", "repo");
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       const session = createKanaSession({ cwd, env, id: `legacy-v${version}` });
       mkdirSync(path.dirname(session.path), { recursive: true });
       writeFileSync(
@@ -392,7 +464,7 @@ describe("Kana session format", () => {
     }
 
     expect(listKanaSessions({ env, cwd })).toEqual([]);
-    for (const version of [1, 2, 3, 4, 5]) {
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       expect(() => loadKanaSession(`legacy-v${version}`, { env, cwd })).toThrow(
         `Kana session not found: legacy-v${version}`,
       );

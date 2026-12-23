@@ -312,6 +312,7 @@ export class Agent {
           // The checkpoint takes effect only after every persistence step succeeds.
           onCommitted: async (compaction) => {
             await this.journal?.appendCompaction({ compaction });
+            this.system = this.promptAssembly.resolveSystem();
             await this.onCompactionCommitted?.({
               compaction,
               state: { ...this.state, contextCheckpoint: compaction },
@@ -420,6 +421,7 @@ export class Agent {
           onCompactionCommitted: async (compaction) => {
             // Adopt a checkpoint only after the session can recover it.
             await writeJournal(() => this.journal?.appendCompaction({ runId, compaction }));
+            this.system = this.promptAssembly.resolveSystem();
             if (runContextManager) {
               this.contextManager?.adopt(runContextManager);
             }
@@ -512,6 +514,10 @@ export class Agent {
           }
           throw error;
         }
+      },
+      refreshSystem: () => {
+        this.system = this.promptAssembly.resolveSystem();
+        return this.system;
       },
       ...hooks,
     };

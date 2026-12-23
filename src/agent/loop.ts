@@ -50,6 +50,7 @@ export type AgentLoopConfig = {
   onStableContext?: (context: Pick<AgentContext, "system" | "messages" | "tools">) => void;
   consumeTurnInputs?: () => Promise<UserMessage[]>;
   assemblePrompt?: () => Promise<AssembledPrompt>;
+  refreshSystem?: () => string | undefined;
 };
 
 type AssistantTurnResult = {
@@ -326,16 +327,27 @@ async function requestAssistantTurn(
     parallelToolCalls: settings.parallelToolCalls,
     signal,
   };
-  const prepared = config.contextManager
-    ? (
-        await prepareWithCompaction(
-          config.contextManager,
-          modelContext,
-          { signal, forceCompaction, onCommitted: config.onCompactionCommitted },
-          emit,
-        )
-      ).context
-    : modelContext;
+  const preparedResult = config.contextManager
+    ? await prepareWithCompaction(
+        config.contextManager,
+        modelContext,
+        { signal, forceCompaction, onCommitted: config.onCompactionCommitted },
+        emit,
+      )
+    : undefined;
+  let prepared = preparedResult ? preparedResult.context : modelContext;
+  if (preparedResult?.compaction && config.refreshSystem) {
+    // Refresh system right after compaction commits so the first post-compaction
+    // turn and all subsequent turns share the same prefix cache.
+    const nextSystem = config.refreshSystem();
+    if (nextSystem !== context.system) {
+      context.system = nextSystem;
+      prepared = config.contextManager!.finalizeContext({
+        ...prepared,
+        system: nextSystem,
+      }).context;
+    }
+  }
   const response = settings.model.stream({
     ...prepared,
     signal,

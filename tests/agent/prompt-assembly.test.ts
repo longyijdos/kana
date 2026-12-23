@@ -135,6 +135,27 @@ describe("PromptAssembly", () => {
     expect(renders).toBe(0);
   });
 
+  test("resolves dynamic system sections while preserving section order", async () => {
+    let tail: string | undefined = "Initial tail.";
+    const assembly = createPromptAssembly({
+      system: [
+        { name: "assistant", content: "Assistant rules." },
+        { name: "dynamic", content: tail, resolve: () => tail },
+      ],
+    });
+    const signal = new AbortController().signal;
+
+    expect(assembly.initialSystem).toBe("Assistant rules.\n\nInitial tail.");
+    expect(assembly.resolveSystem()).toBe("Assistant rules.\n\nInitial tail.");
+
+    tail = "Updated tail.";
+    expect(assembly.resolveSystem()).toBe("Assistant rules.\n\nUpdated tail.");
+    expect((await assembly.assemble({ signal })).system).toBe("Assistant rules.\n\nUpdated tail.");
+
+    tail = undefined;
+    expect(assembly.resolveSystem()).toBe("Assistant rules.");
+  });
+
   test("requires every context source to return non-empty content", async () => {
     const signal = new AbortController().signal;
     const empty = createPromptAssembly({

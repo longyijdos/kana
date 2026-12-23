@@ -160,6 +160,7 @@ export class KanaSessionJournal {
       this.state.tailId,
       this.state.messageIds,
       this.state.compactionIds,
+      options.memoryPrompt,
     );
     this.appendEntries([entry]);
     return entry;

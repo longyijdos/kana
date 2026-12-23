@@ -49,6 +49,7 @@ export function createKanaSession(options: CreateKanaSessionOptions = {}): KanaS
     cwd,
     parentSessionPath: options.parentSessionPath,
     subagent: options.subagent,
+    memoryPrompt: options.memoryPrompt,
   };
 
   return headerToMetadata(header, filePath, createdAt);
@@ -198,6 +199,7 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
   const messageIds = new Map<string, number>();
   let contextCheckpoint: ContextCheckpoint | undefined;
   let todoState = [] as LoadKanaSessionResult["todoState"];
+  let memoryPrompt = parsed.header.memoryPrompt || undefined;
 
   for (const entry of timeline) {
     if (entry.type === "message") {
@@ -215,6 +217,9 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
 
     const coveredMessageCount = messageIds.get(entry.coversThroughId)!;
     contextCheckpoint = entryToContextCheckpoint(entry, coveredMessageCount, messages.length);
+    if (entry.memoryPrompt !== undefined) {
+      memoryPrompt = entry.memoryPrompt || undefined;
+    }
   }
 
   return {
@@ -223,6 +228,7 @@ function loadKanaSessionFile(filePath: string): LoadKanaSessionResult {
     timeline,
     todoState,
     contextCheckpoint,
+    memoryPrompt,
     recoveredInterruptedTurn,
     truncatedTailBytes,
   };

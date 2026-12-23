@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Message, ToolResultArtifact } from "@/core";
-import { Agent } from "../../../src/agent";
+import { Agent, createModelCompactPolicy } from "../../../src/agent";
 import {
   appendKanaMemory,
   ConversationRuntime,
@@ -24,12 +24,14 @@ import {
   type KanaTodoItem,
   type MemoryConsolidationActivity,
   type MemoryConsolidationEvent,
+  saveKanaMemory,
 } from "../../../src/kana";
 import { loadKanaUsageSummary } from "../../../src/kana/accounting";
 import type { KanaAgentOptions } from "../../../src/kana/agent";
 import { createKanaToolResultArtifactPolicy } from "../../../src/kana/artifacts";
 import { getKanaSubagentArtifactParentDirectory } from "../../../src/kana/artifacts/store";
 import { createKanaAgentModelRuntime } from "../../../src/kana/model";
+import { buildKanaPromptAssembly } from "../../../src/kana/prompt";
 import { getKanaSubagentDirectory } from "../../../src/kana/subagents";
 import { createRememberTool, createTodoWriteTool } from "../../../src/kana/tools";
 import { MockModel } from "../../../src/providers/mock";
@@ -1380,6 +1382,204 @@ describe("Kana conversation host", () => {
     expect(competitor.loadSession(session.id).messages).toHaveLength(1);
 
     await competitor.close();
+  });
+
+  test("freezes session memory across turns, reconfigure, fork, and resume, refreshing only on compaction or new session", async () => {
+    const env = createTempEnv();
+    saveKanaMemory("global", "Memory V1.", { env });
+
+    const seenSystems: Array<string | undefined> = [];
+    const makeAgent = (options: KanaAgentOptions = {}, contextLimit = 40_000): Agent => {
+      const model = new ControlledModel();
+      const agent = new Agent({
+        model,
+        promptAssembly: buildKanaPromptAssembly({
+          env,
+          memoryEnabled: options.memoryEnabled ?? false,
+          resolveMemoryPrompt: options.resolveMemoryPrompt,
+        }),
+        messages: options.messages,
+        journal: options.journal,
+        onRunCommitted: options.onRunCommitted,
+        onCompactionCommitted: options.onCompactionCommitted,
+        context: {
+          contextLimit,
+          maxOutputTokens: 200,
+          compactPolicy: createModelCompactPolicy(model),
+          checkpoint: options.contextCheckpoint,
+        },
+      });
+      const origStream = model.stream.bind(model);
+      model.stream = (context) => {
+        seenSystems.push(context.system);
+        const stream = origStream(context);
+        const req = model.requests.at(-1);
+        queueMicrotask(() => req?.complete("Summary or reply."));
+        return stream;
+      };
+      return agent;
+    };
+
+    const host = createKanaConversationHost<string>({
+      env,
+      applyAgentConfiguration: () => {},
+      createAgent: (_config, options = {}) => makeAgent(options),
+    });
+    const runtime = createRuntime(host);
+    const sessionId = runtime.sessionId!;
+
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 1",
+    });
+    expect(seenSystems[0]).toContain("Memory V1.");
+
+    // Mutate MEMORY.md mid-session; turns, reconfigure, and fork must stay frozen.
+    saveKanaMemory("global", "Memory V2.", { env });
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 2",
+    });
+    expect(seenSystems[1]).toBe(seenSystems[0]);
+
+    runtime.reconfigure("reconfigured");
+    expect(runtime.state.system).toBe(seenSystems[0]);
+
+    // Manual compact uses old system for compaction call, then immediately updates to V2.
+    await runtime.compact();
+    expect(seenSystems[2]).toBe(seenSystems[0]);
+    expect(runtime.state.system).toContain("Memory V2.");
+    expect(runtime.getStableContext().system).toBe(runtime.state.system);
+
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 3",
+    });
+    expect(seenSystems[3]).toBe(runtime.state.system);
+    expect(seenSystems[3]).toContain("Memory V2.");
+
+    // Fork inherits V2 even if disk changed to V3.
+    saveKanaMemory("global", "Memory V3.", { env });
+    const forked = await runtime.forkSession("Forked branch");
+    expect(runtime.state.system).toBe(seenSystems[3]);
+    expect(runtime.state.system).not.toContain("Memory V3.");
+
+    // New session reads fresh V3 from disk.
+    await runtime.startNewSession();
+    expect(runtime.state.system).toContain("Memory V3.");
+
+    await runtime.close();
+    await host.close();
+
+    // Resuming original session keeps V2 from its compaction entry, not V3 on disk.
+    const resumedHost = createKanaConversationHost({
+      env,
+      session: { type: "resume", sessionId },
+      createAgent: (_config, options = {}) => makeAgent(options),
+    });
+    const resumedRuntime = createRuntime(resumedHost);
+    expect(resumedRuntime.state.system).toBe(seenSystems[3]);
+    expect(resumedRuntime.state.system).not.toContain("Memory V3.");
+
+    // Clearing MEMORY.md and compacting clears <memory> both live and after resume.
+    saveKanaMemory("global", "", { env });
+    await resumedRuntime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 4",
+    });
+    await resumedRuntime.compact();
+    expect(resumedRuntime.state.system).not.toContain("<memory>");
+    expect(forked.id).not.toBe(sessionId);
+
+    await resumedRuntime.close();
+    await resumedHost.close();
+
+    const reopenedHost = createKanaConversationHost({
+      env,
+      session: { type: "resume", sessionId },
+      createAgent: (_config, options = {}) => makeAgent(options),
+    });
+    const reopenedRuntime = createRuntime(reopenedHost);
+    expect(reopenedRuntime.state.system).not.toContain("<memory>");
+    await reopenedRuntime.close();
+    await reopenedHost.close();
+  });
+
+  test("refreshes memory in system right after auto-compaction so post-compaction turns share the same prefix", async () => {
+    const env = createTempEnv();
+    saveKanaMemory("global", "Auto V1.", { env });
+    const observedSystems: Array<string | undefined> = [];
+
+    const host = createKanaConversationHost({
+      env,
+      createAgent: (_config, options = {}) => {
+        const model = new ControlledModel();
+        const origStream = model.stream.bind(model);
+        model.stream = (context) => {
+          observedSystems.push(context.system);
+          const stream = origStream(context);
+          const req = model.requests.at(-1);
+          queueMicrotask(() => req?.complete("ok"));
+          return stream;
+        };
+        return new Agent({
+          model,
+          promptAssembly: buildKanaPromptAssembly({
+            env,
+            memoryEnabled: options.memoryEnabled ?? false,
+            resolveMemoryPrompt: options.resolveMemoryPrompt,
+          }),
+          messages: options.messages,
+          journal: options.journal,
+          onRunCommitted: options.onRunCommitted,
+          context: {
+            contextLimit: 1_200,
+            maxOutputTokens: 150,
+            compactAtRatio: 0.5,
+            targetRatio: 0.25,
+            compactPolicy: createModelCompactPolicy(model),
+            checkpoint: options.contextCheckpoint,
+          },
+        });
+      },
+    });
+    const runtime = createRuntime(host);
+
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "A".repeat(900),
+    });
+    expect(observedSystems).toHaveLength(1);
+    expect(observedSystems[0]).toContain("Auto V1.");
+
+    saveKanaMemory("global", "Auto V2.", { env });
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "B".repeat(900),
+    });
+    // Call 1 = compaction with old system (Auto V1), Call 2 = post-compaction reply with new system (Auto V2).
+    expect(observedSystems).toHaveLength(3);
+    expect(observedSystems[1]).toBe(observedSystems[0]);
+    expect(observedSystems[2]).toContain("Auto V2.");
+    expect(runtime.state.system).toBe(observedSystems[2]);
+    expect(runtime.getStableContext().system).toBe(observedSystems[2]);
+
+    // Next turn uses the exact same post-compaction system (zero double miss).
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Short follow-up",
+    });
+    expect(observedSystems[3]).toBe(observedSystems[2]);
+
+    await runtime.close();
+    await host.close();
   });
 });
 

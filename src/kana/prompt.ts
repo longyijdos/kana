@@ -42,6 +42,8 @@ type KanaSubagentProfileContext = {
 export type BuildKanaPromptAssemblyOptions = CollectKanaEnvironmentContextOptions & {
   env?: NodeJS.ProcessEnv;
   memoryEnabled?: boolean;
+  memoryPrompt?: string;
+  resolveMemoryPrompt?: () => string | undefined;
   skills?: readonly KanaSkill[];
   resolveSkills?: () => readonly KanaSkill[];
   instructionSections?: readonly PromptSystemSection[];
@@ -88,7 +90,18 @@ export function loadKanaInstructionSections(
 export function buildKanaPromptAssembly(
   options: BuildKanaPromptAssemblyOptions = {},
 ): PromptAssembly {
-  const memoryPrompt = options.memoryEnabled ? formatKanaMemoryForPrompt(options) : undefined;
+  const memorySection: PromptSystemSection | undefined = options.memoryEnabled
+    ? options.resolveMemoryPrompt
+      ? {
+          name: "memory",
+          content: options.resolveMemoryPrompt() ?? "",
+          resolve: options.resolveMemoryPrompt,
+        }
+      : (() => {
+          const content = options.memoryPrompt ?? formatKanaMemoryForPrompt(options);
+          return content ? { name: "memory", content } : undefined;
+        })()
+    : undefined;
   const instructionSections = options.instructionSections ?? [];
   const hasSkills = options.resolveSkills !== undefined || options.skills !== undefined;
   const resolveSkills =
@@ -173,10 +186,10 @@ export function buildKanaPromptAssembly(
 
   return createPromptAssembly({
     system: [
-      ...(memoryPrompt ? [{ name: "memory", content: memoryPrompt }] : []),
       { name: "assistant", content: DEFAULT_SYSTEM_PROMPT },
       ...instructionSections,
       ...(hasSkills ? [{ name: "skills", content: KANA_SKILLS_SYSTEM_INSTRUCTIONS }] : []),
+      ...(memorySection ? [memorySection] : []),
     ],
     context: contextSections,
     tools: options.toolSections,

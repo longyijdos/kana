@@ -188,6 +188,7 @@ export class KanaConversationHost<TConfiguration = never> {
       logLevel: this.configData.logging.level,
       getBackgroundJobMaxConcurrent: () => this.configData.agent.backgroundJobs.maxConcurrent,
       getSubagentMaxLive: () => this.configData.agent.subagents.maxLive,
+      isMemoryEnabled: () => this.customizations !== undefined && this.configData.memory.enabled,
     });
     this.memoryConsolidationQueue = createMemoryConsolidationQueue();
     this.memoryConsolidation = this.createMemoryConsolidation();
@@ -542,6 +543,7 @@ export class KanaConversationHost<TConfiguration = never> {
       ...agentOptions,
       resolveMcp: this.resolveMcp,
       memoryEnabled: this.customizations !== undefined && config.memory.enabled,
+      resolveMemoryPrompt: sessionBinding.resolveMemoryPrompt,
       resolveTodoState: sessionBinding.resolveTodoState,
       env: this.env,
       onMemoryRecorded: (entry) => rememberedScopes.add(entry.scope),

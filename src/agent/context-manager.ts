@@ -222,6 +222,16 @@ export class ContextManager {
       estimatedTokens = estimateContextTokens(prepared);
     }
 
+    return {
+      ...this.finalizeContext(prepared, estimatedTokens),
+      compaction,
+    };
+  }
+
+  finalizeContext(
+    prepared: ModelContext,
+    estimatedTokens = estimateContextTokens(prepared),
+  ): PreparedContext {
     if (estimatedTokens >= this.promptBudget) {
       throw new Error(
         `Prepared model context is estimated at ${estimatedTokens} tokens, leaving no output capacity within the ${this.promptBudget}-token prompt budget.`,
@@ -243,7 +253,6 @@ export class ContextManager {
     return {
       context: { ...prepared, maxOutputTokens },
       estimatedTokens,
-      compaction,
     };
   }
 

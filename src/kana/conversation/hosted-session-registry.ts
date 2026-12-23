@@ -12,6 +12,7 @@ import {
   type KanaArtifactCleanupResult,
   type KanaSessionArtifactStore,
 } from "../artifacts";
+import { formatKanaMemoryForPrompt } from "../memory";
 import { getKanaSessionLogPath } from "../path";
 import {
   acquireKanaSessionOwnership,
@@ -54,6 +55,7 @@ export type HostedSessionAgentBinding = {
   subagents?: KanaSubagentClient;
   userTasks?: KanaUserTaskManager;
   journal?: AgentJournal;
+  resolveMemoryPrompt?: () => string | undefined;
   resolveTodoState?: () => readonly KanaTodoItem[];
   commitTodoState: (change: KanaTodoStateChange) => void;
 };
@@ -68,6 +70,7 @@ type HostedSessionRegistryOptions = {
   logLevel: LogLevel;
   getBackgroundJobMaxConcurrent: () => number;
   getSubagentMaxLive: () => number;
+  isMemoryEnabled: () => boolean;
 };
 
 type HostedSession = JournaledHostedSession & {
@@ -168,9 +171,15 @@ export class HostedSessionRegistry {
       journal:
         hostedSession.journal === undefined
           ? undefined
-          : createSessionAgentJournal(hostedSession, hostedSession.journal, (id) => {
-              this.resumableSessionId = id;
-            }),
+          : createSessionAgentJournal(
+              hostedSession,
+              hostedSession.journal,
+              (id) => {
+                this.resumableSessionId = id;
+              },
+              () => this.readCompactionMemoryPrompt(hostedSession.data.metadata.cwd),
+            ),
+      resolveMemoryPrompt: () => hostedSession.data.memoryPrompt,
       resolveTodoState: () => hostedSession.data.todoState,
       commitTodoState: (change) =>
         commitSessionTodoState(hostedSession, change, onTodoStateCommitted),
@@ -188,11 +197,13 @@ export class HostedSessionRegistry {
   }
 
   createNewSession(): { id: string } {
+    const memoryPrompt = this.readInitialMemoryPrompt(process.cwd());
     const hosted = this.registerSession({
-      metadata: this.createSessionMetadata(),
+      metadata: this.createSessionMetadata(undefined, undefined, memoryPrompt),
       messages: [],
       timeline: [],
       todoState: [],
+      memoryPrompt,
     });
     hosted.logger.info("session.created");
     return { id: hosted.data.metadata.id };
@@ -211,14 +222,20 @@ export class HostedSessionRegistry {
     this.assertForkingAvailable();
     let source = this.activeSession;
     if (!source) {
+      const initialMemoryPrompt = this.readInitialMemoryPrompt(process.cwd());
       source = this.registerSession({
-        metadata: this.createSessionMetadata(),
+        metadata: this.createSessionMetadata(undefined, undefined, initialMemoryPrompt),
         messages: [],
         timeline: [],
         todoState: [],
+        memoryPrompt: initialMemoryPrompt,
       });
     }
-    const metadata = this.createSessionMetadata(source.data.metadata.path, prompt);
+    const metadata = this.createSessionMetadata(
+      source.data.metadata.path,
+      prompt,
+      source.data.memoryPrompt,
+    );
     let forkedMessages = messages;
     let forkedCheckpoint = contextCheckpoint;
     if (this.options.persistent) {
@@ -252,6 +269,7 @@ export class HostedSessionRegistry {
       timeline: [],
       todoState: source.data.todoState,
       contextCheckpoint: forkedCheckpoint,
+      memoryPrompt: source.data.memoryPrompt,
     });
     if (this.options.persistent) {
       hosted.pendingForkMessages = forkedMessages;
@@ -406,11 +424,13 @@ export class HostedSessionRegistry {
       return hosted;
     }
 
+    const memoryPrompt = this.readInitialMemoryPrompt(process.cwd());
     const hosted = this.registerSession({
-      metadata: this.createSessionMetadata(),
+      metadata: this.createSessionMetadata(undefined, undefined, memoryPrompt),
       messages: [],
       timeline: [],
       todoState: [],
+      memoryPrompt,
     });
     hosted.logger.info("session.started", {
       resumed: false,
@@ -608,12 +628,31 @@ export class HostedSessionRegistry {
     return { id, cwd, persistent: this.options.persistent };
   }
 
-  private createSessionMetadata(parentSessionPath?: string, title?: string): KanaSessionMetadata {
+  private createSessionMetadata(
+    parentSessionPath?: string,
+    title?: string,
+    memoryPrompt?: string,
+  ): KanaSessionMetadata {
     return createKanaSession({
       env: this.options.env,
       title,
       parentSessionPath,
+      memoryPrompt,
     });
+  }
+
+  private readInitialMemoryPrompt(cwd: string): string | undefined {
+    if (!this.options.persistent || !this.options.isMemoryEnabled()) {
+      return undefined;
+    }
+    return formatKanaMemoryForPrompt({ cwd, env: this.options.env });
+  }
+
+  private readCompactionMemoryPrompt(cwd: string): string | undefined {
+    if (!this.options.persistent || !this.options.isMemoryEnabled()) {
+      return undefined;
+    }
+    return formatKanaMemoryForPrompt({ cwd, env: this.options.env }) ?? "";
   }
 
   private assertSavedSessionsAvailable(): void {

@@ -75,6 +75,7 @@ export type KanaAgentOptions = Pick<
   resolveMcp?: () => McpToolRegistry | undefined;
   env?: NodeJS.ProcessEnv;
   memoryEnabled?: boolean;
+  resolveMemoryPrompt?: () => string | undefined;
   wakeScheduler?: WakeScheduler;
   sessionId?: string;
   contextCheckpoint?: ContextCheckpoint;
@@ -310,6 +311,7 @@ export function createKanaAgent(
         cwd,
         env: options.env,
         memoryEnabled: options.memoryEnabled ?? false,
+        resolveMemoryPrompt: options.resolveMemoryPrompt,
         resolveSkills,
         instructionSections: options.instructionSections,
         resolveBackgroundJobState: backgroundJobs ? () => backgroundJobs.context() : undefined,
