@@ -41,6 +41,10 @@ export type KanaSubagentInspection = KanaSubagentSnapshot & {
   readonly messages: readonly Message[];
 };
 
+export type KanaSubagentUserCancellation =
+  | { readonly reason: "cancelled" }
+  | { readonly reason: "approval_rejected"; readonly toolName: string };
+
 export type KanaSubagentRunResult = {
   readonly status: Exclude<KanaSubagentStatus, "running" | "unknown">;
   readonly output: string;
@@ -48,6 +52,7 @@ export type KanaSubagentRunResult = {
   readonly model?: { provider: string; model: string };
   readonly terminalReason?: AgentEndReason;
   readonly error?: string;
+  readonly userCancellation?: KanaSubagentUserCancellation;
   readonly continuation?: KanaSubagentContinuation;
 };
 
@@ -108,6 +113,10 @@ type SubagentState = {
   readLiveSnapshot?: () => Pick<KanaSubagentRunResult, "messages" | "model">;
   error?: string;
   cancelSource?: CancelKanaSubagentOptions["source"];
+  readonly onUserCancelled?: (
+    subagent: KanaSubagentSummary,
+    detail: KanaSubagentUserCancellation,
+  ) => void;
   readonly continuation: KanaSubagentContinuation;
 };
 
@@ -138,20 +147,23 @@ export class KanaSubagentManager {
     options: {
       maxLive: number;
       logger?: Logger;
-      onUserCancelled?: (subagent: KanaSubagentSummary) => void;
+      onUserCancelled?: (
+        subagent: KanaSubagentSummary,
+        detail: KanaSubagentUserCancellation,
+      ) => void;
     },
   ): KanaSubagentClient {
     const logger = options.logger ?? createNoopLogger();
     return {
       owner,
-      start: (startOptions) => this.start(owner, options.maxLive, logger, startOptions),
+      start: (startOptions) =>
+        this.start(owner, options.maxLive, logger, startOptions, options.onUserCancelled),
       continue: (agentId, message) => this.continue(owner, options.maxLive, agentId, message),
       list: () => this.registry.list(owner),
       context: () => this.registry.context(owner),
       wait: (agentId, waitOptions) => this.wait(owner, agentId, waitOptions),
       inspect: (agentId) => this.inspect(owner, agentId),
-      cancel: (agentId, cancelOptions) =>
-        this.cancel(owner, agentId, cancelOptions, options.onUserCancelled),
+      cancel: (agentId, cancelOptions) => this.cancel(owner, agentId, cancelOptions),
       observe: (agentId, runNumber) => this.observe(owner, agentId, runNumber),
       subscribe: (listener) => this.registry.subscribe(owner, listener),
       close: (source = "session_disposal") =>
@@ -168,6 +180,7 @@ export class KanaSubagentManager {
     maxLive: number,
     logger: Logger,
     options: StartKanaSubagentOptions,
+    onUserCancelled?: (subagent: KanaSubagentSummary, detail: KanaSubagentUserCancellation) => void,
   ): KanaSubagentSummary {
     this.registry.admit(owner, maxLive, logger, { profile: options.profile.name });
 
@@ -191,7 +204,14 @@ export class KanaSubagentManager {
     const subagent = this.registry.add(
       owner,
       summary,
-      { profile: options.profile, task: options.task, output: "", messages: [], continuation },
+      {
+        profile: options.profile,
+        task: options.task,
+        output: "",
+        messages: [],
+        onUserCancelled,
+        continuation,
+      },
       logger,
     );
     logger.info("subagent.started", { agentId: summary.id, profile: options.profile.name });
@@ -227,6 +247,7 @@ export class KanaSubagentManager {
       task: previous.state.task,
       messages: previous.state.messages,
       output: "",
+      onUserCancelled: previous.state.onUserCancelled,
       continuation: previous.state.continuation,
     });
     subagent.logger.info("subagent.continued", { agentId, runNumber: summary.runNumber });
@@ -298,19 +319,14 @@ export class KanaSubagentManager {
     owner: KanaSubagentOwner,
     agentId: string,
     options: CancelKanaSubagentOptions,
-    onUserCancelled?: (subagent: KanaSubagentSummary) => void,
   ): Promise<KanaSubagentSummary> {
     const subagent = this.registry.find(owner, agentId);
     if (!subagent) return unknownSummary(agentId);
-    const wasRunning = subagent.summary.status === "running";
     await this.stop(subagent, options);
-    // Tool cancellations are already known to the model; user TUI cancellations
-    // suppress the auto-wake completion and report via the unified notice path.
+    // Tool cancellations are already known to the model; keep idempotent observation
+    // here in case the child settled before cancellation arrived.
     if (options.source === "tool") {
       this.observe(owner, agentId, subagent.summary.runNumber);
-    } else if (options.source === "tui" && wasRunning && subagent.summary.status === "cancelled") {
-      this.observe(owner, agentId, subagent.summary.runNumber);
-      onUserCancelled?.(subagent.summary);
     }
     return subagent.summary;
   }
@@ -331,9 +347,17 @@ export class KanaSubagentManager {
   private finalize(subagent: Subagent, result: KanaSubagentRunResult): void {
     if (subagent.summary.status !== "running") return;
     const status = subagent.controller.signal.aborted ? "cancelled" : result.status;
+    const userCancellation: KanaSubagentUserCancellation | undefined =
+      status !== "cancelled"
+        ? undefined
+        : subagent.state.cancelSource === "tui"
+          ? { reason: "cancelled" }
+          : subagent.state.cancelSource === undefined
+            ? result.userCancellation
+            : undefined;
     const suppressCompletion =
       status === "cancelled" &&
-      (subagent.state.cancelSource === "tool" || subagent.state.cancelSource === "tui");
+      (subagent.state.cancelSource === "tool" || userCancellation !== undefined);
     subagent.state = {
       ...subagent.state,
       output: result.output,
@@ -342,23 +366,24 @@ export class KanaSubagentManager {
       error: result.error,
       continuation: result.continuation ?? subagent.state.continuation,
     };
-    this.registry.settle(
-      subagent,
-      {
-        ...subagent.summary,
-        status,
-        finishedAt: new Date(),
-        model: result.model,
-        terminalReason: result.terminalReason,
-      },
-      { observed: suppressCompletion },
-    );
+    const settledSummary: KanaSubagentSummary = {
+      ...subagent.summary,
+      status,
+      finishedAt: new Date(),
+      model: result.model,
+      terminalReason: result.terminalReason,
+    };
+    this.registry.settle(subagent, settledSummary, { observed: suppressCompletion });
+    if (userCancellation) {
+      subagent.state.onUserCancelled?.(settledSummary, userCancellation);
+    }
     subagent.logger[status === "errored" ? "warn" : "info"]("subagent.settled", {
       agentId: subagent.summary.id,
       profile: subagent.state.profile.name,
       runNumber: subagent.summary.runNumber,
       status,
       terminalReason: result.terminalReason,
+      ...(userCancellation ? { cancelReason: userCancellation.reason } : {}),
     });
   }
 }

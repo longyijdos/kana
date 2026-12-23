@@ -15,6 +15,7 @@ import {
   inspectPersistedKanaSubagentRun,
   type KanaSubagentClient,
   type KanaSubagentSummary,
+  type KanaSubagentUserCancellation,
   type PersistedKanaSubagentOutcome,
 } from "../subagents";
 import {
@@ -414,9 +415,16 @@ export class KanaSessionStateController {
     );
   }
 
-  recordUserCancelledSubagent(subagent: KanaSubagentSummary): void {
+  recordUserCancelledSubagent(
+    subagent: KanaSubagentSummary,
+    detail: KanaSubagentUserCancellation = { reason: "cancelled" },
+  ): void {
+    const action =
+      detail.reason === "approval_rejected"
+        ? `was cancelled because the user rejected approval for \`${detail.toolName}\``
+        : "was cancelled by the user";
     this.recordRuntimeNotice(
-      `- Subagent \`${subagent.id}\` (${subagent.profile}): was cancelled by the user. Do not automatically restart or continue it without asking.`,
+      `- Subagent \`${subagent.id}\` (${subagent.profile}): ${action}. Do not automatically restart or continue it without asking.`,
     );
   }
 

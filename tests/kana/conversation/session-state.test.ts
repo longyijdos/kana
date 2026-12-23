@@ -433,6 +433,18 @@ describe("Kana session state architecture", () => {
         startedAt: new Date("2026-08-01T00:00:00.000Z"),
         terminalReason: "aborted",
       });
+      controller.recordUserCancelledSubagent(
+        {
+          id: "agent_2",
+          runNumber: 1,
+          profile: "builder",
+          label: "builder: run tests",
+          status: "cancelled",
+          startedAt: new Date("2026-08-01T00:00:00.000Z"),
+          terminalReason: "aborted",
+        },
+        { reason: "approval_rejected", toolName: "shell" },
+      );
       const agentWake = wakeScheduler.schedule({
         sessionId: session.id,
         afterMinutes: 10,
@@ -487,6 +499,9 @@ describe("Kana session state architecture", () => {
         "Background job `job_1` (sleep 600): was cancelled by the user.",
       );
       expect(notice.content).toContain("Subagent `agent_1` (reviewer): was cancelled by the user.");
+      expect(notice.content).toContain(
+        "Subagent `agent_2` (builder): was cancelled because the user rejected approval for `shell`.",
+      );
       expect(notice.content).toContain(`Scheduled wake \`${agentWake.id}\``);
       expect(notice.content).not.toContain("User reminder");
       expect(notice.content).toContain('Goal ("Finish migration"): was cancelled by the user.');

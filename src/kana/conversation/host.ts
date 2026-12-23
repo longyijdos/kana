@@ -73,6 +73,7 @@ import { createWakeScheduler, type WakeScheduler } from "../wake-scheduler";
 import { type HostedSessionAgentBinding, HostedSessionRegistry } from "./hosted-session-registry";
 import {
   type ConversationAgentIdentity,
+  type ConversationBoundBeforeToolExecutionHook,
   ConversationRuntime,
   type ConversationRuntimeOptions,
   type ConversationSessionSnapshot,
@@ -93,7 +94,7 @@ export type KanaConversationHostAgentOptions<TConfiguration> = Pick<
 > & {
   bindBeforeToolExecution?: (
     agent: ConversationAgentIdentity,
-  ) => KanaAgentOptions["beforeToolExecution"];
+  ) => ConversationBoundBeforeToolExecutionHook | undefined;
   sessionId?: string;
   configuration?: TConfiguration;
   onTodoStateCommitted?: (change: KanaTodoStateChange) => void;
@@ -641,7 +642,7 @@ export class KanaConversationHost<TConfiguration = never> {
     context: KanaSubagentRunContext,
     bindBeforeToolExecution: (
       agent: ConversationAgentIdentity,
-    ) => KanaAgentOptions["beforeToolExecution"],
+    ) => ConversationBoundBeforeToolExecutionHook | undefined,
     parentConfig: KanaConfig,
     logger: Logger,
   ): Promise<KanaSubagentRunResult> {

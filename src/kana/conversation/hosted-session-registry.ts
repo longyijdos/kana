@@ -541,7 +541,8 @@ export class HostedSessionRegistry {
       {
         maxLive: this.options.getSubagentMaxLive(),
         logger,
-        onUserCancelled: (subagent) => stateController?.recordUserCancelledSubagent(subagent),
+        onUserCancelled: (subagent, detail) =>
+          stateController?.recordUserCancelledSubagent(subagent, detail),
       },
     );
 

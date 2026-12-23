@@ -63,7 +63,11 @@ describe("server approvals", () => {
     expect(f.approvals.decide(id, "allow")).toBe("not_found");
     const second = f.request();
     f.approvals.decide(f.approvals.snapshot[0]!.id, "reject");
-    expect(await second).toMatchObject({ type: "cancel", abortRun: true });
+    expect(await second).toMatchObject({
+      type: "cancel",
+      abortRun: true,
+      cancelledByUser: true,
+    });
     expect(f.events).toEqual([
       "approval.required",
       "approval.resolved",
@@ -105,12 +109,16 @@ describe("server approvals", () => {
     const controller = new AbortController();
     const cancelled = f.request("write", controller.signal);
     controller.abort();
-    expect(await cancelled).toMatchObject({ type: "cancel", abortRun: true });
+    const cancelledResult = await cancelled;
+    expect(cancelledResult).toMatchObject({ type: "cancel", abortRun: true });
+    expect("cancelledByUser" in cancelledResult).toBe(false);
     expect(f.approvals.snapshot).toEqual([]);
     expect(f.request("write", controller.signal)).toMatchObject({ type: "cancel" });
     const last = f.request("write");
     f.approvals.close();
-    expect(await last).toMatchObject({ type: "cancel" });
+    const closedResult = await last;
+    expect(closedResult).toMatchObject({ type: "cancel" });
+    expect("cancelledByUser" in closedResult).toBe(false);
     expect(f.request()).toMatchObject({ type: "cancel" });
   });
 });

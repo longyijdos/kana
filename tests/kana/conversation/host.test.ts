@@ -1063,6 +1063,138 @@ describe("Kana conversation host", () => {
     },
   );
 
+  test("routes user-rejected subagent tool approvals to runtime_notice without waking the parent, while keeping non-user denials observable", async () => {
+    const env = createTempEnv();
+    const directory = getKanaConfigPaths(env).agentsDirectory;
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, "builder.md"), subagentProfile("Run build commands."));
+    const mainModel = new ControlledModel();
+    const childModel = new ControlledModel();
+    let runSubagent: KanaAgentOptions["runSubagent"];
+    let rejectWithUserFlag = true;
+    const host = createKanaConversationHost({
+      env,
+      createAgent: (_config, options = {}) => {
+        if (!options.subagentProfile) {
+          runSubagent = options.runSubagent;
+          return new Agent({
+            model: mainModel,
+            messages: options.messages,
+            resolveLeadingMessages: options.resolveLeadingMessages,
+            journal: options.journal,
+            beforeToolExecution: options.beforeToolExecution,
+            onRunCommitted: options.onRunCommitted,
+          });
+        }
+        return new Agent({
+          model: childModel,
+          journal: options.journal,
+          beforeToolExecution: options.beforeToolExecution,
+          onRunCommitted: options.onRunCommitted,
+          tools: [
+            {
+              name: "shell",
+              description: "Run shell command",
+              parameters: { type: "object", properties: {} },
+              execute: () => ({ content: "ran" }),
+            },
+          ],
+        });
+      },
+    });
+    const runtime = createRuntime(host);
+    runtime.setBeforeToolExecution(({ agent }) => {
+      if (agent.kind === "subagent") {
+        return rejectWithUserFlag
+          ? {
+              type: "cancel",
+              abortRun: true,
+              message: "Tool call rejected by user.",
+              cancelledByUser: true,
+            }
+          : {
+              type: "cancel",
+              abortRun: true,
+              message: "Tool shell requires interactive approval.",
+            };
+      }
+      return { type: "continue" };
+    });
+
+    try {
+      const sessionId = runtime.sessionId!;
+      const client = host.runtimeOptions.getSubagents(sessionId)!;
+      const [profile] = host.loadSubagentProfiles().profiles;
+      const events: string[] = [];
+      client.subscribe((event) => events.push(event.type));
+
+      const first = client.start({
+        profile: profile!,
+        task: "Run tests",
+        spawnToolCallId: "spawn-1",
+        run: runSubagent!,
+      });
+      await waitFor(() => childModel.requests.length === 1);
+      childModel.requests[0]!.complete(
+        [{ type: "tool_call", id: "call-shell-1", name: "shell", args: {} }],
+        "toolUse",
+      );
+      await waitFor(() => client.inspect(first.id)?.status === "cancelled");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(events).toEqual(["started", "observed"]);
+      expect(mainModel.requests).toHaveLength(0);
+      await expect(client.wait(first.id)).resolves.toMatchObject({
+        status: "cancelled",
+        error: "Tool call rejected by user.",
+      });
+
+      const nextTurn = runtime.submit(
+        createUserMessage({
+          content: "What happened?",
+          provenance: { kind: "user_input" },
+        }),
+      );
+      await waitFor(() => mainModel.requests.length === 1);
+      const notice = mainModel.requests[0]!.context.messages.find(
+        (message) => message.role === "user" && message.provenance.kind === "runtime_notice",
+      );
+      expect(notice?.role).toBe("user");
+      if (notice?.role === "user") {
+        expect(notice.content).toContain(
+          `Subagent \`${first.id}\` (builder): was cancelled because the user rejected approval for \`shell\`.`,
+        );
+      }
+      mainModel.requests[0]!.complete([{ type: "text", text: "Understood." }], "stop");
+      await nextTurn;
+
+      rejectWithUserFlag = false;
+      events.length = 0;
+      const second = client.start({
+        profile: profile!,
+        task: "Run tests headlessly",
+        spawnToolCallId: "spawn-2",
+        run: runSubagent!,
+      });
+      await waitFor(() => childModel.requests.length === 2);
+      childModel.requests[1]!.complete(
+        [{ type: "tool_call", id: "call-shell-2", name: "shell", args: {} }],
+        "toolUse",
+      );
+      await waitFor(() => client.inspect(second.id)?.status === "cancelled");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(events).toEqual(["started", "settled"]);
+      await expect(client.wait(second.id)).resolves.toMatchObject({
+        status: "cancelled",
+        error: "Tool shell requires interactive approval.",
+      });
+    } finally {
+      await runtime.close();
+      await host.close();
+    }
+  });
+
   test("keeps clean sessions and model changes in memory", async () => {
     const env = createTempEnv();
     process.env.KANA_HOME = env.KANA_HOME;

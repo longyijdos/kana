@@ -343,6 +343,41 @@ describe("tool approval controller", () => {
       expect(controller.activePrompt).toBeUndefined();
     },
   );
+
+  test("marks user Esc/Deny rejections with cancelledByUser and omits it on signal abort", async () => {
+    const editor = new LinesComponent(["editor"]) as unknown as Editor;
+    const layout = new AppLayout({ main: new LinesComponent(["transcript"]), bottom: editor });
+    const tui = createTuiStub();
+    const bottomArea = new BottomAreaController({ layout, tui, fallback: editor });
+    const controller = new ToolApprovalController({
+      config: { mode: "always" },
+      approvals: { version: 3, shell: { exactCommands: [], readOnlyCommands: [] } },
+      addTrustedShellCommand: createTrustedCommandAdder(),
+      editor,
+      bottomArea,
+      tui,
+      onApprovalRequired: () => {},
+    });
+    bottomArea.setFallback(() => controller.activePrompt ?? editor);
+
+    const escaped = controller.request(createToolCall("call_esc"), undefined);
+    controller.activePrompt?.handleInput?.("\x1b");
+    await expect(escaped).resolves.toEqual({
+      type: "cancel",
+      abortRun: true,
+      message: "Tool call rejected by user.",
+      cancelledByUser: true,
+    });
+
+    const abortController = new AbortController();
+    const aborted = controller.request(createToolCall("call_abort"), abortController.signal);
+    abortController.abort();
+    await expect(aborted).resolves.toEqual({
+      type: "cancel",
+      abortRun: true,
+      message: "Tool call rejected by user.",
+    });
+  });
 });
 
 function createTrustedCommandAdder() {

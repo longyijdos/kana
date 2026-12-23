@@ -342,6 +342,68 @@ describe("Kana subagent manager", () => {
     });
     await manager.close();
   });
+
+  test("suppresses auto-wake and notifies onUserCancelled for user-rejected approval but not non-user aborts", async () => {
+    const manager = new KanaSubagentManager();
+    const cancelledDetails: Array<{ id: string; detail: unknown }> = [];
+    const client = manager.bind(
+      manager.createOwner({ sessionId: "session-1", cwd: process.cwd(), persistent: false }),
+      {
+        maxLive: 2,
+        onUserCancelled: (subagent, detail) => cancelledDetails.push({ id: subagent.id, detail }),
+      },
+    );
+    const events: KanaSubagentEvent[] = [];
+    client.subscribe((event) => events.push(event));
+
+    const userRejected = client.start({
+      profile: profile(),
+      task: "Run shell command",
+      spawnToolCallId: "call-spawn-1",
+      run: async () => ({
+        status: "cancelled",
+        output: "",
+        messages: [],
+        terminalReason: "aborted",
+        error: "Tool call rejected by user.",
+        userCancellation: { reason: "approval_rejected", toolName: "shell" },
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(events.map((event) => event.type)).toEqual(["started", "observed"]);
+    expect(cancelledDetails).toEqual([
+      { id: userRejected.id, detail: { reason: "approval_rejected", toolName: "shell" } },
+    ]);
+    expect(client.context()).toEqual([]);
+    await expect(client.wait(userRejected.id)).resolves.toMatchObject({
+      status: "cancelled",
+      error: "Tool call rejected by user.",
+    });
+
+    events.length = 0;
+    const headlessDenied = client.start({
+      profile: profile(),
+      task: "Run shell command headlessly",
+      spawnToolCallId: "call-spawn-2",
+      run: async () => ({
+        status: "cancelled",
+        output: "",
+        messages: [],
+        terminalReason: "aborted",
+        error: "Tool shell requires interactive approval.",
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(events.map((event) => event.type)).toEqual(["started", "settled"]);
+    expect(cancelledDetails).toHaveLength(1);
+    await expect(client.wait(headlessDenied.id)).resolves.toMatchObject({
+      status: "cancelled",
+      error: "Tool shell requires interactive approval.",
+    });
+    await manager.close();
+  });
 });
 
 function profile(): KanaSubagentProfile {

@@ -7,6 +7,7 @@ export {
   type KanaSubagentRunContext,
   type KanaSubagentRunResult,
   type KanaSubagentSummary,
+  type KanaSubagentUserCancellation,
 } from "./manager";
 export {
   type KanaSubagentProfile,

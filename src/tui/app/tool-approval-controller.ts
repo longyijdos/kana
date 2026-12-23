@@ -1,7 +1,7 @@
-import type { BeforeToolExecutionResult } from "@/agent";
 import type { ToolCallContent } from "@/core";
 import {
   type ConversationAgentIdentity,
+  type ConversationBeforeToolExecutionResult,
   getShellCommand,
   type KanaToolApprovalConfig,
   type KanaToolApprovalMode,
@@ -29,7 +29,7 @@ type PendingApproval = {
   toolCall: ToolCallContent;
   signal?: AbortSignal;
   agent: ConversationAgentIdentity;
-  resolve: (result: BeforeToolExecutionResult) => void;
+  resolve: (result: ConversationBeforeToolExecutionResult) => void;
   settled: boolean;
   onAbort: () => void;
   component?: ToolApproval;
@@ -78,7 +78,7 @@ export class ToolApprovalController {
     toolCall: ToolCallContent,
     signal: AbortSignal | undefined,
     agent: ConversationAgentIdentity = { id: "main", label: "main", kind: "main" },
-  ): Promise<BeforeToolExecutionResult> {
+  ): Promise<ConversationBeforeToolExecutionResult> {
     if (!shouldRequestToolApproval({ mode: this.mode }, this.approvals, toolCall)) {
       return Promise.resolve({ type: "continue" });
     }
@@ -117,7 +117,7 @@ export class ToolApprovalController {
       const source = this.options.resolveToolSource?.(pending.toolCall);
       pending.component = new ToolApproval(
         pending.toolCall,
-        (decision) => this.finish(pending, decision),
+        (decision) => this.finish(pending, decision, decision === "no"),
         {
           allowAlways: shellCommand !== undefined,
           requesterName: pending.agent.kind === "subagent" ? pending.agent.profileName : "Kana",
@@ -137,7 +137,11 @@ export class ToolApprovalController {
     }
   }
 
-  private finish(pending: PendingApproval, decision: ToolApprovalDecision): void {
+  private finish(
+    pending: PendingApproval,
+    decision: ToolApprovalDecision,
+    cancelledByUser = false,
+  ): void {
     if (pending.settled) return;
     pending.settled = true;
     pending.signal?.removeEventListener("abort", pending.onAbort);
@@ -156,10 +160,16 @@ export class ToolApprovalController {
     if (decision === "always" && shellCommand !== undefined) {
       this.approvals = this.options.addTrustedShellCommand(shellCommand);
     }
+    const rejectedByUser = cancelledByUser && !pending.signal?.aborted;
     pending.resolve(
       decision === "yes" || decision === "always"
         ? { type: "continue" }
-        : { type: "cancel", abortRun: true, message: "Tool call rejected by user." },
+        : {
+            type: "cancel",
+            abortRun: true,
+            message: "Tool call rejected by user.",
+            ...(rejectedByUser ? { cancelledByUser: true } : {}),
+          },
     );
     this.options.tui.requestRender();
   }

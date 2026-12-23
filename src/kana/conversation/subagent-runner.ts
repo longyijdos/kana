@@ -13,7 +13,16 @@ import {
   type KanaSubagentRunContext,
   type KanaSubagentRunResult,
 } from "../subagents";
-import type { ConversationAgentIdentity } from "./runtime";
+import type {
+  ConversationAgentIdentity,
+  ConversationBoundBeforeToolExecutionHook,
+} from "./runtime";
+
+type SubagentApprovalRejection = {
+  readonly toolName: string;
+  readonly message?: string;
+  readonly cancelledByUser: boolean;
+};
 
 export type RunHostedSubagentOptions = {
   readonly env: NodeJS.ProcessEnv;
@@ -24,7 +33,7 @@ export type RunHostedSubagentOptions = {
   readonly createAgentProduct: (config: KanaConfig, options?: KanaAgentOptions) => Agent;
   readonly bindBeforeToolExecution: (
     agent: ConversationAgentIdentity,
-  ) => KanaAgentOptions["beforeToolExecution"];
+  ) => ConversationBoundBeforeToolExecutionHook | undefined;
   readonly recordAccounting: (
     logger: Logger,
     phase: string,
@@ -49,7 +58,35 @@ export function runHostedSubagent(
       },
     },
   };
-  let latestTurn: { terminalReason?: KanaSubagentRunResult["terminalReason"] } = {};
+  let latestTurn: {
+    terminalReason?: KanaSubagentRunResult["terminalReason"];
+    approvalRejection?: SubagentApprovalRejection;
+  } = {};
+  let activeSignal: AbortSignal | undefined;
+  const baseBeforeToolExecution = options.bindBeforeToolExecution({
+    id: context.agentId,
+    label: `${context.profile.name} · ${shortId(context.agentId)}`,
+    kind: "subagent",
+    profileName: context.profile.name,
+  });
+  const beforeToolExecution: KanaAgentOptions["beforeToolExecution"] = baseBeforeToolExecution
+    ? async (request) => {
+        const result = await baseBeforeToolExecution(request);
+        if (
+          result.type === "cancel" &&
+          (result.abortRun ?? true) &&
+          !activeSignal?.aborted &&
+          !request.signal?.aborted
+        ) {
+          latestTurn.approvalRejection ??= {
+            toolName: request.toolCall.name,
+            ...(result.message === undefined ? {} : { message: result.message }),
+            cancelledByUser: result.cancelledByUser === true,
+          };
+        }
+        return result;
+      }
+    : undefined;
   const journal = createKanaSubagentJournal({
     agentId: context.agentId,
     owner: context.owner,
@@ -72,12 +109,7 @@ export function runHostedSubagent(
       : undefined,
     customProviderSnapshot: options.customProviderSnapshot,
     journal,
-    beforeToolExecution: options.bindBeforeToolExecution({
-      id: context.agentId,
-      label: `${context.profile.name} · ${shortId(context.agentId)}`,
-      kind: "subagent",
-      profileName: context.profile.name,
-    }),
+    beforeToolExecution,
     onRunCommitted: ({ messages, compactions, state, event }) => {
       latestTurn.terminalReason = event.reason;
       if (!context.owner.persistent) return;
@@ -98,6 +130,7 @@ export function runHostedSubagent(
     setLiveSnapshot,
   }) => {
     latestTurn = {};
+    activeSignal = signal;
     const { provider, model: modelName } = agent.state.model.metadata;
     const resolvedModel = { provider, model: modelName };
     const startIndex = agent.state.messages.length;
@@ -114,7 +147,7 @@ export function runHostedSubagent(
       signal.throwIfAborted();
       await agent.prompt(message);
       await agent.waitForIdle();
-      const { terminalReason } = latestTurn;
+      const { terminalReason, approvalRejection } = latestTurn;
       const messages = agent.state.messages;
       const status =
         signal.aborted || terminalReason === "aborted"
@@ -122,12 +155,22 @@ export function runHostedSubagent(
           : terminalReason === "error"
             ? "errored"
             : "completed";
+      const rejection = !signal.aborted && status === "cancelled" ? approvalRejection : undefined;
       return {
         status,
         output: finalOutput(messages.slice(startIndex)),
         messages,
         model: resolvedModel,
         terminalReason,
+        ...(rejection?.message ? { error: rejection.message } : {}),
+        ...(rejection?.cancelledByUser
+          ? {
+              userCancellation: {
+                reason: "approval_rejected" as const,
+                toolName: rejection.toolName,
+              },
+            }
+          : {}),
         continuation: run,
       };
     } catch (error) {
@@ -142,6 +185,7 @@ export function runHostedSubagent(
         continuation: run,
       };
     } finally {
+      activeSignal = undefined;
       signal.removeEventListener("abort", abort);
     }
   };

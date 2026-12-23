@@ -95,13 +95,23 @@ export type ConversationAgentIdentity =
   | { id: string; label: string; kind: "main" }
   | { id: string; label: string; kind: "subagent"; profileName: string };
 
+export type ConversationBeforeToolExecutionResult =
+  | { type: "continue" }
+  | { type: "cancel"; abortRun?: boolean; message?: string; cancelledByUser?: boolean };
+
 type ConversationBeforeToolExecutionHook = (
   request: Parameters<BeforeToolExecutionHook>[0] & { agent: ConversationAgentIdentity },
-) => ReturnType<BeforeToolExecutionHook>;
+) => Promise<ConversationBeforeToolExecutionResult> | ConversationBeforeToolExecutionResult;
+
+export type ConversationBoundBeforeToolExecutionHook = (
+  request: Parameters<BeforeToolExecutionHook>[0],
+) => Promise<ConversationBeforeToolExecutionResult> | ConversationBeforeToolExecutionResult;
 
 type CreateConversationAgentOptions<TConfiguration> = {
   beforeToolExecution: BeforeToolExecutionHook;
-  bindBeforeToolExecution: (agent: ConversationAgentIdentity) => BeforeToolExecutionHook;
+  bindBeforeToolExecution: (
+    agent: ConversationAgentIdentity,
+  ) => ConversationBoundBeforeToolExecutionHook;
   messages?: readonly Message[];
   inbox?: AgentInboxSnapshot;
   sessionId?: string;
@@ -454,7 +464,7 @@ export class ConversationRuntime<TConfiguration = never> {
     inbox?: AgentInboxSnapshot,
   ): Agent {
     const bindBeforeToolExecution =
-      (agent: ConversationAgentIdentity): BeforeToolExecutionHook =>
+      (agent: ConversationAgentIdentity): ConversationBoundBeforeToolExecutionHook =>
       (request) =>
         this.beforeToolExecution?.({ ...request, agent }) ?? {
           type: "cancel",

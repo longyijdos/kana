@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { BeforeToolExecutionHook, BeforeToolExecutionResult } from "@/agent";
+import type { BeforeToolExecutionHook } from "@/agent";
 import type { ToolCallContent } from "@/core";
 import {
   type ConversationAgentIdentity,
+  type ConversationBeforeToolExecutionResult,
   getShellCommand,
   type KanaToolApprovalConfig,
   type KanaToolApprovals,
@@ -21,7 +22,7 @@ export type ServerApproval = {
 type PendingApproval = {
   public: ServerApproval;
   toolCall: ToolCallContent;
-  resolve: (result: BeforeToolExecutionResult) => void;
+  resolve: (result: ConversationBeforeToolExecutionResult) => void;
   cleanup: () => void;
 };
 
@@ -46,7 +47,7 @@ export class ServerApprovals {
 
   readonly request = (
     request: Parameters<BeforeToolExecutionHook>[0] & { agent: ConversationAgentIdentity },
-  ): Promise<BeforeToolExecutionResult> | BeforeToolExecutionResult => {
+  ): Promise<ConversationBeforeToolExecutionResult> | ConversationBeforeToolExecutionResult => {
     const { toolCall, signal, agent } = request;
     if (this.closed || signal?.aborted) return this.rejected();
     if (!this.requiresApproval(toolCall)) return { type: "continue" };
@@ -83,7 +84,7 @@ export class ServerApprovals {
       this.options.addTrustedShellCommand(getShellCommand(entry.toolCall)!);
     }
     if (decision === "never") this.temporaryNever = true;
-    this.finish(id, decision);
+    this.finish(id, decision, decision === "reject");
     if (decision === "always" || decision === "never") {
       for (const [pendingId, pending] of this.pending) {
         if (!this.requiresApproval(pending.toolCall)) this.finish(pendingId, "allow");
@@ -110,16 +111,21 @@ export class ServerApprovals {
     );
   }
 
-  private finish(id: string, decision: ApprovalDecision): void {
+  private finish(id: string, decision: ApprovalDecision, cancelledByUser = false): void {
     const entry = this.pending.get(id);
     if (!entry) return;
     this.pending.delete(id);
     entry.cleanup();
     this.options.emit("approval.resolved", { id, decision });
-    entry.resolve(decision === "reject" ? this.rejected() : { type: "continue" });
+    entry.resolve(decision === "reject" ? this.rejected(cancelledByUser) : { type: "continue" });
   }
 
-  private rejected(): BeforeToolExecutionResult {
-    return { type: "cancel", abortRun: true, message: "Tool call rejected by user." };
+  private rejected(cancelledByUser = false): ConversationBeforeToolExecutionResult {
+    return {
+      type: "cancel",
+      abortRun: true,
+      message: "Tool call rejected by user.",
+      ...(cancelledByUser ? { cancelledByUser: true } : {}),
+    };
   }
 }

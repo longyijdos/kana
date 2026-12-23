@@ -5,6 +5,7 @@ export {
 } from "./host";
 export {
   type ConversationAgentIdentity,
+  type ConversationBeforeToolExecutionResult,
   type ConversationInputQueueSnapshot,
   type ConversationRunSource,
   ConversationRuntime,

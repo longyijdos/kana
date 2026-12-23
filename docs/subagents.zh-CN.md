@@ -53,7 +53,7 @@ Host 从 conversation 的已校验 Agent 配置中派生 child 的模型和能�
 | `continue_subagent(agentId, message)` | 为仍被保留且上一轮已结算的 child 开启下一轮，沿用同一 ID、已提交的历史与 checkpoint，并立即返回新轮次。 |
 | `cancel_subagent(agentId, reason?)` | 中止一个所属的活动 child，并等待它结算。 |
 
-Parent runtime context 只投影活动和未观察终态 child 的身份、轮次、profile 与状态，不包含任务正文或输出。完成、报错和取消会像 Background Job completion 一样为 parent 排入一条有界通知；parent 使用 `wait_subagent` 消费结果。返回终态的 `wait_subagent` 会确认这一轮，并移除仍在等待的对应通知。开始下一轮会替换上一轮的结果，并清除上一轮仍在等待的通知。`cancel_subagent` 也会确认结果，而 TUI 发起的取消不会确认。Child 失败会产生 `errored` 结果，不会自动让 parent 失败。Spawn 成功后，child 与发起 spawn 的 tool invocation 和 parent turn 相互独立；它会继续运行，直到自然结束、被显式取消、session 被替换或删除，或者进程 shutdown。Session disposal 会等待其拥有的全部 child 结算。
+Parent runtime context 只投影活动和未观察终态 child 的身份、轮次、profile 与状态，不包含任务正文或输出。完成、报错和取消会像 Background Job completion 一样为 parent 排入一条有界通知；parent 使用 `wait_subagent` 消费结果。返回终态的 `wait_subagent` 会确认这一轮，并移除仍在等待的对应通知。开始下一轮会替换上一轮的结果，并清除上一轮仍在等待的通知。`cancel_subagent` 会直接确认结果；用户在 `/agents` 中取消 child 或拒绝 child 的工具审批则会抑制自动唤醒的完成通知，保留结果（含拒绝原因 `error`）供 `wait_subagent` 与 `continue_subagent` 使用，并在下一次 turn 通过 `runtime_notice` 告知主 Agent。Child 失败会产生 `errored` 结果，不会自动让 parent 失败。Spawn 成功后，child 与发起 spawn 的 tool invocation 和 parent turn 相互独立；它会继续运行，直到自然结束、被显式取消、session 被替换或删除，或者进程 shutdown。Session disposal 会等待其拥有的全部 child 结算。
 
 只有同一个托管 session 实例能续跑 child，新一轮计入 `max_live`。Manager 最多保留 32 个最近一轮已结束的 child。`continue_subagent` 接受 `completed`、`errored` 和 `cancelled`，不区分取消来源。仍在运行或不再保留的 child 不能续跑。不排队、不自动重试，也不重放之前的工具调用。
 

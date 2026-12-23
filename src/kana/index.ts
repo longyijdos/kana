@@ -51,6 +51,7 @@ export {
 export { formatKanaEnvironmentContext } from "./context";
 export {
   type ConversationAgentIdentity,
+  type ConversationBeforeToolExecutionResult,
   type ConversationInputQueueSnapshot,
   type ConversationRunSource,
   ConversationRuntime,
