@@ -121,9 +121,9 @@ export class WelcomeBlock implements Component {
       ...(savedSessionsAvailable ? [muted("  … /resume for more")] : []),
       "",
       bold(title("Highlights")),
-      text("  Subagent follow-up runs"),
-      text("  Named Custom providers"),
-      text("  Interrupted memory recovery"),
+      text("  Semantic themes & TUI refresh"),
+      text("  Prompt cache stability"),
+      text("  Shell timeout auto-background"),
       muted("  … /help for more"),
     ];
 

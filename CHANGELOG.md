@@ -1,3 +1,30 @@
+## [0.17.0](https://github.com/longyijdos/kana/compare/v0.16.0...v0.17.0) (2026-12-23)
+
+Kana v0.17.0 redesigns the TUI around a semantic theme system and height-stable tool grouping, preserves provider prompt caching across compaction, `/btw`, tools, memory, and `/fork`, automatically moves timed-out foreground `shell` commands to background Jobs, and unifies session state persistence and recovery on Session V8. Session V8 is not backward-compatible, `delegate_user_task` and `/task` have been removed, and custom user themes use a new semantic color schema; read the upgrade notes before updating.
+
+### Features
+
+- Redesign the TUI with a unified visual language, five built-in semantic themes (`kana-dark`, `kana-light`, `kana-moss`, `tokyo-night`, `rose-pine`), and live `/theme` hot-switching with synchronized syntax highlighting. Contiguous tool calls and provider-hosted web searches render inside height-stable groups with clustered read-only exploration and web searches, deferred reveal for fast tools, compact done stats, a dedicated `$ <command>` block for local `!` shell runs, and an inline `Plan` checklist below the status line.
+- Replace transient transcript status rows with a single whole-run `Working` indicator above the editor divider (settling in place to `Worked for …`), in-place `ActivityBlock` loading rows for MCP, compaction, and `/btw`, live provider retry countdowns across all four provider adapters, and a threshold-colored context meter with Git branch display in the status line.
+- Preserve provider prompt-cache prefixes across the Agent lifecycle: keep `update_goal`, MCP gateway tools, and subagent control tools statically registered while moving dynamic Skills, MCP catalogs, and subagent profiles into `runtime_context`; freeze `<memory>` at the end of `system` until compaction commits; run compaction and `/btw` over the exact projected conversation prefix; pass sticky session IDs for subagents, memory consolidation, and custom Responses endpoints; and preserve root `cacheAffinityId` and workspace-shared artifact blobs across `/fork` without rewriting history.
+- Automatically hand off timed-out foreground `shell` commands to session-owned background Jobs (returning captured output and `backgroundJobId`), and stop waiting on the process group after a top-level shell exits normally so explicitly backgrounded processes can outlive the call. Nested `run_code` calls, subagents, local `!` commands, and full Job capacity still terminate the process group on timeout.
+- Unify session state persistence and resume/fork recovery on Session V8 with generic `{ type: "state", key, value }` entries for durable todos and ephemeral jobs, subagents, wakes, and goals, plus one-shot `runtime_notice` delivery for recovery and user-initiated cancellations (`/jobs`, `/agents`, user-rejected subagent tool approvals, `/schedule`, and Goals) without mutating JSONL on open or duplicating completion wakeups.
+- Remove `delegate_user_task`, TUI `/task`, and the pre-execution hook `return` variant so tool approval hooks remain pure allow/cancel decisions.
+
+### Bug Fixes
+
+- Coordinate concurrent memory writes across multiple Kana processes with file locking, preserve detailed consolidation failure reasons, and follow main `/model` changes in automatic memory consolidation when `[memory.agent.model]` does not override them.
+- Retry pre-output inactivity timeouts and transient SSE stream errors across both Responses and Chat Completions providers within the shared `max_retries` budget, while aborting immediately on user cancellation.
+- Improve Responses and Chat Completions compatibility: preserve `web_search_call.id` during stateless Responses replay, skip empty assistant turns in Chat Completions replay, track sparse or interleaved streamed tool-call indexes accurately, and align DeepSeek and OpenAI Codex Responses requests.
+- Isolate `approvals.json` and user prompt templates in `--clean` mode so temporary runs neither load saved shell trust rules nor write back to them.
+- Render terminal provider errors directly in the transcript, omit the default approval-mode badge from the status line, and clarify fallback text when omitted tool output has no artifact.
+
+### Upgrade Notes
+
+- Session journals now use **V8** with no pre-V8 compatibility or automatic migration path. Back up `<KANA_HOME>/sessions` or finish active V6/V7 sessions before upgrading; v0.17.0 does not list or load pre-V8 sessions.
+- `delegate_user_task` and TUI `/task` have been removed. Remove `delegate_user_task` from any explicit `agent.tools` lists, subagent configs, or automation scripts.
+- Custom TUI themes under `<KANA_HOME>/themes` now require the 14 semantic color keys (`text`, `textSecondary`, `textMuted`, `border`, `rule`, `accent`, `heading`, `command`, `info`, `success`, `warning`, `error`, `diffInsertBg`, `diffDeleteBg`) plus `appearance` (`"dark"` or `"light"`) and optional `extends`. Legacy custom theme files using the previous keys must be migrated.
+
 ## [0.16.0](https://github.com/longyijdos/kana/compare/v0.15.0...v0.16.0) (2026-11-21)
 
 Kana v0.16.0 lets you continue settled subagents in the same session, loads every `providers/*.toml` file as a separately named Custom provider, and makes the `run_code` and foreground `shell` time limits configurable. Memory consolidation now recovers interrupted batches from JSONL daily entries. Custom provider IDs and the memory daily-file format changed; read the upgrade notes before updating.
