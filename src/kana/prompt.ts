@@ -24,6 +24,7 @@ import type { KanaSkill } from "./skills/types";
 import type { KanaSubagentSummary } from "./subagents";
 import type { KanaTodoItem } from "./todo";
 import type { KanaUserTask } from "./user-tasks";
+import type { WakeEvent } from "./wake-scheduler";
 
 const DEFAULT_SYSTEM_PROMPT =
   "You are Kana, a concise, practical assistant working in the user's current environment.";
@@ -51,6 +52,7 @@ export type BuildKanaPromptAssemblyOptions = CollectKanaEnvironmentContextOption
   toolSections?: readonly PromptToolSection[];
   resolveTodoState?: () => readonly KanaTodoItem[];
   resolveUserTaskState?: () => readonly KanaUserTask[];
+  resolveWakeState?: () => readonly WakeEvent[];
   resolveGoalState?: () => KanaGoalSnapshot | undefined;
   resolveSubagentState?: () => readonly KanaSubagentSummary[];
   resolveSubagentProfiles?: () => readonly KanaSubagentProfileContext[];
@@ -171,6 +173,14 @@ export function buildKanaPromptAssembly(
           {
             name: "user-tasks",
             render: () => formatUserTaskContext(options.resolveUserTaskState?.() ?? []),
+          },
+        ]
+      : []),
+    ...(options.resolveWakeState
+      ? [
+          {
+            name: "wakes",
+            render: () => formatWakeContext(options.resolveWakeState?.() ?? []),
           },
         ]
       : []),
@@ -317,6 +327,24 @@ function formatUserTaskContext(tasks: readonly KanaUserTask[]): PromptContextSta
     status: "active",
     content: JSON.stringify({
       tasks: tasks.map(({ id, task, status }) => ({ id, task, status })),
+    }),
+  };
+}
+
+function formatWakeContext(wakes: readonly WakeEvent[]): PromptContextState {
+  const agentWakes = wakes.filter((wake) => wake.origin === "agent");
+  if (agentWakes.length === 0) {
+    return { status: "inactive", content: JSON.stringify({ wakes: [] }) };
+  }
+  return {
+    status: "active",
+    content: JSON.stringify({
+      wakes: agentWakes.map((wake) => ({
+        id: wake.id,
+        dueAt: wake.dueAt.toISOString(),
+        ...(wake.everyMinutes === undefined ? {} : { everyMinutes: wake.everyMinutes }),
+        ...(wake.key === undefined ? {} : { key: wake.key }),
+      })),
     }),
   };
 }

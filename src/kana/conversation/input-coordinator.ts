@@ -130,7 +130,11 @@ type ConversationInputCoordinatorOptions = {
   canStartQueuedRun?: () => boolean;
   requestRun: (request: ConversationInputRunRequest) => Promise<ConversationInputRunResult>;
   onQueueChanged: (queue: ConversationInputQueueSnapshot) => void;
-  onGoalChanged: (change: ConversationGoalStateChange, goal: KanaGoalSnapshot) => void;
+  onGoalChanged: (
+    change: ConversationGoalStateChange,
+    goal: KanaGoalSnapshot,
+    discardReason?: "agent_reconfigured" | "session_changed" | "shutdown",
+  ) => void;
   getLogger: () => Logger;
 };
 
@@ -284,7 +288,7 @@ export class ConversationInputCoordinator {
     if (!discarded) {
       return;
     }
-    this.options.onGoalChanged("discarded", discarded);
+    this.options.onGoalChanged("discarded", discarded, reason);
     this.options.getLogger().info("conversation.goal_discarded", {
       goalId: discarded.id,
       admittedRounds: discarded.admittedRounds,

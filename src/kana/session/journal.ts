@@ -12,22 +12,18 @@ import {
   type ToolResultMessage,
 } from "@/core";
 import {
-  formatKanaTodoWriteAcknowledgement,
-  type KanaTodoItem,
-  normalizeKanaTodoItems,
-} from "../todo";
-import {
   type AppendCompactionOptions,
   type AppendKanaSessionMessagesOptions,
   type AppendSnapshotOptions,
+  type AppendStateOptions,
   contextCheckpointToEntry,
   createEntryId,
   createMessageEntry,
   type KanaSessionContextCompactionEntry,
   type KanaSessionMessageEntry,
   type KanaSessionMetadata,
+  type KanaSessionStateEntry,
   type KanaSessionTimelineEntry,
-  type KanaSessionTodoStateEntry,
   type KanaSessionTurnEndEntry,
   type KanaSessionTurnOutcome,
   type KanaSessionTurnStartEntry,
@@ -37,6 +33,21 @@ import {
 
 const INTERRUPTED_TOOL_RESULT =
   "Kana was interrupted before this tool result was recorded. The tool may have completed; do not retry it automatically.";
+
+export type CommittedToolResultOverride = {
+  readonly content: string;
+  readonly result?: unknown;
+  readonly isError: boolean;
+};
+
+export type RecoverInterruptedTurnOptions = {
+  readonly resolveCommittedToolResult?: (
+    toolCall: ToolCallContent,
+    committedStates: readonly KanaSessionStateEntry[],
+  ) => CommittedToolResultOverride | undefined;
+  readonly extraRecoveryLines?: readonly string[];
+  readonly postRecoveryState?: ReadonlyMap<string, unknown>;
+};
 
 type JournalState = {
   tailId: string | null;
@@ -48,8 +59,8 @@ type JournalState = {
   messageIdSet: Set<string>;
   logicalMessageIds: Set<MessageId>;
   compactionIds: Set<string>;
-  todoToolCallIds: Set<string>;
-  activeTurnTodoStates: Map<string, readonly KanaTodoItem[]>;
+  stateToolCallKeys: Set<string>;
+  activeTurnToolStates: Map<string, KanaSessionStateEntry[]>;
 };
 
 export class KanaSessionJournal {
@@ -64,8 +75,8 @@ export class KanaSessionJournal {
     messageIdSet: new Set<string>(),
     logicalMessageIds: new Set<MessageId>(),
     compactionIds: new Set<string>(),
-    todoToolCallIds: new Set<string>(),
-    activeTurnTodoStates: new Map<string, readonly KanaTodoItem[]>(),
+    stateToolCallKeys: new Set<string>(),
+    activeTurnToolStates: new Map<string, KanaSessionStateEntry[]>(),
   };
   private fileCreated: boolean;
   private writeFailed = false;
@@ -82,6 +93,10 @@ export class KanaSessionJournal {
 
   get activeTurnId(): string | undefined {
     return this.state.activeTurn?.turnId;
+  }
+
+  get isPersisted(): boolean {
+    return this.fileCreated;
   }
 
   startTurn(
@@ -166,35 +181,50 @@ export class KanaSessionJournal {
     return entry;
   }
 
-  appendTodoState(
-    turnId: string,
-    toolCallId: string,
-    items: readonly KanaTodoItem[],
-    options: AppendKanaSessionMessagesOptions & { parentToolCallId?: string } = {},
-  ): KanaSessionTodoStateEntry {
-    this.assertActiveTurn(turnId);
-    if (!toolCallId) {
-      throw new Error("Todo state tool call id cannot be empty.");
+  appendState(
+    key: string,
+    value: unknown,
+    options: AppendStateOptions = {},
+  ): KanaSessionStateEntry {
+    if (!key.trim()) {
+      throw new Error("Session state key cannot be empty.");
     }
-    if (this.state.todoToolCallIds.has(toolCallId)) {
-      throw new Error(`Todo state for tool call ${toolCallId} has already been persisted.`);
+    if (options.turnId !== undefined) {
+      this.assertActiveTurn(options.turnId);
     }
-    const ownerId = options.parentToolCallId ?? toolCallId;
-    const ownerName = options.parentToolCallId === undefined ? "todo_write" : "run_code";
-    if (!findToolCall(this.state.activeTurnMessages, ownerId, ownerName)) {
-      throw new Error(`Todo state references unknown ${ownerName} call ${ownerId}.`);
+    if (options.parentToolCallId !== undefined && options.toolCallId === undefined) {
+      throw new Error("Nested session state entry requires a toolCallId.");
+    }
+    if (options.toolCallId !== undefined) {
+      if (!this.state.activeTurn) {
+        throw new Error("Tool-scoped session state requires an active session turn.");
+      }
+      if (!options.toolCallId) {
+        throw new Error("Session state tool call id cannot be empty.");
+      }
+      const dedupeKey = stateToolCallKey(key, options.toolCallId);
+      if (this.state.stateToolCallKeys.has(dedupeKey)) {
+        throw new Error(
+          `Session state "${key}" for tool call ${options.toolCallId} has already been persisted.`,
+        );
+      }
+      const ownerId = options.parentToolCallId ?? options.toolCallId;
+      if (!findToolCall(this.state.activeTurnMessages, ownerId)) {
+        throw new Error(`Session state "${key}" references unknown tool call ${ownerId}.`);
+      }
     }
 
-    const entry: KanaSessionTodoStateEntry = {
-      type: "todo_state",
+    const entry: KanaSessionStateEntry = {
+      type: "state",
       id: createEntryId(),
       parentId: this.state.tailId,
       timestamp: options.timestamp ?? new Date().toISOString(),
-      toolCallId,
+      key,
+      value,
+      ...(options.toolCallId === undefined ? {} : { toolCallId: options.toolCallId }),
       ...(options.parentToolCallId === undefined
         ? {}
         : { parentToolCallId: options.parentToolCallId }),
-      items: normalizeKanaTodoItems(items),
     };
     this.appendEntries([entry]);
     return entry;
@@ -290,16 +320,19 @@ export class KanaSessionJournal {
       throw new Error("Context compaction references messages that have not been persisted.");
     }
 
-    if (options.todoState !== undefined) {
-      const todoEntry: KanaSessionTodoStateEntry = {
-        type: "todo_state",
-        id: createEntryId(),
-        parentId,
-        timestamp,
-        items: normalizeKanaTodoItems(options.todoState),
-      };
-      entries.push(todoEntry);
-      parentId = todoEntry.id;
+    if (options.state !== undefined) {
+      for (const [key, value] of options.state) {
+        const stateEntry: KanaSessionStateEntry = {
+          type: "state",
+          id: createEntryId(),
+          parentId,
+          timestamp,
+          key,
+          value,
+        };
+        entries.push(stateEntry);
+        parentId = stateEntry.id;
+      }
     }
 
     const endEntry: KanaSessionTurnEndEntry = {
@@ -316,7 +349,7 @@ export class KanaSessionJournal {
     return entries;
   }
 
-  recoverInterruptedTurn(): {
+  recoverInterruptedTurn(options: RecoverInterruptedTurnOptions = {}): {
     entries: readonly KanaSessionTimelineEntry[];
     turnId: string;
     unknownToolCallCount: number;
@@ -334,45 +367,73 @@ export class KanaSessionJournal {
     let unknownToolCallCount = 0;
     for (const toolCall of unresolvedToolCalls) {
       // A missing result cannot distinguish "never started" from "completed
-      // before the process exited". Record an unknown outcome, never a retry.
-      const acceptedTodoState = this.state.activeTurnTodoStates.get(toolCall.id);
-      const isAcceptedTodoWrite = toolCall.name === "todo_write" && acceptedTodoState !== undefined;
-      unknownToolCallCount += isAcceptedTodoWrite ? 0 : 1;
-      const content = isAcceptedTodoWrite
-        ? formatKanaTodoWriteAcknowledgement(acceptedTodoState)
-        : INTERRUPTED_TOOL_RESULT;
+      // before the process exited". Record an unknown outcome unless a state
+      // slice already committed the tool's effect atomically.
+      const committedStates = this.state.activeTurnToolStates.get(toolCall.id) ?? [];
+      const override =
+        committedStates.length > 0
+          ? options.resolveCommittedToolResult?.(toolCall, committedStates)
+          : undefined;
+      unknownToolCallCount += override ? 0 : 1;
       const message: ToolResultMessage = {
         ...createMessageIdentity({ kind: "tool_result" }),
         role: "tool",
         toolCallId: toolCall.id,
         toolName: toolCall.name,
-        content,
-        result: isAcceptedTodoWrite
-          ? { status: acceptedTodoState.length === 0 ? "cleared" : "updated" }
+        content: override ? override.content : INTERRUPTED_TOOL_RESULT,
+        result: override
+          ? override.result
           : {
               status: "unknown",
               message: INTERRUPTED_TOOL_RESULT,
             },
-        isError: !isAcceptedTodoWrite,
+        isError: override ? override.isError : true,
       };
       const entry = createMessageEntry(message, parentId, timestamp);
       entries.push(entry);
       parentId = entry.id;
     }
 
+    const summaryLine =
+      unknownToolCallCount > 0
+        ? `The previous agent run was interrupted. ${unknownToolCallCount} tool call outcome(s) are unknown and must not be retried automatically.`
+        : "The previous agent run was interrupted. Continue only from messages that were fully recorded.";
+    const extraLines = options.extraRecoveryLines ?? [];
     const recoveryMessage = createMessageEntry(
       createUserMessage({
         provenance: { kind: "recovery" },
-        content:
-          unknownToolCallCount > 0
-            ? `[Session recovery]\nThe previous agent run was interrupted. ${unknownToolCallCount} tool call outcome(s) are unknown and must not be retried automatically.`
-            : "[Session recovery]\nThe previous agent run was interrupted. Continue only from messages that were fully recorded.",
+        content: [
+          "[Session recovery]",
+          summaryLine,
+          ...(extraLines.length > 0
+            ? [
+                "",
+                "The following runtime items from the previous process are no longer active:",
+                ...extraLines,
+              ]
+            : []),
+        ].join("\n"),
       }),
       parentId,
       timestamp,
     );
     entries.push(recoveryMessage);
     parentId = recoveryMessage.id;
+
+    if (options.postRecoveryState !== undefined) {
+      for (const [key, value] of options.postRecoveryState) {
+        const stateEntry: KanaSessionStateEntry = {
+          type: "state",
+          id: createEntryId(),
+          parentId,
+          timestamp,
+          key,
+          value,
+        };
+        entries.push(stateEntry);
+        parentId = stateEntry.id;
+      }
+    }
 
     const endEntry: KanaSessionTurnEndEntry = {
       type: "turn_end",
@@ -469,7 +530,7 @@ export class KanaSessionJournal {
         }
         this.state.activeTurn = entry;
         this.state.activeTurnMessages = [];
-        this.state.activeTurnTodoStates.clear();
+        this.state.activeTurnToolStates.clear();
         this.state.turnIds.add(entry.turnId);
         break;
 
@@ -503,23 +564,27 @@ export class KanaSessionJournal {
         this.state.compactionIds.add(entry.id);
         break;
 
-      case "todo_state":
-        if (!this.state.activeTurn) {
-          throw new Error(`Kana session todo state ${entry.id} is outside a turn.`);
-        }
+      case "state":
         if (entry.toolCallId !== undefined) {
-          if (this.state.todoToolCallIds.has(entry.toolCallId)) {
-            throw new Error(`Duplicate Kana todo tool call id: ${entry.toolCallId}`);
+          if (!this.state.activeTurn) {
+            throw new Error(`Kana session state ${entry.id} with toolCallId is outside a turn.`);
           }
-          const ownerId = entry.parentToolCallId ?? entry.toolCallId;
-          const ownerName = entry.parentToolCallId === undefined ? "todo_write" : "run_code";
-          if (!findToolCall(this.state.activeTurnMessages, ownerId, ownerName)) {
+          const dedupeKey = stateToolCallKey(entry.key, entry.toolCallId);
+          if (this.state.stateToolCallKeys.has(dedupeKey)) {
             throw new Error(
-              `Kana session todo state ${entry.id} references unknown ${ownerName} call ${ownerId}.`,
+              `Duplicate Kana state "${entry.key}" tool call id: ${entry.toolCallId}`,
             );
           }
-          this.state.todoToolCallIds.add(entry.toolCallId);
-          this.state.activeTurnTodoStates.set(entry.toolCallId, entry.items);
+          const ownerId = entry.parentToolCallId ?? entry.toolCallId;
+          if (!findToolCall(this.state.activeTurnMessages, ownerId)) {
+            throw new Error(
+              `Kana session state ${entry.id} references unknown tool call ${ownerId}.`,
+            );
+          }
+          this.state.stateToolCallKeys.add(dedupeKey);
+          const list = this.state.activeTurnToolStates.get(entry.toolCallId) ?? [];
+          list.push(entry);
+          this.state.activeTurnToolStates.set(entry.toolCallId, list);
         }
         break;
 
@@ -527,7 +592,7 @@ export class KanaSessionJournal {
         this.assertActiveTurn(entry.turnId);
         this.state.activeTurn = undefined;
         this.state.activeTurnMessages = [];
-        this.state.activeTurnTodoStates.clear();
+        this.state.activeTurnToolStates.clear();
         break;
     }
 
@@ -589,7 +654,6 @@ function findUnresolvedToolCalls(messages: readonly Message[]): ToolCallContent[
 function findToolCall(
   messages: readonly Message[],
   toolCallId: string,
-  toolName: string,
 ): ToolCallContent | undefined {
   for (const message of messages) {
     if (message.role !== "assistant") {
@@ -597,11 +661,15 @@ function findToolCall(
     }
     const toolCall = message.content.find(
       (content): content is ToolCallContent =>
-        content.type === "tool_call" && content.id === toolCallId && content.name === toolName,
+        content.type === "tool_call" && content.id === toolCallId,
     );
     if (toolCall) {
       return toolCall;
     }
   }
   return undefined;
+}
+
+function stateToolCallKey(key: string, toolCallId: string): string {
+  return `${key}\u0000${toolCallId}`;
 }

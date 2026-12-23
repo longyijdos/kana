@@ -10,9 +10,8 @@ import {
   type UserMessage,
 } from "@/core";
 import { formatError, parseWithSchema } from "@/utils";
-import { type KanaTodoItem, normalizeKanaTodoItems } from "../todo";
 
-export const SESSION_VERSION = 7;
+export const SESSION_VERSION = 8;
 const CONTEXT_SUMMARY_FORMAT = "kana-context-summary-v1";
 const DEFAULT_SESSION_TITLE = "Untitled session";
 const MAX_SESSION_TITLE_LENGTH = 80;
@@ -115,21 +114,22 @@ export type KanaSessionContextCompactionEntry = {
   readonly memoryPrompt?: string;
 };
 
-export type KanaSessionTodoStateEntry = {
-  readonly type: "todo_state";
+export type KanaSessionStateEntry = {
+  readonly type: "state";
   readonly id: string;
   readonly parentId: string | null;
   readonly timestamp: string;
+  readonly key: string;
+  readonly value: unknown;
   readonly toolCallId?: string;
   readonly parentToolCallId?: string;
-  readonly items: readonly KanaTodoItem[];
 };
 
 export type KanaSessionTimelineEntry =
   | KanaSessionTurnStartEntry
   | KanaSessionMessageEntry
   | KanaSessionContextCompactionEntry
-  | KanaSessionTodoStateEntry
+  | KanaSessionStateEntry
   | KanaSessionTurnEndEntry;
 
 export type CreateKanaSessionOptions = {
@@ -156,7 +156,7 @@ export type LoadKanaSessionResult = {
   readonly metadata: KanaSessionMetadata;
   readonly messages: readonly Message[];
   readonly timeline: readonly KanaSessionTimelineEntry[];
-  readonly todoState: readonly KanaTodoItem[];
+  readonly state: ReadonlyMap<string, unknown>;
   readonly contextCheckpoint?: ContextCheckpoint;
   readonly memoryPrompt?: string;
   readonly recoveredInterruptedTurn?: {
@@ -171,9 +171,15 @@ export type AppendCompactionOptions = {
   readonly memoryPrompt?: string;
 };
 
+export type AppendStateOptions = AppendKanaSessionMessagesOptions & {
+  readonly turnId?: string;
+  readonly toolCallId?: string;
+  readonly parentToolCallId?: string;
+};
+
 export type AppendSnapshotOptions = AppendKanaSessionMessagesOptions & {
   readonly compactions?: readonly ContextCheckpoint[];
-  readonly todoState?: readonly KanaTodoItem[];
+  readonly state?: ReadonlyMap<string, unknown>;
 };
 
 export function createEntryId(): string {
@@ -431,17 +437,13 @@ const TIMELINE_ENTRY_SCHEMAS = {
     usage: Type.Optional(MODEL_USAGE_SCHEMA),
     memoryPrompt: Type.Optional(Type.String()),
   }),
-  todo_state: Type.Object({
-    type: Type.Literal("todo_state"),
+  state: Type.Object({
+    type: Type.Literal("state"),
     ...ENTRY_IDENTITY,
+    key: nonEmptyString,
+    value: Type.Unknown(),
     toolCallId: Type.Optional(nonEmptyString),
     parentToolCallId: Type.Optional(nonEmptyString),
-    items: Type.Array(
-      Type.Object(
-        { content: Type.String(), status: Type.Enum(["pending", "in_progress", "completed"]) },
-        { additionalProperties: false },
-      ),
-    ),
   }),
   turn_end: Type.Object({
     type: Type.Literal("turn_end"),
@@ -463,7 +465,7 @@ const TIMELINE_ENTRY_LABELS: Record<keyof typeof TIMELINE_ENTRY_SCHEMAS, string>
   turn_start: "turn start",
   message: "message entry",
   context_compaction: "compaction entry",
-  todo_state: "todo state",
+  state: "state entry",
   turn_end: "turn end",
 };
 
@@ -490,7 +492,11 @@ export function parseTimelineEntry(
 
   const failure = `Invalid Kana session ${TIMELINE_ENTRY_LABELS[type]}: ${filePath}:${lineNumber}`;
   const entry = parseRecord(TIMELINE_ENTRY_SCHEMAS[type], parsed, failure);
-  if (entry.type === "todo_state" && !isPersistedTodoState(entry)) {
+  if (
+    entry.type === "state" &&
+    entry.parentToolCallId !== undefined &&
+    entry.toolCallId === undefined
+  ) {
     throw new Error(failure);
   }
   return entry as KanaSessionTimelineEntry;
@@ -501,24 +507,6 @@ function parseRecord<T extends TSchema>(schema: T, value: unknown, failure: stri
     return parseWithSchema(schema, value, "record");
   } catch (error) {
     throw new Error(`${failure} (${formatError(error)})`, { cause: error });
-  }
-}
-
-// Persisted todo lists are already normalized; a nested todo state must name
-// the run_code call that owns it.
-function isPersistedTodoState(entry: {
-  readonly toolCallId?: string;
-  readonly parentToolCallId?: string;
-  readonly items: readonly KanaTodoItem[];
-}): boolean {
-  if (entry.parentToolCallId !== undefined && entry.toolCallId === undefined) {
-    return false;
-  }
-  try {
-    const normalized = normalizeKanaTodoItems(entry.items);
-    return normalized.every((item, index) => item.content === entry.items[index]?.content);
-  } catch {
-    return false;
   }
 }
 

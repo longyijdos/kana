@@ -77,6 +77,7 @@ import {
   type ConversationRuntimeOptions,
   type ConversationSessionSnapshot,
 } from "./runtime";
+import { readPersistedTodoState } from "./session-state";
 import { runHostedSubagent } from "./subagent-runner";
 
 export type KanaLaunchMode = "normal" | "clean";
@@ -184,6 +185,7 @@ export class KanaConversationHost<TConfiguration = never> {
     this.enableScheduledWakeTool = options.enableScheduledWakeTool ?? true;
     this.enableUserTasks = options.enableUserTasks ?? false;
     this.applyAgentConfiguration = options.applyAgentConfiguration;
+    this.wakeScheduler = createWakeScheduler();
     this.sessionRegistry = new HostedSessionRegistry({
       env: this.env,
       persistent: this.persistent,
@@ -191,10 +193,11 @@ export class KanaConversationHost<TConfiguration = never> {
       getBackgroundJobMaxConcurrent: () => this.configData.agent.backgroundJobs.maxConcurrent,
       getSubagentMaxLive: () => this.configData.agent.subagents.maxLive,
       isMemoryEnabled: () => this.customizations !== undefined && this.configData.memory.enabled,
+      enableUserTasks: this.enableUserTasks,
+      wakeScheduler: this.wakeScheduler,
     });
     this.memoryConsolidationQueue = createMemoryConsolidationQueue();
     this.memoryConsolidation = this.createMemoryConsolidation();
-    this.wakeScheduler = createWakeScheduler();
 
     this.initialSession = this.sessionRegistry.initialize(options.session ?? { type: "new" });
 
@@ -286,6 +289,7 @@ export class KanaConversationHost<TConfiguration = never> {
       ...(this.enableUserTasks
         ? { getUserTasks: (sessionId: string) => registry.getUserTasks(sessionId) }
         : {}),
+      onGoalStateChanged: (sessionId, goal) => registry.recordGoalState(sessionId, goal),
       disposeSession: (sessionId, source, foregroundSettled) =>
         registry.disposeSession(sessionId, source, foregroundSettled),
       wakeScheduler: this.wakeScheduler,
@@ -555,6 +559,7 @@ export class KanaConversationHost<TConfiguration = never> {
       backgroundJobs: sessionBinding.backgroundJobs,
       subagents: this.persistent ? sessionBinding.subagents : undefined,
       userTasks: this.enableUserTasks ? sessionBinding.userTasks : undefined,
+      resolveLeadingMessages: sessionBinding.resolveLeadingMessages,
       subagentProfiles: this.subagentProfileSnapshot.profiles,
       resolveSkills: this.customizations
         ? () => this.customizations!.skills.load().skills.filter((skill) => skill.enabled)
@@ -772,7 +777,7 @@ function toSessionSnapshot(session: LoadKanaSessionResult): ConversationSessionS
     id: session.metadata.id,
     messages: session.messages,
     timeline: session.timeline,
-    todoState: session.todoState,
+    todoState: readPersistedTodoState(session.state),
     contextCheckpoint: session.contextCheckpoint,
   };
 }

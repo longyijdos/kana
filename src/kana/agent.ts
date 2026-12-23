@@ -69,6 +69,7 @@ export type KanaAgentOptions = Pick<
   | "messages"
   | "onRunCommitted"
   | "onCompactionCommitted"
+  | "resolveLeadingMessages"
   | "journal"
   | "logger"
 > & {
@@ -321,6 +322,10 @@ export function createKanaAgent(
         resolveUserTaskState: options.userTasks
           ? () => options.userTasks?.context() ?? []
           : undefined,
+        resolveWakeState:
+          options.wakeScheduler && options.sessionId
+            ? () => options.wakeScheduler!.list(options.sessionId)
+            : undefined,
         resolveGoalState: resolveGoal,
         resolveSubagentState: hasSubagents ? () => subagents.context() : undefined,
         resolveSubagentProfiles: hasSubagents
@@ -355,6 +360,7 @@ export function createKanaAgent(
     beforeToolExecution: options.beforeToolExecution,
     inbox: options.inbox,
     messages: subagentProfile ? undefined : options.messages,
+    resolveLeadingMessages: subagentProfile ? undefined : options.resolveLeadingMessages,
     onRunCommitted: options.onRunCommitted,
     onCompactionCommitted: options.onCompactionCommitted,
     journal: options.journal,

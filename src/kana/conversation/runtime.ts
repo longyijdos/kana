@@ -134,6 +134,7 @@ export type ConversationRuntimeOptions<TConfiguration> = {
   getBackgroundJobs?: (sessionId: string) => BackgroundJobClient | undefined;
   getSubagents?: (sessionId: string) => KanaSubagentClient | undefined;
   getUserTasks?: (sessionId: string) => KanaUserTaskManager | undefined;
+  onGoalStateChanged?: (sessionId: string | undefined, goal: KanaGoalSnapshot) => void;
   disposeSession?: (
     sessionId: string,
     source: "session_disposal" | "shutdown",
@@ -181,7 +182,10 @@ export class ConversationRuntime<TConfiguration = never> {
       onQueueChanged: (queue) => {
         this.emit({ type: "input_queue_changed", queue });
       },
-      onGoalChanged: (change, goal) => {
+      onGoalChanged: (change, goal, discardReason) => {
+        if (change !== "discarded" || discardReason === "agent_reconfigured") {
+          options.onGoalStateChanged?.(this.sessionData?.id, goal);
+        }
         this.emit({
           type: "goal_state_changed",
           change,

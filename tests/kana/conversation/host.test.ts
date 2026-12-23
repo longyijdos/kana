@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Message, ToolResultArtifact } from "@/core";
+import { createUserMessage, type Message, type ToolResultArtifact } from "@/core";
+import { createJobOutputTool } from "@/tools";
 import { Agent, createModelCompactPolicy } from "../../../src/agent";
 import {
   appendKanaMemory,
@@ -35,8 +36,12 @@ import {
 } from "../../../src/kana/artifacts";
 import { createKanaAgentModelRuntime } from "../../../src/kana/model";
 import { buildKanaPromptAssembly } from "../../../src/kana/prompt";
-import { getKanaSubagentDirectory } from "../../../src/kana/subagents";
-import { createRememberTool, createTodoWriteTool } from "../../../src/kana/tools";
+import { createKanaSubagentJournal, getKanaSubagentDirectory } from "../../../src/kana/subagents";
+import {
+  createRememberTool,
+  createTodoWriteTool,
+  createWaitSubagentTool,
+} from "../../../src/kana/tools";
 import { MockModel } from "../../../src/providers/mock";
 import { deferred, waitFor } from "../../helpers/async-control";
 import { ControlledModel } from "../../helpers/controlled-model";
@@ -654,7 +659,9 @@ describe("Kana conversation host", () => {
           host.runtimeOptions.getSessionTimeline(runtime.sessionId!),
         );
         expect(
-          runtime.session!.timeline.filter((entry) => entry.type === "todo_state"),
+          runtime.session!.timeline.filter(
+            (entry) => entry.type === "state" && entry.key === "todo",
+          ),
         ).toHaveLength(2);
         model.requests[1]!.complete("Tracked.");
         await run;
@@ -663,7 +670,10 @@ describe("Kana conversation host", () => {
         expect(runtime.session!.timeline.map((entry) => entry.id)).toEqual(
           saved.timeline.map((entry) => entry.id),
         );
-        const changes = saved.timeline.filter((entry) => entry.type === "todo_state");
+        const changes = saved.timeline.filter(
+          (entry): entry is Extract<typeof entry, { type: "state" }> =>
+            entry.type === "state" && entry.key === "todo",
+        );
         expect(changes).toHaveLength(2);
         expect(changes.map((entry) => entry.parentToolCallId)).toEqual([
           "outer-todo",
@@ -1172,7 +1182,9 @@ describe("Kana conversation host", () => {
     const todoState: KanaTodoItem[] = [
       { content: "Preserve the source plan", status: "in_progress" },
     ];
-    createKanaSessionJournal(source).appendSnapshot([], { todoState });
+    createKanaSessionJournal(source).appendSnapshot([], {
+      state: new Map([["todo", todoState]]),
+    });
     let resolveTodoState: (() => readonly KanaTodoItem[]) | undefined;
     const host = createKanaConversationHost({
       env,
@@ -1202,7 +1214,9 @@ describe("Kana conversation host", () => {
 
     const loadedFork = readOwnedSession(fork.id, env);
     expect(loadedFork.todoState).toEqual(todoState);
-    expect(loadedFork.timeline.some((entry) => entry.type === "todo_state")).toBe(true);
+    expect(
+      loadedFork.timeline.some((entry) => entry.type === "state" && entry.key === "todo"),
+    ).toBe(true);
 
     await host.close();
   });
@@ -1674,6 +1688,225 @@ describe("Kana conversation host", () => {
     await runtime.close();
     await host.close();
   });
+
+  test("resumes dangling runtime state without mutating disk until next turn, restores user tasks, and isolates forks", async () => {
+    const env = createTempEnv();
+    process.env.KANA_HOME = env.KANA_HOME;
+    const cwd = process.cwd();
+    const session = createKanaSession({ cwd, env, id: "resume-runtime-state" });
+    const journal = createKanaSessionJournal(session);
+
+    const subagentJournal = createKanaSubagentJournal({
+      agentId: "agent_settled",
+      owner: { sessionId: session.id, cwd, persistent: true },
+      profile: {
+        name: "reviewer",
+        description: "Review",
+        instructions: "Review code.",
+        tools: ["read"],
+        digest: "digest-r",
+      },
+      task: "Review diff",
+      spawnToolCallId: "call-sub",
+      env,
+    })!;
+    subagentJournal.startRun({
+      runId: "sub-r1",
+      messages: [createUserMessage({ content: "Review diff", provenance: { kind: "user_input" } })],
+    });
+    subagentJournal.appendMessage({
+      runId: "sub-r1",
+      message: {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Diff looks clean." }],
+      },
+    });
+    subagentJournal.endRun({ runId: "sub-r1", reason: "stop" });
+
+    journal.startTurn("turn-1", [
+      createUserMessage({ content: "Launch async work", provenance: { kind: "user_input" } }),
+    ]);
+    journal.appendState("background-jobs", [
+      {
+        id: "job_prev",
+        kind: "shell",
+        label: "bun test",
+        status: "running",
+        exitCode: null,
+      },
+    ]);
+    journal.appendState("subagents", [
+      {
+        id: "agent_settled",
+        runNumber: 1,
+        profile: "reviewer",
+        label: "Review diff",
+        status: "running",
+      },
+    ]);
+    journal.appendState("wakes", [
+      {
+        id: "wake_prev",
+        dueAt: "2026-08-01T00:15:00.000Z",
+        message: "Check build",
+      },
+    ]);
+    journal.appendState("user-tasks", [
+      {
+        id: "task_prev",
+        task: "Confirm changelog",
+        createdAt: "2026-08-01T00:00:00.000Z",
+      },
+    ]);
+    journal.appendState("goal", {
+      status: "active",
+      objective: "Ship release",
+    });
+    journal.appendMessage("turn-1", {
+      ...messageIdentityForTest("assistant"),
+      role: "assistant",
+      stopReason: "stop",
+      content: [{ type: "text", text: "Waiting on background tasks." }],
+    });
+    journal.endTurn("turn-1", "stop");
+
+    const beforeResume = readFileSync(session.path, "utf8");
+    const buildTestAgent =
+      (model: ControlledModel) =>
+      (_config: unknown, options: KanaAgentOptions = {}) =>
+        new Agent({
+          model,
+          promptAssembly: buildKanaPromptAssembly({
+            env,
+            resolveBackgroundJobState: options.backgroundJobs
+              ? () => options.backgroundJobs!.context()
+              : undefined,
+            resolveSubagentState: options.subagents
+              ? () => options.subagents!.context()
+              : undefined,
+            resolveUserTaskState: options.userTasks
+              ? () => options.userTasks!.context()
+              : undefined,
+            resolveWakeState:
+              options.wakeScheduler && options.sessionId
+                ? () => options.wakeScheduler!.list(options.sessionId)
+                : undefined,
+            toolSections: [
+              {
+                name: "async",
+                tools: [
+                  ...(options.backgroundJobs ? [createJobOutputTool(options.backgroundJobs)] : []),
+                  ...(options.subagents ? [createWaitSubagentTool(options.subagents)] : []),
+                ],
+              },
+            ],
+          }),
+          messages: options.messages,
+          resolveLeadingMessages: options.resolveLeadingMessages,
+          beforeToolExecution: options.beforeToolExecution,
+          journal: options.journal,
+          onRunCommitted: options.onRunCommitted,
+          context: {
+            contextLimit: 4_000,
+            maxOutputTokens: 200,
+            compactPolicy: createModelCompactPolicy(model),
+            checkpoint: options.contextCheckpoint,
+          },
+        });
+
+    // Resume #1: opening must not modify JSONL or invoke the model, and must restore user tasks.
+    const model1 = new ControlledModel();
+    const host1 = createKanaConversationHost({
+      env,
+      enableUserTasks: true,
+      session: { type: "resume", sessionId: session.id },
+      createAgent: buildTestAgent(model1),
+    });
+    const runtime1 = createRuntime(host1);
+    runtime1.setBeforeToolExecution(() => ({ type: "continue" }));
+    try {
+      expect(readFileSync(session.path, "utf8")).toBe(beforeResume);
+      expect(model1.requests).toHaveLength(0);
+      expect(host1.runtimeOptions.getUserTasks?.(session.id)?.list()).toMatchObject([
+        { id: "task_prev", task: "Confirm changelog", status: "pending" },
+      ]);
+
+      const run1 = runtime1.submit(
+        createUserMessage({ content: "Continue", provenance: { kind: "user_input" } }),
+      );
+      await waitFor(() => model1.requests.length === 1);
+      // Recovery notice was injected once before the user prompt and covers job/subagent/wake, not the revived user task.
+      const firstRequest = model1.requests[0]!.context.messages;
+      const recoveryMessages = firstRequest.filter(
+        (message) => message.role === "user" && message.provenance.kind === "recovery",
+      );
+      expect(recoveryMessages).toHaveLength(1);
+      expect(recoveryMessages[0]?.content).toContain("job_prev");
+      expect(recoveryMessages[0]?.content).toContain("Diff looks clean.");
+      expect(recoveryMessages[0]?.content).toContain("wake_prev");
+      expect(recoveryMessages[0]?.content).toContain("Ship release");
+      expect(recoveryMessages[0]?.content).not.toContain("task_prev");
+
+      model1.requests[0]!.complete("Understood.");
+      await run1;
+
+      // Forking from a session with a pending user task must NOT inherit it, and must notify the fork.
+      const forked = await runtime1.forkSession("Branch off");
+      expect(host1.runtimeOptions.getUserTasks?.(forked.id)?.list()).toEqual([]);
+      const forkRun = runtime1.submit(
+        createUserMessage({ content: "Branch off", provenance: { kind: "user_input" } }),
+      );
+      await waitFor(() => model1.requests.length === 2);
+      model1.requests[1]!.complete("Forked reply.");
+      await forkRun;
+      const forkRecoveries = runtime1.state.messages.filter(
+        (message) =>
+          message.role === "user" &&
+          message.provenance.kind === "recovery" &&
+          message.content.startsWith("[Session fork]"),
+      );
+      expect(forkRecoveries).toHaveLength(1);
+      expect(forkRecoveries[0]?.content).toContain("task_prev");
+    } finally {
+      await runtime1.close();
+      await host1.close();
+    }
+
+    // Resume #2 on the original session: recovery must not repeat; pending user task still restores.
+    const model2 = new ControlledModel();
+    const host2 = createKanaConversationHost({
+      env,
+      enableUserTasks: true,
+      session: { type: "resume", sessionId: session.id },
+      createAgent: buildTestAgent(model2),
+    });
+    const runtime2 = createRuntime(host2);
+    try {
+      expect(host2.runtimeOptions.getUserTasks?.(session.id)?.list()).toMatchObject([
+        { id: "task_prev", status: "pending" },
+      ]);
+      const compactPromise = runtime2.compact();
+      await waitFor(() => model2.requests.length === 1);
+      model2.requests[0]!.complete("Compacted summary.");
+      await compactPromise;
+
+      const nextRun = runtime2.submit(
+        createUserMessage({ content: "Next step", provenance: { kind: "user_input" } }),
+      );
+      await waitFor(() => model2.requests.length === 2);
+      model2.requests[1]!.complete("Ready.");
+      await nextRun;
+      const allRecoveries = runtime2.state.messages.filter(
+        (message) => message.role === "user" && message.provenance.kind === "recovery",
+      );
+      expect(allRecoveries).toHaveLength(1);
+    } finally {
+      await runtime2.close();
+      await host2.close();
+    }
+  });
 });
 
 function createRuntime<TConfiguration>(
@@ -1706,6 +1939,7 @@ function createRuntime<TConfiguration>(
     deleteSession: (sessionId) => host.runtimeOptions.deleteSession(sessionId),
     disposeSession: (sessionId, source, foregroundSettled) =>
       host.runtimeOptions.disposeSession(sessionId, source, foregroundSettled),
+    onGoalStateChanged: host.runtimeOptions.onGoalStateChanged,
     wakeScheduler: host.wakeScheduler,
     goalMaxRounds: host.config.agent.goalMaxRounds,
     getLogger: () => host.getLogger(),

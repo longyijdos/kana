@@ -17,4 +17,6 @@ export {
   createKanaSubagentJournal,
   finalOutput,
   getKanaSubagentDirectory,
+  inspectPersistedKanaSubagentRun,
+  type PersistedKanaSubagentOutcome,
 } from "./repository";

@@ -61,6 +61,7 @@ export {
   createKanaConversationHost,
   type KanaConversationHostSession,
   type KanaLaunchMode,
+  parseKanaTodoState,
 } from "./conversation";
 export { loadKanaEnvironment } from "./env";
 export type { KanaGoalSnapshot } from "./goal-controller";

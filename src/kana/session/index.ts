@@ -1,9 +1,14 @@
 export type {
   KanaSessionMetadata,
+  KanaSessionStateEntry,
   KanaSessionTimelineEntry,
   LoadKanaSessionResult,
 } from "./format";
-export { createKanaSessionJournal, KanaSessionJournal } from "./journal";
+export {
+  type CommittedToolResultOverride,
+  createKanaSessionJournal,
+  KanaSessionJournal,
+} from "./journal";
 export {
   acquireKanaSessionOwnership,
   KanaSessionInUseError,
@@ -15,4 +20,5 @@ export {
   listKanaSessions,
   loadKanaSession,
   openKanaSession,
+  readKanaSessionSnapshot,
 } from "./repository";

@@ -42,11 +42,12 @@ describe("server event projection", () => {
       provenance: { kind: "user_input" },
     });
     const entry: KanaSessionTimelineEntry = {
-      type: "todo_state",
+      type: "state",
       id: "todo",
       parentId: null,
       timestamp: "now",
-      items: [{ content: "Owned todo", status: "pending" }],
+      key: "todo",
+      value: [{ content: "Owned todo", status: "pending" }],
     };
     expect(projectMessage(message)).toBe(message);
     expect(projectTimelineEntry(entry)).toBe(entry);
@@ -230,11 +231,12 @@ describe("server event projection", () => {
       },
       { type: "message", id: "user", parentId: "start", timestamp: "t1", message: user },
       {
-        type: "todo_state",
+        type: "state",
         id: "todo",
         parentId: "user",
         timestamp: "t2",
-        items: [{ content: "Original todo", status: "pending" }],
+        key: "todo",
+        value: [{ content: "Original todo", status: "pending" }],
       },
       { type: "message", id: "assistant", parentId: "todo", timestamp: "t3", message: assistant },
       {

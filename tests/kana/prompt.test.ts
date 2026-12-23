@@ -11,6 +11,7 @@ import {
 } from "../../src/kana/prompt";
 import type { KanaTodoItem } from "../../src/kana/todo";
 import { KanaUserTaskManager } from "../../src/kana/user-tasks";
+import { createWakeScheduler } from "../../src/kana/wake-scheduler";
 import { waitFor } from "../helpers/async-control";
 import { cleanupConfigTempDirs, createTempDir, createTempEnv } from "./config/config-fixture";
 
@@ -40,6 +41,65 @@ describe("Kana prompt assembly", () => {
       status: "inactive",
       content: '{"tasks":[]}',
     });
+  });
+
+  test("projects only agent-created wakes in runtime context and excludes user schedules", async () => {
+    const scheduler = createWakeScheduler({
+      now: () => new Date("2026-08-01T00:00:00.000Z"),
+    });
+    try {
+      const assembly = buildKanaPromptAssembly({
+        resolveWakeState: () => scheduler.list("session-1"),
+      });
+      const signal = new AbortController().signal;
+
+      scheduler.schedule({
+        sessionId: "session-1",
+        afterMinutes: 5,
+        message: "User reminder",
+        origin: "user",
+      });
+      const onlyUser = await assembly.assemble({ signal });
+      expect(onlyUser.context.find((snapshot) => snapshot.source === "wakes")).toEqual({
+        source: "wakes",
+        status: "inactive",
+        content: '{"wakes":[]}',
+      });
+
+      const agentWake = scheduler.schedule({
+        sessionId: "session-1",
+        afterMinutes: 10,
+        message: "Poll CI",
+        origin: "agent",
+        repeat: true,
+        key: "ci",
+      });
+      const active = await assembly.assemble({ signal });
+      expect(active.context.find((snapshot) => snapshot.source === "wakes")).toEqual({
+        source: "wakes",
+        status: "active",
+        content: JSON.stringify({
+          wakes: [
+            {
+              id: agentWake.id,
+              dueAt: agentWake.dueAt.toISOString(),
+              everyMinutes: 10,
+              key: "ci",
+            },
+          ],
+        }),
+      });
+
+      scheduler.cancel(agentWake.id);
+      const cleared = await assembly.assemble({ signal });
+      expect(cleared.context.find((snapshot) => snapshot.source === "wakes")).toEqual({
+        source: "wakes",
+        status: "inactive",
+        content: '{"wakes":[]}',
+      });
+    } finally {
+      scheduler.dispose();
+    }
   });
 
   test("projects explicit active and inactive durable todo states", async () => {

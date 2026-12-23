@@ -1,5 +1,5 @@
 import type { AssistantMessage, Message, ToolCallContent } from "@/core";
-import type { KanaSessionTimelineEntry } from "@/kana";
+import { type KanaSessionTimelineEntry, type KanaTodoItem, parseKanaTodoState } from "@/kana";
 import {
   AssistantMessageBlock,
   appendToolGroupItem,
@@ -17,10 +17,7 @@ export function addHistoryTimelineToTranscript(
   options: { hyperlinks?: boolean; renderLatex?: boolean; renderMermaid?: boolean } = {},
 ): void {
   const toolCalls = new Map<string, ToolCallContent>();
-  const todoStates = new Map<
-    string,
-    Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]
-  >();
+  const todoStates = new Map<string, readonly KanaTodoItem[]>();
   let inAgentRun = false;
   let hasRunOutput = false;
 
@@ -50,9 +47,12 @@ export function addHistoryTimelineToTranscript(
         inAgentRun = false;
         hasRunOutput = false;
         break;
-      case "todo_state":
-        if (entry.toolCallId !== undefined) {
-          todoStates.set(entry.toolCallId, entry.items);
+      case "state":
+        if (entry.key === "todo" && entry.toolCallId !== undefined) {
+          const items = parseKanaTodoState(entry.value);
+          if (items !== undefined) {
+            todoStates.set(entry.toolCallId, items);
+          }
         }
         break;
     }
@@ -63,7 +63,7 @@ function addHistoryMessage(
   transcript: Transcript,
   message: Message,
   toolCalls: Map<string, ToolCallContent>,
-  todoStates: Map<string, Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]>,
+  todoStates: Map<string, readonly KanaTodoItem[]>,
   options: { hyperlinks?: boolean; renderLatex?: boolean; renderMermaid?: boolean },
   runContext: { readonly inAgentRun: boolean; readonly hasRunOutput: boolean },
 ): void {
@@ -135,6 +135,12 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
     case "user_task_completion":
       return message.content.replace(/^\[User task update\]\n?/, "");
     case "recovery":
+      if (message.content.startsWith("[Session fork]")) {
+        return "Forked session; prior background tasks from the parent session were not inherited.";
+      }
+      if (message.content.includes("resumed in a new Kana process")) {
+        return "Session resumed; prior runtime state was synced.";
+      }
       return "Previous agent run was interrupted; recorded history was recovered safely.";
     case "user_input":
       return message.content;
@@ -184,7 +190,7 @@ function addToolResult(
   transcript: Transcript,
   message: Extract<Message, { role: "tool" }>,
   toolCalls: Map<string, ToolCallContent>,
-  todoStates: Map<string, Extract<KanaSessionTimelineEntry, { type: "todo_state" }>["items"]>,
+  todoStates: Map<string, readonly KanaTodoItem[]>,
 ): void {
   const block = new ToolCallBlock(
     toolCalls.get(message.toolCallId) ?? {

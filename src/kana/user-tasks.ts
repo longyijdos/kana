@@ -36,6 +36,25 @@ export class KanaUserTaskManager {
     return created;
   }
 
+  restore(
+    tasks: readonly { readonly id: string; readonly task: string; readonly createdAt: Date }[],
+  ): void {
+    let added = false;
+    for (const item of tasks) {
+      if (this.tasks.has(item.id)) continue;
+      this.tasks.set(item.id, {
+        id: item.id,
+        task: item.task,
+        status: "pending",
+        createdAt: item.createdAt,
+      });
+      added = true;
+    }
+    if (added) {
+      this.emitChange();
+    }
+  }
+
   list(): KanaUserTask[] {
     return [...this.tasks.values()];
   }
@@ -56,6 +75,7 @@ export class KanaUserTaskManager {
     const task = this.tasks.get(taskId);
     if (task?.status === "done" || task?.status === "returned") {
       this.tasks.delete(taskId);
+      this.emitChange();
     }
   }
 

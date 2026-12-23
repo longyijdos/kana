@@ -1,8 +1,12 @@
 import type { AgentJournal, ContextCheckpoint } from "@/agent";
 import type { Message } from "@/core";
 import type { Logger } from "@/logging";
-import type { KanaSessionJournal, KanaSessionOwnership, LoadKanaSessionResult } from "../session";
-import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
+import type {
+  KanaSessionJournal,
+  KanaSessionOwnership,
+  KanaSessionTimelineEntry,
+  LoadKanaSessionResult,
+} from "../session";
 
 export type JournaledHostedSession = {
   data: LoadKanaSessionResult;
@@ -11,7 +15,7 @@ export type JournaledHostedSession = {
   logger: Logger;
   pendingForkMessages?: readonly Message[];
   pendingForkCheckpoint?: ContextCheckpoint;
-  pendingForkTodoState?: readonly KanaTodoItem[];
+  pendingForkState?: ReadonlyMap<string, unknown>;
 };
 
 export function createSessionAgentJournal(
@@ -19,6 +23,7 @@ export function createSessionAgentJournal(
   journal: KanaSessionJournal,
   onResumableSession: (sessionId: string) => void,
   readCompactionMemoryPrompt?: () => string | undefined,
+  onTurnStarted?: (runId: string) => void,
 ): AgentJournal {
   return {
     startRun: ({ runId, messages }) => {
@@ -28,13 +33,13 @@ export function createSessionAgentJournal(
             compactions: hostedSession.pendingForkCheckpoint
               ? [hostedSession.pendingForkCheckpoint]
               : [],
-            todoState: hostedSession.pendingForkTodoState,
+            state: hostedSession.pendingForkState,
           }),
         );
         appendSessionTimeline(hostedSession, snapshotEntries);
         hostedSession.pendingForkMessages = undefined;
         hostedSession.pendingForkCheckpoint = undefined;
-        hostedSession.pendingForkTodoState = undefined;
+        hostedSession.pendingForkState = undefined;
       }
 
       const entries = writeSessionJournal(hostedSession, "start", () =>
@@ -45,6 +50,7 @@ export function createSessionAgentJournal(
         ...hostedSession.data,
         messages: [...hostedSession.data.messages, ...messages],
       };
+      onTurnStarted?.(runId);
       onResumableSession(hostedSession.data.metadata.id);
     },
     appendMessage: ({ runId, message }) => {
@@ -76,38 +82,39 @@ export function createSessionAgentJournal(
   };
 }
 
-export function commitSessionTodoState(
+export function createSessionStateJournalSink(
   hostedSession: JournaledHostedSession,
-  { toolCallId, parentToolCallId, items }: KanaTodoStateChange,
-  onTodoStateCommitted?: (change: KanaTodoStateChange) => void,
-): void {
-  const acceptedItems = items;
-  const journal = hostedSession.journal;
-  if (journal) {
-    const turnId = journal.activeTurnId;
-    if (!turnId) {
-      throw new Error("Cannot update todo state outside an active session turn.");
-    }
-    const entry = writeSessionJournal(hostedSession, "todo", () =>
-      journal.appendTodoState(turnId, toolCallId, acceptedItems, { parentToolCallId }),
-    );
-    appendSessionTimeline(hostedSession, [entry]);
-  }
-  hostedSession.data = { ...hostedSession.data, todoState: acceptedItems };
-  try {
-    onTodoStateCommitted?.({
-      toolCallId,
-      ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
-      items: acceptedItems,
-    });
-  } catch (error) {
-    hostedSession.logger.warn("session.todo_state_notification_failed", {
-      error,
-    });
-  }
-  hostedSession.logger.debug("session.todo_state_committed", {
-    itemCount: acceptedItems.length,
-  });
+  journal: KanaSessionJournal,
+) {
+  return {
+    get isPersisted() {
+      return journal.isPersisted;
+    },
+    get activeTurnId() {
+      return journal.activeTurnId;
+    },
+    appendState: (
+      key: string,
+      value: unknown,
+      options?: {
+        readonly turnId?: string;
+        readonly toolCallId?: string;
+        readonly parentToolCallId?: string;
+      },
+    ): KanaSessionTimelineEntry => {
+      const entry = writeSessionJournal(hostedSession, "state", () =>
+        journal.appendState(key, value, options),
+      );
+      const nextState = new Map(hostedSession.data.state);
+      nextState.set(key, value);
+      hostedSession.data = {
+        ...hostedSession.data,
+        timeline: [...hostedSession.data.timeline, entry],
+        state: nextState,
+      };
+      return entry;
+    },
+  };
 }
 
 function appendSessionTimeline(
@@ -122,7 +129,7 @@ function appendSessionTimeline(
 
 function writeSessionJournal<T>(
   hostedSession: JournaledHostedSession,
-  phase: "start" | "message" | "compaction" | "todo" | "end" | "snapshot",
+  phase: "start" | "message" | "compaction" | "state" | "end" | "snapshot",
   operation: () => T,
 ): T {
   try {
