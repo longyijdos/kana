@@ -27,6 +27,7 @@ export type KanaSessionMetadata = {
   readonly cwd: string;
   readonly path: string;
   readonly parentSessionPath?: string;
+  readonly cacheAffinityId?: string;
   readonly subagent?: KanaSubagentSessionIdentity;
   readonly memoryPrompt?: string;
 };
@@ -61,6 +62,7 @@ export type KanaSessionHeader = {
   readonly title: string;
   readonly cwd: string;
   readonly parentSessionPath?: string;
+  readonly cacheAffinityId?: string;
   readonly subagent?: KanaSubagentSessionIdentity;
   readonly memoryPrompt?: string;
 };
@@ -136,6 +138,7 @@ export type CreateKanaSessionOptions = {
   readonly id?: string;
   readonly title?: string;
   readonly parentSessionPath?: string;
+  readonly cacheAffinityId?: string;
   readonly subagent?: KanaSubagentSessionIdentity;
   readonly memoryPrompt?: string;
 };
@@ -190,6 +193,7 @@ export function headerToMetadata(
     cwd: header.cwd,
     path: filePath,
     parentSessionPath: header.parentSessionPath,
+    cacheAffinityId: header.cacheAffinityId,
     subagent: header.subagent,
     memoryPrompt: header.memoryPrompt,
   };
@@ -204,6 +208,7 @@ export function metadataToHeader(metadata: KanaSessionMetadata): KanaSessionHead
     title: metadata.title,
     cwd: metadata.cwd,
     parentSessionPath: metadata.parentSessionPath,
+    cacheAffinityId: metadata.cacheAffinityId,
     subagent: metadata.subagent,
     memoryPrompt: metadata.memoryPrompt,
   };
@@ -381,6 +386,7 @@ const HEADER_SCHEMA = Type.Object({
   title: Type.String(),
   cwd: Type.String(),
   parentSessionPath: Type.Optional(Type.String()),
+  cacheAffinityId: Type.Optional(nonEmptyString),
   subagent: Type.Optional(
     Type.Object({
       parentSessionId: nonEmptyString,

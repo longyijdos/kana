@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { createKanaAgent, DEFAULT_KANA_CONFIG, getKanaConfigPaths, type KanaConfig } from "@/kana";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import {
+  createKanaAgent,
+  createWakeScheduler,
+  DEFAULT_KANA_CONFIG,
+  getKanaConfigPaths,
+  type KanaConfig,
+} from "@/kana";
 import { loadKanaInstructionSections } from "../../src/kana/prompt";
 import { cleanupConfigTempDirs, createTempEnv } from "./config/config-fixture";
 
@@ -60,6 +67,73 @@ describe("Kana Agent configuration", () => {
     expect(() => createAgentFromConfig(CONFIG_WITH_TEST_KEY, createTempEnv())).toThrow(
       "Missing KANA_DEEPSEEK_KEY",
     );
+  });
+
+  test("routes model cache affinity with cacheAffinityId while binding wakes to sessionId", async () => {
+    const env = createTempEnv();
+    const { providersDirectory } = getKanaConfigPaths(env);
+    mkdirSync(providersDirectory, { recursive: true });
+    writeFileSync(
+      path.join(providersDirectory, "responses.toml"),
+      [
+        'base_url = "https://example.invalid/v1"',
+        "",
+        "[[models]]",
+        'name = "gpt-test"',
+        'protocol = "responses"',
+        "context_window = 32000",
+        "max_output_tokens = 4000",
+        "",
+      ].join("\n"),
+    );
+    const wakeScheduler = createWakeScheduler();
+    const agent = createKanaAgent(
+      {
+        ...DEFAULT_KANA_CONFIG.agent,
+        model: { provider: "custom:responses", name: "gpt-test" },
+      },
+      { providers: DEFAULT_KANA_CONFIG.provider },
+      {
+        env,
+        sessionId: "fork-session-id",
+        cacheAffinityId: "root-session-id",
+        wakeScheduler,
+      },
+    );
+
+    const scheduleTool = agent.state.tools.find((tool) => tool.name === "schedule_wake");
+    expect(scheduleTool).toBeDefined();
+    await scheduleTool?.execute(
+      { afterMinutes: 10, message: "ping" },
+      { toolCallId: "wake-1", update() {} },
+    );
+    expect(wakeScheduler.list("fork-session-id")).toHaveLength(1);
+    expect(wakeScheduler.list("root-session-id")).toHaveLength(0);
+    wakeScheduler.dispose();
+
+    const originalFetch = globalThis.fetch;
+    let capturedHeaders: Headers | undefined;
+    let capturedBody: Record<string, unknown> | undefined;
+    globalThis.fetch = (async (_input, init) => {
+      capturedHeaders = new Headers(init?.headers);
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return new Response(
+        [
+          'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1,"total_tokens":11}}}\n\n',
+        ].join(""),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      await agent.prompt("hi");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    expect(capturedBody?.prompt_cache_key).toBe("root-session-id");
+    expect(capturedHeaders?.get("session_id")).toBe("root-session-id");
+    expect(capturedHeaders?.get("x-session-id")).toBe("root-session-id");
   });
 });
 

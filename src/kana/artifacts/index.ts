@@ -1,15 +1,14 @@
 export {
   auditKanaSessionArtifacts,
   cleanupOrphanedKanaSessionArtifacts,
-  deleteKanaSessionArtifacts,
-  forkKanaSessionArtifacts,
+  collectKanaSessionArtifactReferences,
+  deleteUnreferencedKanaArtifacts,
   type KanaArtifactCleanupResult,
 } from "./lifecycle";
 export { createKanaToolResultArtifactPolicy } from "./policy";
 export {
-  createPersistentKanaSessionArtifactStore,
-  createPersistentKanaSubagentArtifactStore,
+  createPersistentKanaArtifactStore,
   createTemporaryKanaSessionArtifactStore,
-  getKanaSessionArtifactDirectory,
+  getKanaWorkspaceArtifactBlobDirectory,
   type KanaSessionArtifactStore,
 } from "./store";

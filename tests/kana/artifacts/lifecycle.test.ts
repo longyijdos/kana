@@ -12,19 +12,16 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import type { ContextCheckpoint } from "@/agent";
 import type { Message, ToolResultArtifact } from "@/core";
 import { getKanaConfigPaths } from "@/kana";
 import {
   auditKanaSessionArtifacts,
   cleanupOrphanedKanaSessionArtifacts,
-  createPersistentKanaSessionArtifactStore,
-  createPersistentKanaSubagentArtifactStore,
-  deleteKanaSessionArtifacts,
-  forkKanaSessionArtifacts,
-  getKanaSessionArtifactDirectory,
+  collectKanaSessionArtifactReferences,
+  createPersistentKanaArtifactStore,
+  deleteUnreferencedKanaArtifacts,
+  getKanaWorkspaceArtifactBlobDirectory,
 } from "../../../src/kana/artifacts";
-import { getKanaSubagentArtifactParentDirectory } from "../../../src/kana/artifacts/store";
 import { encodeKanaWorkspacePath } from "../../../src/kana/path";
 import { messageIdentityForTest } from "../../helpers/messages";
 
@@ -36,279 +33,185 @@ afterEach(() => {
   }
 });
 
-describe("Kana session artifact lifecycle", () => {
-  test("audits resume references and gives forks independent rewritten copies", async () => {
+describe("Kana workspace artifact pool lifecycle", () => {
+  test("audits workspace blob references and detects missing or invalid files", async () => {
     const { cwd, env } = createFixture();
-    const sourceStore = createPersistentKanaSessionArtifactStore({
-      sessionId: "source-session",
-      cwd,
-      env,
-    });
-    const artifact = await sourceStore.saveText("complete forked output", "shell");
-    const childStore = createPersistentKanaSubagentArtifactStore({
-      parentSessionId: "source-session",
-      agentId: "child-1",
-      cwd,
-      env,
-    });
-    const childArtifact = await childStore.saveText("child output", "shell");
+    const store = createPersistentKanaArtifactStore({ cwd, env });
+    const artifact = await store.saveText("shared workspace payload", "shell");
     const messages = [createArtifactMessage(artifact)];
-    const checkpoint = createCheckpoint(`Retained locator: ${artifact.locator}`);
 
-    expect(auditKanaSessionArtifacts({ messages, sessionId: "source-session", cwd, env })).toEqual({
+    expect(path.dirname(artifact.locator)).toBe(getKanaWorkspaceArtifactBlobDirectory(cwd, env));
+    expect(auditKanaSessionArtifacts({ messages, cwd, env })).toEqual({
       artifactCount: 1,
       missingCount: 0,
       invalidCount: 0,
     });
 
-    const forked = forkKanaSessionArtifacts({
-      messages,
-      contextCheckpoint: checkpoint,
-      sourceSessionId: "source-session",
-      targetSessionId: "target-session",
-      cwd,
-      env,
-    });
-    const forkedMessage = forked.messages[0];
-    if (forkedMessage?.role !== "tool" || !forkedMessage.artifact) {
-      throw new Error("Fork did not retain artifact metadata.");
-    }
-
-    expect(forked.copiedArtifactCount).toBe(1);
-    expect(existsSync(getKanaSubagentArtifactParentDirectory("target-session", cwd, env))).toBe(
-      false,
-    );
-    expect(forkedMessage.artifact.locator).not.toBe(artifact.locator);
-    expect(forkedMessage.content).toContain(forkedMessage.artifact.locator);
-    expect(forkedMessage.content).not.toContain(artifact.locator);
-    expect(forked.contextCheckpoint?.summary).toContain(forkedMessage.artifact.locator);
-    expect(forked.contextCheckpoint?.summary).not.toContain(artifact.locator);
-    expect(readFileSync(forkedMessage.artifact.locator, "utf8")).toBe("complete forked output");
-
-    expect(deleteKanaSessionArtifacts({ sessionId: "source-session", cwd, env })).toMatchObject({
-      removedDirectoryCount: 2,
-      failures: [],
-    });
-    expect(existsSync(artifact.locator)).toBe(false);
-    expect(existsSync(childArtifact.locator)).toBe(false);
-    expect(existsSync(forkedMessage.artifact.locator)).toBe(true);
+    // Wrong directory locator is rejected.
     expect(
       auditKanaSessionArtifacts({
-        messages: forked.messages,
-        sessionId: "target-session",
+        messages: [createArtifactMessage({ ...artifact, locator: path.join(cwd, "outside.txt") })],
         cwd,
         env,
       }),
-    ).toEqual({ artifactCount: 1, missingCount: 0, invalidCount: 0 });
+    ).toEqual({ artifactCount: 1, missingCount: 0, invalidCount: 1 });
 
-    rmSync(forkedMessage.artifact.locator);
-    expect(
-      auditKanaSessionArtifacts({
-        messages: forked.messages,
-        sessionId: "target-session",
-        cwd,
-        env,
-      }),
-    ).toEqual({ artifactCount: 1, missingCount: 1, invalidCount: 0 });
+    // Missing file is counted as missing.
+    rmSync(artifact.locator);
+    expect(auditKanaSessionArtifacts({ messages, cwd, env })).toEqual({
+      artifactCount: 1,
+      missingCount: 1,
+      invalidCount: 0,
+    });
   });
 
-  test("removes aged orphan directories and unreferenced files conservatively", async () => {
+  test("shares blobs across forked sessions and deletes them only when all references are gone", async () => {
     const { cwd, env } = createFixture();
-    const referencedStore = createPersistentKanaSessionArtifactStore({
-      sessionId: "retained-session",
+    const store = createPersistentKanaArtifactStore({ cwd, env });
+    const shared = await store.saveText("shared between parent and fork", "shell");
+    const parentOnly = await store.saveText("only in parent", "shell");
+    const childOnly = await store.saveText("only in parent subagent", "shell");
+    const sessionDirectory = path.join(
+      getKanaConfigPaths(env).sessionsPath,
+      encodeKanaWorkspacePath(cwd),
+    );
+    const childJournalDir = path.join(sessionDirectory, ".subagents", "parent-session");
+    mkdirSync(childJournalDir, { recursive: true });
+    const parentJournal = path.join(sessionDirectory, "2026-01-01_parent-session.jsonl");
+    const forkJournal = path.join(sessionDirectory, "2026-01-02_fork-session.jsonl");
+    const childJournal = path.join(childJournalDir, "2026-01-01_child-1.jsonl");
+    writeFileSync(
+      parentJournal,
+      `${JSON.stringify({ shared: shared.locator, parentOnly: parentOnly.locator })}\n`,
+    );
+    writeFileSync(forkJournal, `${JSON.stringify({ shared: shared.locator })}\n`);
+    writeFileSync(childJournal, `${JSON.stringify({ childOnly: childOnly.locator })}\n`);
+
+    // Delete parent session + its subagent journals while fork still exists.
+    const collected = collectKanaSessionArtifactReferences({
+      sessionId: "parent-session",
       cwd,
       env,
     });
-    const referenced = await referencedStore.saveText("referenced", "shell");
-    const unreferenced = await referencedStore.saveText("unreferenced", "shell");
-    const orphanStore = createPersistentKanaSessionArtifactStore({
-      sessionId: "orphan-session",
+    expect(collected.failures).toEqual([]);
+    expect(new Set(collected.candidates)).toEqual(
+      new Set([shared.locator, parentOnly.locator, childOnly.locator]),
+    );
+    rmSync(parentJournal);
+    rmSync(childJournalDir, { recursive: true, force: true });
+
+    const firstCleanup = deleteUnreferencedKanaArtifacts({
+      candidates: collected.candidates,
       cwd,
       env,
     });
-    const orphan = await orphanStore.saveText("orphaned", "shell");
+    expect(firstCleanup).toEqual({ removedFileCount: 2, failures: [] });
+    expect(existsSync(parentOnly.locator)).toBe(false);
+    expect(existsSync(childOnly.locator)).toBe(false);
+    expect(readFileSync(shared.locator, "utf8")).toBe("shared between parent and fork");
+
+    // In-memory retainedLocators protects an un-journaled fork too.
+    const forkCollected = collectKanaSessionArtifactReferences({
+      sessionId: "fork-session",
+      cwd,
+      env,
+    });
+    rmSync(forkJournal);
+    const protectedCleanup = deleteUnreferencedKanaArtifacts({
+      candidates: forkCollected.candidates,
+      retainedLocators: new Set([shared.locator]),
+      cwd,
+      env,
+    });
+    expect(protectedCleanup).toEqual({ removedFileCount: 0, failures: [] });
+    expect(existsSync(shared.locator)).toBe(true);
+
+    // Once no journal and no live session retains it, the shared blob is deleted.
+    const finalCleanup = deleteUnreferencedKanaArtifacts({
+      candidates: forkCollected.candidates,
+      cwd,
+      env,
+    });
+    expect(finalCleanup).toEqual({ removedFileCount: 1, failures: [] });
+    expect(existsSync(shared.locator)).toBe(false);
+  });
+
+  test("sweeps only aged unreferenced blobs on startup while preserving main, subagent, and recent blobs", async () => {
+    const { cwd, env } = createFixture();
+    const store = createPersistentKanaArtifactStore({ cwd, env });
+    const mainReferenced = await store.saveText("referenced by main", "shell");
+    const subagentReferenced = await store.saveText("referenced by subagent", "shell");
+    const recentUnreferenced = await store.saveText("recent unreferenced", "shell");
+    const agedUnreferenced = await store.saveText("aged unreferenced", "shell");
+    const agedInMemory = await store.saveText("aged in-memory fork", "shell");
+
+    const sessionDirectory = path.join(
+      getKanaConfigPaths(env).sessionsPath,
+      encodeKanaWorkspacePath(cwd),
+    );
+    const childJournalDir = path.join(sessionDirectory, ".subagents", "parent-session");
+    mkdirSync(childJournalDir, { recursive: true });
+    writeFileSync(
+      path.join(sessionDirectory, "2026-01-01_parent-session.jsonl"),
+      `${JSON.stringify({ locator: mainReferenced.locator })}\n`,
+    );
+    writeFileSync(
+      path.join(childJournalDir, "2026-01-01_child-1.jsonl"),
+      `${JSON.stringify({ locator: subagentReferenced.locator })}\n`,
+    );
+
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1_000);
+    for (const artifact of [mainReferenced, subagentReferenced, agedUnreferenced, agedInMemory]) {
+      utimesSync(artifact.locator, old, old);
+    }
+
+    const result = cleanupOrphanedKanaSessionArtifacts({
+      cwd,
+      env,
+      retainedLocators: new Set([agedInMemory.locator]),
+    });
+
+    expect(result).toEqual({ removedFileCount: 1, failures: [] });
+    expect(existsSync(mainReferenced.locator)).toBe(true);
+    expect(existsSync(subagentReferenced.locator)).toBe(true);
+    expect(existsSync(recentUnreferenced.locator)).toBe(true);
+    expect(existsSync(agedInMemory.locator)).toBe(true);
+    expect(existsSync(agedUnreferenced.locator)).toBe(false);
+  });
+
+  test("does not follow symlinked blob or subagent journal directories and aborts sweep on mark failure", async () => {
+    const { cwd, env } = createFixture();
+    const workspaceArtifactDir = path.dirname(getKanaWorkspaceArtifactBlobDirectory(cwd, env));
+    const outside = path.join(env.KANA_HOME ?? "", "outside");
+    mkdirSync(workspaceArtifactDir, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const outsideFile = path.join(outside, "keep.txt");
+    writeFileSync(outsideFile, "do not remove");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1_000);
+    utimesSync(outsideFile, old, old);
+    symlinkSync(outside, path.join(workspaceArtifactDir, "blobs"));
+
+    const symlinkBlobCleanup = cleanupOrphanedKanaSessionArtifacts({ cwd, env });
+    expect(symlinkBlobCleanup.removedFileCount).toBe(0);
+    expect(symlinkBlobCleanup.failures).toHaveLength(1);
+    expect(readFileSync(outsideFile, "utf8")).toBe("do not remove");
+
+    // Now test mark-phase safety: a symlinked .subagents journal root aborts sweep.
+    rmSync(path.join(workspaceArtifactDir, "blobs"));
+    const store = createPersistentKanaArtifactStore({ cwd, env });
+    const liveBlob = await store.saveText("live blob", "shell");
+    utimesSync(liveBlob.locator, old, old);
     const sessionDirectory = path.join(
       getKanaConfigPaths(env).sessionsPath,
       encodeKanaWorkspacePath(cwd),
     );
     mkdirSync(sessionDirectory, { recursive: true });
-    writeFileSync(
-      path.join(sessionDirectory, "2026-01-01_retained-session.jsonl"),
-      `${JSON.stringify({ locator: referenced.locator })}\n`,
-    );
-    const old = new Date(Date.now() - 48 * 60 * 60 * 1_000);
-    utimesSync(referenced.locator, old, old);
-    utimesSync(unreferenced.locator, old, old);
-    utimesSync(orphan.locator, old, old);
-    utimesSync(path.dirname(orphan.locator), old, old);
+    symlinkSync(outside, path.join(sessionDirectory, ".subagents"));
 
-    const result = cleanupOrphanedKanaSessionArtifacts({ cwd, env });
-
-    expect(result).toEqual({
-      removedDirectoryCount: 1,
-      removedFileCount: 1,
-      failures: [],
-    });
-    expect(existsSync(referenced.locator)).toBe(true);
-    expect(existsSync(unreferenced.locator)).toBe(false);
-    expect(existsSync(getKanaSessionArtifactDirectory("orphan-session", cwd, env))).toBe(false);
-  });
-
-  test("stores children in mirrored directories and deletes them even without parent artifacts", async () => {
-    const { cwd, env } = createFixture();
-    const store = createPersistentKanaSubagentArtifactStore({
-      parentSessionId: "parent-session",
-      agentId: "child-1",
-      cwd,
-      env,
-    });
-    const artifact = await store.saveText("child output", "shell");
-    const sibling = await createPersistentKanaSubagentArtifactStore({
-      parentSessionId: "other-session",
-      agentId: "child-2",
-      cwd,
-      env,
-    }).saveText("keep other session", "shell");
-    expect(path.dirname(artifact.locator)).toBe(
-      path.join(
-        getKanaConfigPaths(env).artifactsPath,
-        encodeKanaWorkspacePath(cwd),
-        ".subagents",
-        "parent-session",
-        "child-1",
-      ),
-    );
-    await store.close();
-    expect(readFileSync(artifact.locator, "utf8")).toBe("child output");
-    expect(existsSync(getKanaSessionArtifactDirectory("parent-session", cwd, env))).toBe(false);
-
-    expect(deleteKanaSessionArtifacts({ sessionId: "parent-session", cwd, env })).toEqual({
-      removedDirectoryCount: 1,
-      removedFileCount: 0,
-      failures: [],
-    });
-    expect(existsSync(artifact.locator)).toBe(false);
-    expect(readFileSync(sibling.locator, "utf8")).toBe("keep other session");
-  });
-
-  test("cleans child artifacts against child journals while respecting parent ownership and grace periods", async () => {
-    const { cwd, env } = createFixture();
-    const childStore = (parentSessionId: string, agentId: string) =>
-      createPersistentKanaSubagentArtifactStore({ parentSessionId, agentId, cwd, env });
-    const retainedStore = childStore("parent-session", "retained-child");
-    const retained = await retainedStore.saveText("referenced by child", "shell");
-    const unreferenced = await retainedStore.saveText("not referenced by child", "shell");
-    const recent = await retainedStore.saveText("recent output", "shell");
-    const orphanChild = await childStore("parent-session", "orphan-child").saveText(
-      "orphan",
-      "shell",
-    );
-    const recentChild = await childStore("parent-session", "recent-child").saveText(
-      "recent child",
-      "shell",
-    );
-    const missingJournal = await childStore("journal-less-parent", "child").saveText(
-      "missing child journal",
-      "shell",
-    );
-    const orphanParent = await childStore("orphan-parent", "child").saveText(
-      "missing parent journal",
-      "shell",
-    );
-    const recentParent = await childStore("recent-parent", "child").saveText(
-      "recent parent",
-      "shell",
-    );
-    const sessionDirectory = path.join(
-      getKanaConfigPaths(env).sessionsPath,
-      encodeKanaWorkspacePath(cwd),
-    );
-    const childJournals = path.join(sessionDirectory, ".subagents", "parent-session");
-    mkdirSync(childJournals, { recursive: true });
-    writeFileSync(
-      path.join(sessionDirectory, "2026-01-01_parent-session.jsonl"),
-      `${JSON.stringify({ locator: unreferenced.locator })}\n`,
-    );
-    writeFileSync(path.join(sessionDirectory, "2026-01-01_journal-less-parent.jsonl"), "{}\n");
-    writeFileSync(
-      path.join(childJournals, "2026-01-01_retained-child.jsonl"),
-      `${JSON.stringify({ locator: retained.locator })}\n`,
-    );
-    const old = new Date(Date.now() - 48 * 60 * 60 * 1_000);
-    for (const artifact of [retained, unreferenced, orphanChild, missingJournal, orphanParent]) {
-      utimesSync(artifact.locator, old, old);
-      utimesSync(path.dirname(artifact.locator), old, old);
-    }
-    utimesSync(getKanaSubagentArtifactParentDirectory("orphan-parent", cwd, env), old, old);
-    utimesSync(
-      path.dirname(getKanaSubagentArtifactParentDirectory("parent-session", cwd, env)),
-      old,
-      old,
-    );
-
-    expect(cleanupOrphanedKanaSessionArtifacts({ cwd, env })).toEqual({
-      removedDirectoryCount: 3,
-      removedFileCount: 1,
-      failures: [],
-    });
-    for (const artifact of [retained, recent, recentChild, recentParent]) {
-      expect(existsSync(artifact.locator)).toBe(true);
-    }
-    for (const artifact of [unreferenced, orphanChild, missingJournal, orphanParent]) {
-      expect(existsSync(artifact.locator)).toBe(false);
-    }
-  });
-
-  test("does not follow a symlinked child-artifact root during cleanup or deletion", async () => {
-    const { cwd, env } = createFixture();
-    const artifactRoot = path.join(
-      getKanaConfigPaths(env).artifactsPath,
-      encodeKanaWorkspacePath(cwd),
-    );
-    const outside = path.join(env.KANA_HOME ?? "", "outside");
-    const parentDirectory = path.join(outside, "parent-session");
-    mkdirSync(artifactRoot, { recursive: true });
-    mkdirSync(parentDirectory, { recursive: true });
-    const retained = path.join(parentDirectory, "keep.txt");
-    writeFileSync(retained, "do not remove");
-    const old = new Date(Date.now() - 48 * 60 * 60 * 1_000);
-    utimesSync(parentDirectory, old, old);
-    symlinkSync(outside, path.join(artifactRoot, ".subagents"));
-
-    const cleanup = cleanupOrphanedKanaSessionArtifacts({ cwd, env });
-    expect(cleanup.removedDirectoryCount).toBe(0);
-    expect(cleanup.failures).toHaveLength(1);
-    const deletion = deleteKanaSessionArtifacts({ sessionId: "parent-session", cwd, env });
-    expect(deletion.removedDirectoryCount).toBe(0);
-    expect(deletion.failures).toHaveLength(1);
-    expect(readFileSync(retained, "utf8")).toBe("do not remove");
-  });
-
-  test("does not remove a pre-existing fork target during rollback", async () => {
-    const { cwd, env } = createFixture();
-    const sourceStore = createPersistentKanaSessionArtifactStore({
-      sessionId: "source-session",
-      cwd,
-      env,
-    });
-    const sourceArtifact = await sourceStore.saveText("source", "shell");
-    const targetStore = createPersistentKanaSessionArtifactStore({
-      sessionId: "target-session",
-      cwd,
-      env,
-    });
-    const existingTargetArtifact = await targetStore.saveText("keep me", "shell");
-
-    expect(() =>
-      forkKanaSessionArtifacts({
-        messages: [createArtifactMessage(sourceArtifact)],
-        sourceSessionId: "source-session",
-        targetSessionId: "target-session",
-        cwd,
-        env,
-      }),
-    ).toThrow("Target session artifact directory already exists.");
-    expect(readFileSync(existingTargetArtifact.locator, "utf8")).toBe("keep me");
+    const abortedSweep = cleanupOrphanedKanaSessionArtifacts({ cwd, env });
+    expect(abortedSweep.removedFileCount).toBe(0);
+    expect(abortedSweep.failures).toHaveLength(1);
+    expect(existsSync(liveBlob.locator)).toBe(true);
   });
 });
 
@@ -330,19 +233,5 @@ function createArtifactMessage(artifact: ToolResultArtifact): Message {
     content: `Preview\nFull output locator: ${artifact.locator}`,
     artifact: structuredClone(artifact),
     isError: false,
-  };
-}
-
-function createCheckpoint(summary: string): ContextCheckpoint {
-  return {
-    id: "checkpoint-1",
-    summary,
-    coveredMessageCount: 1,
-    createdAfterMessageCount: 1,
-    compactedMessageCount: 1,
-    reason: "threshold",
-    beforeTokens: 1_000,
-    estimatedAfterTokens: 100,
-    createdAt: new Date().toISOString(),
   };
 }

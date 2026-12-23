@@ -28,8 +28,10 @@ import {
 } from "../../../src/kana";
 import { loadKanaUsageSummary } from "../../../src/kana/accounting";
 import type { KanaAgentOptions } from "../../../src/kana/agent";
-import { createKanaToolResultArtifactPolicy } from "../../../src/kana/artifacts";
-import { getKanaSubagentArtifactParentDirectory } from "../../../src/kana/artifacts/store";
+import {
+  createKanaToolResultArtifactPolicy,
+  getKanaWorkspaceArtifactBlobDirectory,
+} from "../../../src/kana/artifacts";
 import { createKanaAgentModelRuntime } from "../../../src/kana/model";
 import { buildKanaPromptAssembly } from "../../../src/kana/prompt";
 import { getKanaSubagentDirectory } from "../../../src/kana/subagents";
@@ -896,10 +898,7 @@ describe("Kana conversation host", () => {
         expect(artifact !== undefined).toBe(artifactsEnabled);
         if (artifact) {
           expect(path.dirname(artifact.locator)).toBe(
-            path.join(
-              getKanaSubagentArtifactParentDirectory(sessionId, process.cwd(), env),
-              started.id,
-            ),
+            getKanaWorkspaceArtifactBlobDirectory(process.cwd(), env),
           );
           expect(readFileSync(artifact.locator, "utf8")).toBe(content);
           expect(toolMessage?.content).toContain(artifact.locator);
@@ -1194,7 +1193,7 @@ describe("Kana conversation host", () => {
     await host.close();
   });
 
-  test("rewrites forked artifact locators on the live runtime Agent", async () => {
+  test("preserves artifact locators and checkpoint summaries across fork and shares blobs until all references are deleted", async () => {
     const env = createTempEnv();
     let saveArtifact: (() => Promise<ToolResultArtifact>) | undefined;
     let seedMessages: Message[] | undefined;
@@ -1219,33 +1218,113 @@ describe("Kana conversation host", () => {
       },
     });
     const runtime = createRuntime(host);
-    const sourceSessionId = runtime.sessionId;
+    const sourceSessionId = runtime.sessionId!;
     const saved = await saveArtifact?.();
     if (!saved) {
       throw new Error("Expected artifact store to save an artifact.");
     }
-    seedMessages = [
-      {
-        ...messageIdentityForTest("tool"),
-        role: "tool",
-        toolCallId: "call-1",
-        toolName: "shell",
-        content: `Output saved to ${saved.locator}`,
-        artifact: saved,
-        isError: false,
-      },
-    ];
-    await runtime.reconfigure();
+    const seededToolMessage: Message = {
+      ...messageIdentityForTest("tool"),
+      role: "tool",
+      toolCallId: "call-1",
+      toolName: "shell",
+      content: `Output saved to ${saved.locator}`,
+      artifact: saved,
+      isError: false,
+    };
+    seedMessages = [seededToolMessage];
+    runtime.reconfigure();
+    // Commit parent session to disk so deleteSession exercises workspace GC.
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: `Keep ${saved.locator}`,
+    });
 
     const fork = await runtime.forkSession("Continue with artifact.");
     const liveMessage = runtime.state.messages.find((message) => message.role === "tool");
 
-    expect(liveMessage?.role).toBe("tool");
-    expect(liveMessage?.artifact?.locator).toContain(fork.id);
-    expect(liveMessage?.artifact?.locator).not.toContain(sourceSessionId ?? "");
+    expect(liveMessage).toEqual(seededToolMessage);
+    expect(existsSync(saved.locator)).toBe(true);
+
+    // Deleting parent while fork is still only in memory must preserve the shared blob.
+    await expect(runtime.deleteSession(sourceSessionId)).resolves.toBe(true);
+    expect(existsSync(saved.locator)).toBe(true);
+
+    // Persist the fork, start a fresh session, then delete the fork to trigger GC.
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Persist fork.",
+    });
+    await runtime.startNewSession();
+    await expect(runtime.deleteSession(fork.id)).resolves.toBe(true);
+    expect(existsSync(saved.locator)).toBe(false);
 
     await runtime.close();
     await host.close();
+  });
+
+  test("inherits parent cacheAffinityId across fork, grandchild fork, and resume", async () => {
+    const env = createTempEnv();
+    const seenBindings: Array<{ sessionId?: string; cacheAffinityId?: string }> = [];
+    const host = createKanaConversationHost({
+      env,
+      createAgent: (_config, options = {}) => {
+        seenBindings.push({
+          sessionId: options.sessionId,
+          cacheAffinityId: options.cacheAffinityId,
+        });
+        return new Agent({
+          model: new MockModel({ provider: "mock", model: "mock", response: "Done." }),
+          messages: options.messages,
+          journal: options.journal,
+        });
+      },
+    });
+    const runtime = createRuntime(host);
+    const rootId = runtime.sessionId!;
+    expect(seenBindings[0]).toEqual({ sessionId: rootId, cacheAffinityId: rootId });
+
+    const firstFork = await runtime.forkSession("First fork");
+    expect(firstFork.id).not.toBe(rootId);
+    expect(seenBindings[1]).toEqual({ sessionId: firstFork.id, cacheAffinityId: rootId });
+
+    // Grandchild fork also inherits the root cacheAffinityId.
+    const secondFork = await runtime.forkSession("Grandchild fork");
+    expect(secondFork.id).not.toBe(firstFork.id);
+    expect(seenBindings[2]).toEqual({ sessionId: secondFork.id, cacheAffinityId: rootId });
+
+    // Persist grandchild fork and resume it in a new host.
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Persist grandchild.",
+    });
+    await runtime.close();
+    await host.close();
+
+    const resumedBindings: Array<{ sessionId?: string; cacheAffinityId?: string }> = [];
+    const resumedHost = createKanaConversationHost({
+      env,
+      session: { type: "resume", sessionId: secondFork.id },
+      createAgent: (_config, options = {}) => {
+        resumedBindings.push({
+          sessionId: options.sessionId,
+          cacheAffinityId: options.cacheAffinityId,
+        });
+        return new Agent({
+          model: new MockModel({ provider: "mock", model: "mock", response: "Done." }),
+          messages: options.messages,
+          journal: options.journal,
+        });
+      },
+    });
+    const resumedRuntime = createRuntime(resumedHost);
+    expect(resumedBindings[0]).toEqual({ sessionId: secondFork.id, cacheAffinityId: rootId });
+
+    await resumedRuntime.close();
+    await resumedHost.close();
   });
 
   test("disposes temporary session artifacts when the runtime changes sessions", async () => {

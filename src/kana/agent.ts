@@ -78,6 +78,7 @@ export type KanaAgentOptions = Pick<
   resolveMemoryPrompt?: () => string | undefined;
   wakeScheduler?: WakeScheduler;
   sessionId?: string;
+  cacheAffinityId?: string;
   contextCheckpoint?: ContextCheckpoint;
   artifactStore?: KanaSessionArtifactStore;
   backgroundJobs?: BackgroundJobClient;
@@ -116,7 +117,7 @@ export function createKanaAgent(
   const runtime = createKanaAgentModelRuntime(config, dependencies.providers, {
     env: options.env,
     logger: options.logger,
-    sessionId: options.sessionId,
+    sessionId: options.cacheAffinityId ?? options.sessionId,
     customProviderSnapshot: options.customProviderSnapshot,
   });
   const { model } = runtime;

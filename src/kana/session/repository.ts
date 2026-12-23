@@ -48,6 +48,7 @@ export function createKanaSession(options: CreateKanaSessionOptions = {}): KanaS
     title: options.title === undefined ? "" : normalizeSessionTitle(options.title),
     cwd,
     parentSessionPath: options.parentSessionPath,
+    cacheAffinityId: options.cacheAffinityId,
     subagent: options.subagent,
     memoryPrompt: options.memoryPrompt,
   };

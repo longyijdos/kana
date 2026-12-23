@@ -22,44 +22,15 @@ type CreateStoreOptions = {
   persistent: boolean;
 };
 
-export function createPersistentKanaSessionArtifactStore(options: {
-  sessionId: string;
+export function createPersistentKanaArtifactStore(options: {
   cwd: string;
   env?: NodeJS.ProcessEnv;
 }): KanaSessionArtifactStore {
-  const directory = getKanaSessionArtifactDirectory(options.sessionId, options.cwd, options.env);
+  const directory = getKanaWorkspaceArtifactBlobDirectory(options.cwd, options.env);
   const workspaceDirectory = path.dirname(directory);
   return createStore({
     directory,
     privateDirectories: [path.dirname(workspaceDirectory), workspaceDirectory, directory],
-    persistent: true,
-  });
-}
-
-export function createPersistentKanaSubagentArtifactStore(options: {
-  parentSessionId: string;
-  agentId: string;
-  cwd: string;
-  env?: NodeJS.ProcessEnv;
-}): KanaSessionArtifactStore {
-  const parentDirectory = getKanaSubagentArtifactParentDirectory(
-    options.parentSessionId,
-    options.cwd,
-    options.env,
-  );
-  assertSafeSessionId(options.agentId);
-  const directory = path.join(parentDirectory, options.agentId);
-  const subagentDirectory = path.dirname(parentDirectory);
-  const workspaceDirectory = path.dirname(subagentDirectory);
-  return createStore({
-    directory,
-    privateDirectories: [
-      path.dirname(workspaceDirectory),
-      workspaceDirectory,
-      subagentDirectory,
-      parentDirectory,
-      directory,
-    ],
     persistent: true,
   });
 }
@@ -73,29 +44,18 @@ export function createTemporaryKanaSessionArtifactStore(): KanaSessionArtifactSt
   });
 }
 
-export function getKanaWorkspaceArtifactDirectory(
+export function getKanaWorkspaceArtifactBlobDirectory(
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return path.join(getKanaWorkspaceArtifactDirectory(cwd, env), "blobs");
+}
+
+function getKanaWorkspaceArtifactDirectory(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   return path.join(getKanaConfigPaths(env).artifactsPath, encodeKanaWorkspacePath(cwd));
-}
-
-export function getKanaSessionArtifactDirectory(
-  sessionId: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  assertSafeSessionId(sessionId);
-  return path.join(getKanaWorkspaceArtifactDirectory(cwd, env), sessionId);
-}
-
-export function getKanaSubagentArtifactParentDirectory(
-  parentSessionId: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  assertSafeSessionId(parentSessionId);
-  return path.join(getKanaWorkspaceArtifactDirectory(cwd, env), ".subagents", parentSessionId);
 }
 
 function createStore(options: CreateStoreOptions): KanaSessionArtifactStore {
@@ -174,15 +134,4 @@ function sanitizeSuggestedStem(value: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, MAX_SUGGESTED_STEM_LENGTH);
   return normalized || "tool-result";
-}
-
-function assertSafeSessionId(sessionId: string): void {
-  if (
-    !sessionId ||
-    sessionId === "." ||
-    sessionId === ".." ||
-    !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(sessionId)
-  ) {
-    throw new Error("sessionId must be a non-empty file-name-safe string.");
-  }
 }

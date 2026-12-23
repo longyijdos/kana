@@ -443,6 +443,25 @@ describe("Kana session format", () => {
     expect(loadKanaSession(session.id, { env, cwd }).memoryPrompt).toBeUndefined();
   });
 
+  test("round-trips cacheAffinityId in the session header", () => {
+    const env = createTempEnv();
+    const cwd = path.join(env.HOME ?? "", "repo");
+    const session = createKanaSession({
+      cwd,
+      env,
+      id: "forked-session",
+      cacheAffinityId: "root-session-id",
+    });
+
+    appendSessionSnapshot(session, [
+      { ...messageIdentityForTest("user"), role: "user", content: "Forked" },
+    ]);
+
+    expect(loadKanaSession(session.id, { env, cwd }).metadata.cacheAffinityId).toBe(
+      "root-session-id",
+    );
+  });
+
   test("does not list or load pre-V7 sessions", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");

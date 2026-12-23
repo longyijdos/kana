@@ -541,6 +541,7 @@ export class KanaConversationHost<TConfiguration = never> {
 
     return {
       ...agentOptions,
+      cacheAffinityId: session?.cacheAffinityId,
       resolveMcp: this.resolveMcp,
       memoryEnabled: this.customizations !== undefined && config.memory.enabled,
       resolveMemoryPrompt: sessionBinding.resolveMemoryPrompt,
