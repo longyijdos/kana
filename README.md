@@ -5,8 +5,8 @@
 <h1 align="center">Kana</h1>
 
 <p align="center">
-  <strong>A lightweight, untracked, and deeply personal terminal AI companion.</strong><br>
-  Instant single binary, zero telemetry. Transparent pairing ends black-box waiting, durable memory stops the amnesia loop, and reusable templates and subagents evolve alongside your workflow.
+  <strong>A single-binary, terminal-native AI coding agent.</strong><br>
+  Interactive TUI, headless CLI (<code>kana exec</code>), and experimental HTTP server (<code>kana serve</code>) — zero telemetry, local-first state, and open provider and tool integrations.
 </p>
 
 <p align="center">
@@ -15,35 +15,34 @@
 
 <p align="center">
   <a href="https://github.com/longyijdos/kana/releases/latest"><img src="https://img.shields.io/github/v/release/longyijdos/kana" alt="Latest release"></a>
-  <a href="https://github.com/longyijdos/kana/actions/workflows/ci.yml"><img src="https://github.com/longyijdos/kana/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/longyijdos/kana/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/longyijdos/kana" alt="MIT license"></a>
 </p>
 
-<p align="center">
-  <img src="assets/kana-demo.gif" alt="Kana delegates a task to the user while fixing a timeout bug, then verifies the result">
-</p>
+Kana is an open-source AI agent distributed as a standalone binary for macOS and Linux (arm64 / x64), with no Node.js or Python runtime required. It shares one conversation and tool runtime across an interactive terminal UI, a headless CLI for scripts and CI, and a local HTTP/SSE server for remote frontends.
 
-Kana is an open-source, single-binary, terminal-native AI agent built for coding, system workflows, and tool-driven productivity. From a focused interactive TUI that keeps reasoning, diffs, and execution in flow, to headless `kana exec` powering scripts and CI pipelines, it delivers a razor-sharp runtime with instant cold starts.
+Kana sends no telemetry. During normal execution, network traffic goes only to your configured model providers and MCP servers; explicit commands such as `kana update`, `kana auth`, and `kana skills` access only their corresponding services. Configuration, sessions, memory, artifacts, and logs stay on your machine under `~/.kana/` (or `KANA_HOME`).
 
-Unlike rigid black-box runners, Kana is a companion that **evolves alongside you**:
+## Overview
 
-- **Transparent pairing & shared growth**: Break away from opaque spinners and passive waiting. With streamed reasoning, syntax-highlighted diffs, and visible traces, Kana doesn't just divide parallel work with you—it demystifies complex problems, helping you master system nuances and grow as you build together;
-- **Durable memory, built-in intuition**: Put an end to the frustrating amnesia loop where every new session starts from scratch. Powered by a two-tier local memory architecture, Kana distills your architectural rules, habits, and past edge cases—turning every past correction into lasting intuition;
-- **Self-evolving capability**: It doesn't just execute instructions—Kana can turn recurring workflows into reusable `:prompt` templates and author dedicated **Subagent role cards** as your needs evolve. The more you use it, the more it shapes itself into your personal toolkit.
-
-**Sovereign, private, and untracked.** Kana sends no telemetry. During normal agent execution, network access is strictly limited to your configured model providers and MCP servers; explicit features such as updates, authentication, or installs access only their respective services. Your configs, sessions, memory, artifacts, and logs stay strictly on your machine.
+- **Interactive TUI**: Main-screen terminal interface with streamed Markdown, Mermaid diagram and LaTeX math rendering, compact tool grouping, full diff and call inspection (`Ctrl+O` / `/tools`), input queueing, Readline editing, image attachments, and built-in or custom themes.
+- **Open model & provider support**: Built-in DeepSeek (`deepseek-flash` default) and OpenAI Codex (Sign in with ChatGPT OAuth), plus multiple named OpenAI-compatible Custom providers (`providers/*.toml`) supporting both Chat Completions and Responses APIs.
+- **Sessions, branching, and side questions**: Persistent JSONL sessions with resume and recovery, conversation branching (`/fork`), ephemeral side questions (`/btw`) that reuse prompt cache without modifying main history, and `--clean` ephemeral runs.
+- **Memory, templates, Skills, and MCP**: Workspace and global Markdown memory (`/memory`) with background consolidation, reusable `:prompt` templates (`~/.kana/prompts/`), project instructions (`AGENTS.md`), Skills (`@skill`), and stdio or HTTP/OAuth MCP servers.
+- **Background work, scheduling, and Codemode**: Session-owned background shell jobs (`/jobs`), opt-in Markdown role-card Subagents (`~/.kana/agents/`, with multi-run continuation and `/agents`), one-shot or repeating in-process reminders (`/schedule`), durable todos (`/todo`), bounded multi-run Goals (`/goal`), and optional embedded QuickJS WASM tool orchestration (`run_code`).
+- **Headless and remote frontends**: `kana exec` with human output or versioned JSONL streams (`--json`), `--goal`, and `--timeout`, plus experimental `kana serve` over Bearer-authenticated HTTP and SSE.
 
 ## Quick start
 
-Single binary with zero runtime dependencies—no Node.js or Python required. Prebuilt for macOS and Linux on arm64 and x64:
+Install the prebuilt binary (macOS / Linux, arm64 / x64):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/longyijdos/kana/main/scripts/install.sh | bash
 ```
 
-### 1. Launch with DeepSeek (Default)
+### 1. DeepSeek (Default)
 
-No account registration needed. Just export your API key and launch Kana inside any project directory:
+Export your API key and launch Kana in any project directory:
 
 ```bash
 export DEEPSEEK_API_KEY="sk-..."
@@ -51,71 +50,56 @@ cd your-project
 kana
 ```
 
-### 2. Or connect OpenAI Codex
+### 2. OpenAI Codex
 
-Authenticate seamlessly through your browser:
+Sign in through your browser with OAuth:
 
 ```bash
 kana auth login openai-codex
 ```
 
-Set it in `~/.kana/config.toml`, or switch directly inside the TUI anytime using `/model`:
+Select a Codex model in `~/.kana/config.toml`, or switch inside the TUI with `/model`:
 
 ```toml
 [agent.model]
 provider = "openai-codex"
-name = "gpt-5.6-sol"
+name = "gpt-6.2-sol"
 ```
 
-Once inside, switch providers, models, or reasoning efforts on the fly with `/model`. For local endpoints (Ollama, vLLM) or hosted gateways, connect via the [Custom OpenAI-compatible provider](docs/custom-provider.md).
+### 3. Custom OpenAI-compatible endpoints
 
-## Why Kana
+For local servers (Ollama, vLLM) or hosted gateways, add one or more `~/.kana/providers/<name>.toml` files (selected as `provider = "custom:<name>"`). Both Chat Completions and Responses protocols are supported; see [Custom OpenAI-compatible provider](docs/custom-provider.md).
 
-| | Capability | What Makes It Different |
-| --- | --- | --- |
-| 🧠 | **Durable Memory & Intuition** | **End the amnesia loop**. Two-tier persistent memory (workspace & global) automatically consolidates your architectural habits, conventions, and past edge cases—turning corrections into lasting intuition across sessions. |
-| 🤝 | **Transparent Pairing & Parallelism** | **No more black-box waiting**. Streamed reasoning traces, syntax-highlighted diffs, and non-blocking subagents & background jobs keep complex tasks transparent and parallel. |
-| 🧬 | **Self-Evolving Capability** | **Grows around your workflow**. Turns recurring workflows into reusable `:prompt` templates and authors specialized Markdown Subagent role cards as your needs evolve—shaping itself around your craft. |
-| 🛡️ | **Zero Telemetry & Local Sovereignty** | **Pure single binary, instant launch**. Zero telemetry, with normal execution strictly limited to your chosen models and MCP servers; sessions, memory, and artifacts are strictly isolated on your disk with `0600`/`0700` permissions. |
-| ⌨️ | **Terminal-Native Craftsmanship** | **Tailored for terminal purists**. Native streaming rendering for Mermaid charts and LaTeX formulas, full syntax diffs, background activity preview strips, input queueing, and pure Readline keyboard flow. |
-| 🔌 | **Open Ecosystem & Model Freedom** | **No platform lock-in**. Out-of-the-box support for DeepSeek, OpenAI Codex browser OAuth, and local Ollama/vLLM endpoints; extensible via `AGENTS.md`, reusable Skills, and MCP servers. |
-| ⚙️ | **Deterministic Automation & Issue Solving** | **From interactive terminal to headless workflows**. `kana exec` delivers versioned JSONL event streams and Goal-driven autonomous execution—powering custom automation and resolving repository issues end-to-end. |
+## Usage
 
-## Use Kana
-
-### 1. Interactive pairing in the TUI
-
-Once your model is ready, launch Kana inside any project directory:
+### 1. Interactive TUI
 
 ```bash
-kana                          # Start an empty pairing session
-kana "diagnose failing tests" # Launch directly with an initial task
-kana resume                   # Interactively resume or prune saved sessions
-kana --clean                  # Launch an ephemeral, unsaved session
+kana                          # Start a new session
+kana "diagnose failing tests" # Launch with an initial prompt
+kana resume                   # Resume or delete saved sessions
+kana --clean                  # Run a temporary session without persisting state
 ```
 
-Inside the TUI, everything flows naturally through pure keyboard shortcuts and visible cues:
-- Type `/` to open the **command palette** (`/model` to switch models, `/memory` to inspect memory, `/tools` for call history, `/goal` for bounded objectives);
-- Type `:` to open the **reusable prompt template palette** to expand distilled workflows instantly;
-- Type `@` to open the **Skill palette** and inject specialized guidance on demand;
-- Type `!<command>` to run local shell commands directly outside the agent loop;
-- **Non-blocking parallelism**: Active subagents and background jobs stream in the `Background · N` strip, keeping your main flow uninterrupted.
+Inside the editor:
+- Type `/` for built-in commands (`/model`, `/btw`, `/fork`, `/memory`, `/tools`, `/todo`, `/jobs`, `/agents`, `/schedule`, `/goal`, `/theme`, `/usage`, `/compact`);
+- Type `:` to expand reusable prompt templates from `~/.kana/prompts/`;
+- Type `@` to invoke any discovered Skill explicitly;
+- Type `!<command>` to run a local shell command inline outside the agent loop;
+- Press `Ctrl+O` to inspect the latest tool call in full detail; active jobs and subagents appear in the `Background · N` strip below the status line.
 
-See [TUI interaction](docs/tui.md) for shortcuts, queued inputs, and complete controls.
+See [TUI interaction](docs/tui.md) and [Terminal rendering](docs/terminal-rendering.md) for keybindings, queueing, and rendering behavior.
 
-### 2. Self-evolution: Memory, prompts, and specialized subagents
+### 2. Memory, prompt templates, Subagents, and Codemode
 
-Kana shapes itself around your habits as you work:
+- **Durable memory**: Kana stores workspace and global facts under `~/.kana/memory/` and consolidates daily entries in the background. Inspect or trigger compaction anytime with `/memory`. See [Sessions and memory](docs/sessions-and-memory.md).
+- **Prompt templates**: Add Markdown files under `~/.kana/prompts/<name>.md` and expand them in the editor with `:<name>`. See [Configuration and installation](docs/configuration.md).
+- **Subagents**: Subagents are opt-in. Define role cards under `~/.kana/agents/<role>.md` with scoped tools, optional model overrides, and budget limits. The main agent can spawn, wait on, continue, or cancel children asynchronously, and `/agents` inspects their progress. See [Subagents](docs/subagents.md).
+- **Codemode (`run_code`)**: Opt in by setting `agent.codemode` to `"mixed"` or `"only"` in `config.toml` to let the agent compose tool calls inside an embedded QuickJS WASM runtime while preserving configured approvals and deadlines. See [Tools and execution](docs/tools.md).
 
-- **Two-tier durable memory**: When correcting conventions or defining constraints, Kana records durable facts (inspect or consolidate anytime via `/memory`), retaining them across sessions separated by workspace and global scopes;
-- **Reusable prompt templates**: Crystallize recurring routines into `~/.kana/prompts/<name>.md`, then trigger them instantly in the editor with `:<name>`;
-- **Dedicated subagents**: Define focused role cards under `~/.kana/agents/<role>.md` with restricted tools or alternative models. The main agent spawns them asynchronously for deep audits or migrations while keeping the parent run responsive—auditable anytime via `/agents`.
+### 3. Headless execution (`kana exec`)
 
-See [Subagents](docs/subagents.md) and [Sessions and memory](docs/sessions-and-memory.md) for details.
-
-### 3. Headless automation and scripting
-
-`kana exec` exposes the exact same runtime to scripts and automated pipelines:
+`kana exec` runs the same agent runtime in scripts and automated workflows:
 
 ```bash
 kana exec "fix failing tests and verify"
@@ -126,46 +110,46 @@ kana exec --timeout 30m "refactor this module"
 kana exec --json "profile bottlenecks"
 ```
 
-Emits the final answer to stdout and progress to stderr by default; `--json` produces versioned JSONL event streams. Power custom automation, or resolve issues into Pull Requests end-to-end using the [Kana Agent reusable workflow](docs/kana-agent-workflow.md). See [Headless execution](docs/headless.md).
+Human mode writes the final answer to stdout and progress to stderr; `--json` emits versioned JSONL events (`schema_version: 2`). For CI issue-to-PR automation, see [Kana Agent reusable workflow](docs/kana-agent-workflow.md) and [Headless execution](docs/headless.md).
 
-### 4. Extensibility: Skills and MCP
+### 4. Skills and MCP
 
-Install curated skills or sync them across other agent environments:
+Install the default Skills repository or sync it to other agents:
 
 ```bash
 kana skills install
 kana skills sync codex                               # Sync to Codex
 kana skills sync claude                              # Sync to Claude Code
-kana skills sync --target-dir ~/.other-agent/skills  # Sync to any third-party agent
+kana skills sync --target-dir ~/.other-agent/skills  # Sync to a custom directory
 ```
 
-Kana auto-discovers project skills from `.kana/skills` and `.agents/skills`, reads project instructions from `AGENTS.md`, and connects to stdio or remote MCP servers. See [Configuration and installation](docs/configuration.md).
+Kana discovers project skills from `.kana/skills` and `.agents/skills`, reads instructions from `AGENTS.md`, and connects to stdio or remote HTTP/OAuth MCP servers. See [Configuration and installation](docs/configuration.md) and [MCP](docs/mcp.md).
 
-### 5. Experimental HTTP server and remote frontends
+### 5. Experimental HTTP server (`kana serve`)
 
-`kana serve` exposes the conversation runtime through Bun's native HTTP server:
+`kana serve` exposes the conversation runtime over loopback HTTP and SSE with Bearer token authentication:
 
 ```bash
 export KANA_SERVER_TOKEN="$(openssl rand -hex 32)"
 kana serve --port 8318
 ```
 
-Connect remote Web or mobile companions such as [Kana Remote](https://github.com/longyijdos/kana-remote) over SSE and Bearer-authenticated endpoints with live streaming, tool approvals, and session control. See [Experimental HTTP server](docs/server.md).
+Use it with remote companions such as [Kana Remote](https://github.com/longyijdos/kana-remote) for streaming replies, remote tool approvals, goals, schedules, and session management. See [Experimental HTTP server](docs/server.md).
 
-## Updates and source install
+## Updates and source build
 
-### Check and self-update
+### Self-update
 
-Installed release binaries can update themselves directly:
+Prebuilt release binaries can check for and apply updates directly:
 
 ```bash
 kana update --check
 kana update
 ```
 
-### Install from source
+### Build from source
 
-Building from source requires [Bun](https://bun.sh) and Git:
+Requires [Bun](https://bun.sh) and Git:
 
 ```bash
 git clone https://github.com/longyijdos/kana.git
@@ -176,37 +160,33 @@ bun install --frozen-lockfile
 
 ## Security and trust boundaries
 
-Kana respects your local environment while keeping its boundaries transparent:
+- **Approvals are not a sandbox**: Built-in tools and `shell` execute directly on the host with your user privileges. File tools can read paths outside the workspace; do not skip approvals in untrusted repositories.
+- **Pre-execution MCP trust**: Stdio MCP servers start as local subprocesses before individual tool approvals; configure only trusted server commands.
+- **Local sensitive data**: Configuration, OAuth tokens, logs, artifacts, and sessions are stored under `~/.kana/` (or `KANA_HOME`) with mode `0600`. Sessions contain full tool inputs and outputs and should be treated as private data.
 
-- **Approvals are not a sandbox**: Built-in tools and `shell` execute directly in your host environment. File tools can inspect paths outside the workspace, and shell commands run with your user privileges; never skip approvals in untrusted codebases.
-- **Pre-execution MCP trust**: Stdio MCP servers spawn as local subprocesses before individual tool approvals; configure only trusted server binaries.
-- **Local sensitive data**: Configurations, credentials, logs, and sessions live under `~/.kana/` (configurable via `KANA_HOME`) with restricted permissions. Sessions contain full execution history and should be treated as private data.
-
-See [Configuration and installation](docs/configuration.md) for the complete security model.
+See [Configuration and installation](docs/configuration.md) for the complete local layout and security model.
 
 ## Documentation
 
-See the [Documentation index](docs/README.md) for architectural contracts, document sets, and routing guidance.
+See the [Documentation index](docs/README.md) for subsystem ownership and routing.
 
 - **Architecture & Setup**: [Architecture](docs/architecture.md) · [Configuration and installation](docs/configuration.md) · [Release process](docs/releasing.md)
 - **Core Runtime**: [Conversation runtime](docs/conversation-runtime.md) · [Agent runtime](docs/agent-runtime.md) · [Tools and execution](docs/tools.md) · [Sessions and memory](docs/sessions-and-memory.md)
 - **Models & Extensions**: [Providers](docs/providers.md) · [DeepSeek](docs/deepseek-provider.md) · [OpenAI Codex](docs/openai-codex-provider.md) · [Custom provider](docs/custom-provider.md) · [OAuth](docs/oauth.md) · [MCP](docs/mcp.md) · [Skills & system prompt](docs/skills-and-prompt.md) · [Subagents](docs/subagents.md)
-- **Frontend & Workflows**: [TUI interaction](docs/tui.md) · [Terminal rendering](docs/terminal-rendering.md) · [Headless execution](docs/headless.md) · [Experimental HTTP server](docs/server.md) · [Kana Agent workflow](docs/kana-agent-workflow.md) · [Terminal-Bench evaluation](docs/terminal-bench.md)
+- **Frontends & Workflows**: [TUI interaction](docs/tui.md) · [Terminal rendering](docs/terminal-rendering.md) · [Headless execution](docs/headless.md) · [Experimental HTTP server](docs/server.md) · [Kana Agent workflow](docs/kana-agent-workflow.md) · [Terminal-Bench evaluation](docs/terminal-bench.md)
 
 ## Development
-
-Build from source and run the full verification suite:
 
 ```bash
 bun install --frozen-lockfile
 bun run check
 ```
 
-`bun run check` runs Biome, TypeScript type checks, project style constraints, Knip dead-code analysis, and the Bun test suite.
+`bun run check` runs Biome linting/formatting, comment and architecture boundary checks, TypeScript type checking, Knip dead-code analysis, and the Bun test suite.
 
-Kana is actively evolving toward `1.0`; see the [Release process](docs/releasing.md) for versioning details. Contributions are warmly welcomed:
-- **For human contributors**: Consult [CONTRIBUTING.md](CONTRIBUTING.md) for PR guidelines and development workflows;
-- **For coding agents**: Consult [AGENTS.md](AGENTS.md) for agent-specific constraints and context.
+Kana is currently pre-`1.0`; see [Release process](docs/releasing.md) for versioning and release policies.
+- **Human contributors**: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Coding agents**: see [AGENTS.md](AGENTS.md).
 
 ## License
 
