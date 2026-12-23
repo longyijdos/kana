@@ -108,6 +108,48 @@ describe("Kana session state architecture", () => {
     });
     // Left open (no endRun).
 
+    // Subagent still running at /quit: parent state stays "running", child journal ends "aborted".
+    const shutdownAbortedJournal = createKanaSubagentJournal({
+      agentId: "agent_shutdown_aborted",
+      owner: { sessionId: session.id, cwd, persistent: true },
+      profile: {
+        name: "runner",
+        description: "Run",
+        instructions: "Run.",
+        tools: ["shell"],
+        digest: "d3",
+      },
+      task: "Sleep",
+      spawnToolCallId: "call-3",
+      env,
+    })!;
+    shutdownAbortedJournal.startRun({
+      runId: "r1",
+      messages: [createUserMessage({ content: "Sleep", provenance: { kind: "user_input" } })],
+    });
+    shutdownAbortedJournal.endRun({ runId: "r1", reason: "aborted" });
+
+    // Subagent manually cancelled before exit: parent state recorded "cancelled".
+    const cancelledBeforeExitJournal = createKanaSubagentJournal({
+      agentId: "agent_cancelled_before_exit",
+      owner: { sessionId: session.id, cwd, persistent: true },
+      profile: {
+        name: "runner",
+        description: "Run",
+        instructions: "Run.",
+        tools: ["shell"],
+        digest: "d3",
+      },
+      task: "Old task",
+      spawnToolCallId: "call-4",
+      env,
+    })!;
+    cancelledBeforeExitJournal.startRun({
+      runId: "r1",
+      messages: [createUserMessage({ content: "Old task", provenance: { kind: "user_input" } })],
+    });
+    cancelledBeforeExitJournal.endRun({ runId: "r1", reason: "aborted" });
+
     const persistedState = new Map<string, unknown>([
       [
         "background-jobs",
@@ -145,6 +187,21 @@ describe("Kana session state architecture", () => {
             label: "Patch file",
             status: "running",
           },
+          {
+            id: "agent_shutdown_aborted",
+            runNumber: 1,
+            profile: "runner",
+            label: "Sleep",
+            status: "running",
+          },
+          {
+            id: "agent_cancelled_before_exit",
+            runNumber: 1,
+            profile: "runner",
+            label: "Old task",
+            status: "cancelled",
+            terminalReason: "aborted",
+          },
         ],
       ],
       [
@@ -176,6 +233,12 @@ describe("Kana session state architecture", () => {
     expect(resumePlan.message?.content).toContain("exit code 0");
     expect(resumePlan.message?.content).toContain("All tests pass.");
     expect(resumePlan.message?.content).toContain("agent_interrupted");
+    expect(resumePlan.message?.content).toContain(
+      "Subagent `agent_shutdown_aborted` (runner): was still running when the previous process stopped and was aborted before completion; runtime handle is no longer active. Verify any side effects before spawning a replacement.",
+    );
+    expect(resumePlan.message?.content).toContain(
+      "Subagent `agent_cancelled_before_exit` (runner): already ended (aborted) before the previous process exited; runtime handle is no longer active.",
+    );
     expect(resumePlan.message?.content).toContain("repeating every 5m");
     expect(resumePlan.message?.content).toContain("Finish release checklist");
 
@@ -319,5 +382,131 @@ describe("Kana session state architecture", () => {
     }
     expect(loaded.state.get("goal")).toEqual({ status: "inactive" });
     expect(loaded.state.get("wakes")).toEqual([]);
+  });
+
+  test("unifies user cancellations across job, subagent, agent wake, and goal into one persisted notice delivered once", async () => {
+    const { env, cwd } = createTempEnv();
+    const session = createKanaSession({ cwd, env, id: "unified-runtime-notices" });
+    const journal = createKanaSessionJournal(session);
+    const jobManager = new BackgroundJobManager();
+    const subagentManager = new KanaSubagentManager();
+    const backgroundJobs = jobManager.bind(jobManager.createOwner(session.id), {
+      maxConcurrent: 2,
+    });
+    const subagents = subagentManager.bind(
+      subagentManager.createOwner({ sessionId: session.id, cwd, persistent: true }),
+      { maxLive: 2 },
+    );
+    const wakeScheduler = createWakeScheduler();
+
+    const controller = new KanaSessionStateController({
+      sessionId: session.id,
+      initialPersistedState: new Map(),
+      backgroundJobs,
+      subagents,
+      wakeScheduler,
+      journal,
+      logger: createNoopLogger(),
+    });
+
+    try {
+      journal.startTurn("t1", [
+        createUserMessage({ content: "Start work", provenance: { kind: "user_input" } }),
+      ]);
+      controller.flushOnTurnStart("t1");
+      journal.endTurn("t1", "stop");
+
+      controller.recordUserCancelledJob({
+        id: "job_1",
+        kind: "shell",
+        label: "sleep 600",
+        status: "cancelled",
+        startedAt: new Date("2026-08-01T00:00:00.000Z"),
+        exitCode: 143,
+      });
+      controller.recordUserCancelledSubagent({
+        id: "agent_1",
+        runNumber: 1,
+        profile: "reviewer",
+        label: "reviewer: check PR",
+        status: "cancelled",
+        startedAt: new Date("2026-08-01T00:00:00.000Z"),
+        terminalReason: "aborted",
+      });
+      const agentWake = wakeScheduler.schedule({
+        sessionId: session.id,
+        afterMinutes: 10,
+        message: "Check CI",
+        key: "ci",
+        origin: "agent",
+      });
+      const userWake = wakeScheduler.schedule({
+        sessionId: session.id,
+        afterMinutes: 5,
+        message: "User reminder",
+        origin: "user",
+      });
+      controller.recordUserCancelledWake(agentWake);
+      controller.recordUserCancelledWake(userWake);
+      controller.recordGoal(
+        {
+          id: "g1",
+          objective: "Finish migration",
+          status: "cancelled",
+          admittedRounds: 1,
+          maxRounds: 4,
+          startedAt: new Date("2026-08-01T00:00:00.000Z"),
+          detail: "Cancelled by the user.",
+        },
+        "cancelled",
+      );
+
+      // Fork does not inherit parent pending runtime notices.
+      expect(controller.collectInheritableForkState().has("notices")).toBe(false);
+
+      // Notices survive reload and are delivered once on the next turn.
+      controller.detach();
+      const reloaded = loadKanaSession(session.id, { env, cwd });
+      const resumedJournal = createKanaSessionJournal(reloaded.metadata, reloaded.timeline);
+      const resumedController = new KanaSessionStateController({
+        sessionId: session.id,
+        initialPersistedState: reloaded.state,
+        backgroundJobs,
+        subagents,
+        wakeScheduler,
+        journal: resumedJournal,
+        logger: createNoopLogger(),
+      });
+
+      const leading = resumedController.resolveLeadingMessages();
+      expect(leading?.messages).toHaveLength(1);
+      const notice = leading!.messages[0]!;
+      expect(notice.provenance).toEqual({ kind: "runtime_notice" });
+      expect(notice.content).toContain("[Runtime notice]");
+      expect(notice.content).toContain(
+        "Background job `job_1` (sleep 600): was cancelled by the user.",
+      );
+      expect(notice.content).toContain("Subagent `agent_1` (reviewer): was cancelled by the user.");
+      expect(notice.content).toContain(`Scheduled wake \`${agentWake.id}\``);
+      expect(notice.content).not.toContain("User reminder");
+      expect(notice.content).toContain('Goal ("Finish migration"): was cancelled by the user.');
+
+      resumedJournal.startTurn("t2", [
+        ...leading!.messages,
+        createUserMessage({ content: "Next", provenance: { kind: "user_input" } }),
+      ]);
+      resumedController.flushOnTurnStart("t2");
+      leading!.commit?.();
+      resumedJournal.endTurn("t2", "stop");
+
+      expect(resumedController.resolveLeadingMessages()).toBeUndefined();
+      resumedController.detach();
+
+      const afterTurn = loadKanaSession(session.id, { env, cwd });
+      expect(afterTurn.state.get("notices")).toEqual([]);
+    } finally {
+      wakeScheduler.dispose();
+      await Promise.all([jobManager.close(), subagentManager.close()]);
+    }
   });
 });

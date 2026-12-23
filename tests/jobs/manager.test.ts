@@ -256,32 +256,45 @@ describe("BackgroundJobManager", () => {
     await manager.close();
   });
 
-  test("publishes started, stopping, settled, and observed transitions for one Job", async () => {
+  test("suppresses auto-wake on TUI cancellation, notifies onUserCancelled, and retains output for read", async () => {
     const manager = new BackgroundJobManager();
-    const jobs = manager.bind(manager.createOwner("session-a"), { maxConcurrent: 1 });
+    const cancelledByUser: string[] = [];
+    const jobs = manager.bind(manager.createOwner("session-a"), {
+      maxConcurrent: 1,
+      onUserCancelled: (job) => cancelledByUser.push(job.id),
+    });
     const events: string[] = [];
     jobs.subscribe((event) => events.push(`${event.type}:${event.task.status}`));
     const completion = deferred<ProducerResult>();
 
-    const job = jobs.start({ kind: "test", label: "lifecycle", run: () => completion.promise });
+    const job = jobs.start({
+      kind: "test",
+      label: "lifecycle",
+      run: ({ write }) => {
+        write("stdout", "partial output before cancel");
+        return completion.promise;
+      },
+    });
     expect(events).toEqual(["started:running"]);
 
     const cancellation = jobs.kill(job.id, { source: "tui" });
     expect(events).toEqual(["started:running", "stopping:stopping"]);
 
-    completion.resolve({ status: "cancelled", exitCode: null });
+    completion.resolve({ status: "cancelled", exitCode: 143 });
     await cancellation;
-    await waitFor(() => events.includes("settled:cancelled"));
-    expect(events).toEqual(["started:running", "stopping:stopping", "settled:cancelled"]);
+    await Promise.resolve();
+    expect(events).toEqual(["started:running", "stopping:stopping", "observed:cancelled"]);
+    expect(cancelledByUser).toEqual([job.id]);
+    expect(jobs.context()).toEqual([]);
 
-    jobs.observe(job.id);
-    jobs.observe(job.id);
-    expect(events).toEqual([
-      "started:running",
-      "stopping:stopping",
-      "settled:cancelled",
-      "observed:cancelled",
-    ]);
+    // Output remains readable even after immediate observation.
+    const snapshot = await jobs.read(job.id);
+    expect(snapshot).toMatchObject({
+      jobId: job.id,
+      status: "cancelled",
+      exitCode: 143,
+      chunks: [{ stream: "stdout", text: "partial output before cancel" }],
+    });
     await manager.close();
   });
 

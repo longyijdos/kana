@@ -24,11 +24,13 @@ import {
   normalizeKanaTodoItems,
 } from "../todo";
 import type { WakeEvent, WakeScheduler } from "../wake-scheduler";
+import type { ConversationGoalStateChange } from "./input-coordinator";
 
 const MAX_PREVIEW_CHARS = 120;
 
 const KANA_SESSION_STATE_KEYS = {
   todo: "todo",
+  notices: "notices",
   backgroundJobs: "background-jobs",
   subagents: "subagents",
   wakes: "wakes",
@@ -96,6 +98,8 @@ const TODO_STATE_SCHEMA = Type.Array(
     { additionalProperties: false },
   ),
 );
+
+const RUNTIME_NOTICES_SCHEMA = Type.Array(nonEmptyString);
 
 const BACKGROUND_JOBS_SCHEMA = Type.Array(
   Type.Object(
@@ -167,6 +171,12 @@ type SessionStateSlicePolicy = {
 
 const SESSION_STATE_POLICIES: readonly SessionStateSlicePolicy[] = [
   { key: KANA_SESSION_STATE_KEYS.todo, durability: "durable", fork: "inherit", emptyValue: [] },
+  {
+    key: KANA_SESSION_STATE_KEYS.notices,
+    durability: "durable",
+    fork: "invalidate",
+    emptyValue: [],
+  },
   {
     key: KANA_SESSION_STATE_KEYS.backgroundJobs,
     durability: "ephemeral",
@@ -327,6 +337,8 @@ export class KanaSessionStateController {
   private todoItems: readonly KanaTodoItem[];
   private goalState: PersistedGoalState = INACTIVE_GOAL_STATE;
   private pendingRecoveryMessage?: UserMessage;
+  private pendingRuntimeNotices: readonly string[];
+  private inFlightNoticeCount = 0;
   private pendingClearedState?: ReadonlyMap<string, unknown>;
   private readonly dirtyPrePersistState = new Map<KanaSessionStateKey, unknown>();
   private readonly lastPersistedJson = new Map<KanaSessionStateKey, string>();
@@ -335,6 +347,9 @@ export class KanaSessionStateController {
 
   constructor(private readonly options: KanaSessionStateControllerOptions) {
     this.todoItems = readPersistedTodoState(options.initialPersistedState);
+    this.pendingRuntimeNotices = parseRuntimeNoticesState(
+      options.initialPersistedState.get(KANA_SESSION_STATE_KEYS.notices),
+    );
 
     for (const policy of SESSION_STATE_POLICIES) {
       const value = options.initialPersistedState.has(policy.key)
@@ -359,16 +374,59 @@ export class KanaSessionStateController {
   }
 
   resolveLeadingMessages(): AgentLeadingMessages | undefined {
-    const message = this.pendingRecoveryMessage;
-    if (!message) return undefined;
+    const messages: UserMessage[] = [];
+    const recovery = this.pendingRecoveryMessage;
+    if (recovery) {
+      messages.push(recovery);
+    }
+    const deliveredNoticeCount = this.pendingRuntimeNotices.length;
+    if (deliveredNoticeCount > 0) {
+      messages.push(createRuntimeNoticeMessage(this.pendingRuntimeNotices));
+    }
+    if (messages.length === 0) return undefined;
+    this.inFlightNoticeCount = deliveredNoticeCount;
     return {
-      messages: [message],
+      messages,
       commit: () => {
-        if (this.pendingRecoveryMessage?.id === message.id) {
+        if (recovery && this.pendingRecoveryMessage?.id === recovery.id) {
           this.pendingRecoveryMessage = undefined;
+        }
+        if (this.inFlightNoticeCount > 0) {
+          this.pendingRuntimeNotices = this.pendingRuntimeNotices.slice(this.inFlightNoticeCount);
+          this.inFlightNoticeCount = 0;
         }
       },
     };
+  }
+
+  recordRuntimeNotice(line: string): void {
+    if (this.detached) return;
+    const normalized = line.trim();
+    if (!normalized) return;
+    this.pendingRuntimeNotices = [...this.pendingRuntimeNotices, normalized];
+    this.persistSlice(KANA_SESSION_STATE_KEYS.notices, this.pendingRuntimeNotices);
+  }
+
+  recordUserCancelledJob(job: BackgroundJobSummary): void {
+    const label = job.label ? ` (${truncatePreview(job.label, MAX_PREVIEW_CHARS)})` : "";
+    this.recordRuntimeNotice(
+      `- Background job \`${job.id}\`${label}: was cancelled by the user. Do not automatically restart it without asking.`,
+    );
+  }
+
+  recordUserCancelledSubagent(subagent: KanaSubagentSummary): void {
+    this.recordRuntimeNotice(
+      `- Subagent \`${subagent.id}\` (${subagent.profile}): was cancelled by the user. Do not automatically restart or continue it without asking.`,
+    );
+  }
+
+  recordUserCancelledWake(wake: WakeEvent): void {
+    if (wake.origin !== "agent") return;
+    const schedule = formatWakeSchedule(wake.dueAt.toISOString(), wake.everyMinutes);
+    const descriptor = formatWakeDescriptor(wake.key, wake.message);
+    this.recordRuntimeNotice(
+      `- Scheduled wake \`${wake.id}\` (${schedule}, ${descriptor}): was cancelled by the user.`,
+    );
   }
 
   commitTodo(
@@ -410,7 +468,7 @@ export class KanaSessionStateController {
     });
   }
 
-  recordGoal(goal: KanaGoalSnapshot | undefined): void {
+  recordGoal(goal: KanaGoalSnapshot | undefined, change?: ConversationGoalStateChange): void {
     if (this.detached) return;
     const next: PersistedGoalState =
       goal?.status === "active"
@@ -418,11 +476,24 @@ export class KanaSessionStateController {
         : INACTIVE_GOAL_STATE;
     this.goalState = next;
     this.persistSlice(KANA_SESSION_STATE_KEYS.goal, next);
+    if (change === "cancelled" && goal) {
+      const preview = truncatePreview(goal.objective, MAX_PREVIEW_CHARS);
+      this.recordRuntimeNotice(`- Goal ("${preview}"): was cancelled by the user.`);
+    }
   }
 
   // Called inside startRun immediately after startTurn persists the turn.
   flushOnTurnStart(turnId: string): void {
     const journal = this.options.journal;
+    if (this.inFlightNoticeCount > 0) {
+      this.pendingRuntimeNotices = this.pendingRuntimeNotices.slice(this.inFlightNoticeCount);
+      this.inFlightNoticeCount = 0;
+      this.dirtyPrePersistState.delete(KANA_SESSION_STATE_KEYS.notices);
+      if (journal) {
+        this.writeSliceEntry(KANA_SESSION_STATE_KEYS.notices, this.pendingRuntimeNotices, turnId);
+      }
+    }
+
     if (!journal) {
       this.pendingClearedState = undefined;
       this.dirtyPrePersistState.clear();
@@ -602,6 +673,15 @@ function serializeAgentWakes(wakes: readonly WakeEvent[]): PersistedAgentWake[] 
     }));
 }
 
+function parseRuntimeNoticesState(raw: unknown): readonly string[] {
+  if (raw === undefined) return [];
+  try {
+    return parseWithSchema(RUNTIME_NOTICES_SCHEMA, raw, "notices state");
+  } catch {
+    return [];
+  }
+}
+
 function parseBackgroundJobsState(raw: unknown): readonly PersistedBackgroundJob[] {
   if (raw === undefined) return [];
   try {
@@ -671,6 +751,14 @@ function formatRecoveryLines(input: {
       lines.push(
         `- Subagent \`${subagent.id}\`${profile}: belonged to the parent session and was not inherited in this fork.`,
       );
+    } else if (
+      subagent.status === "running" &&
+      subagent.persistedOutcome?.kind === "settled" &&
+      subagent.persistedOutcome.outcome === "aborted"
+    ) {
+      lines.push(
+        `- Subagent \`${subagent.id}\`${profile}: was still running when the previous process stopped and was aborted before completion; runtime handle is no longer active. Verify any side effects before spawning a replacement.`,
+      );
     } else if (subagent.persistedOutcome?.kind === "settled") {
       const preview = subagent.persistedOutcome.outputPreview
         ? ` Final output: "${subagent.persistedOutcome.outputPreview}".`
@@ -693,13 +781,8 @@ function formatRecoveryLines(input: {
   }
 
   for (const wake of wakes) {
-    const schedule =
-      wake.everyMinutes === undefined
-        ? `one-shot due ${wake.dueAt}`
-        : `repeating every ${wake.everyMinutes}m (next ${wake.dueAt})`;
-    const descriptor = wake.key
-      ? `key="${wake.key}"`
-      : `"${truncatePreview(wake.message, MAX_PREVIEW_CHARS)}"`;
+    const schedule = formatWakeSchedule(wake.dueAt, wake.everyMinutes);
+    const descriptor = formatWakeDescriptor(wake.key, wake.message);
     lines.push(
       reason === "fork"
         ? `- Scheduled wake \`${wake.id}\` (${schedule}, ${descriptor}): belonged to the parent session and was not inherited in this fork.`
@@ -717,6 +800,27 @@ function formatRecoveryLines(input: {
   }
 
   return lines;
+}
+
+function createRuntimeNoticeMessage(lines: readonly string[]): UserMessage {
+  return createUserMessage({
+    provenance: { kind: "runtime_notice" },
+    content: [
+      "[Runtime notice]",
+      "The user made the following runtime state changes since the previous turn:",
+      ...lines,
+    ].join("\n"),
+  });
+}
+
+function formatWakeSchedule(dueAtIso: string, everyMinutes: number | undefined): string {
+  return everyMinutes === undefined
+    ? `one-shot due ${dueAtIso}`
+    : `repeating every ${everyMinutes}m (next ${dueAtIso})`;
+}
+
+function formatWakeDescriptor(key: string | undefined, message: string): string {
+  return key ? `key="${key}"` : `"${truncatePreview(message, MAX_PREVIEW_CHARS)}"`;
 }
 
 function createRecoveryMessage(

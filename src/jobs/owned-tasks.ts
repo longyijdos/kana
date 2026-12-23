@@ -136,13 +136,25 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
     );
   }
 
-  // Marks a task terminal. Waiters wake now; the `settled` event is published
-  // in a microtask so a caller that observes the result first suppresses it.
-  settle(task: OwnedTask<TOwner, TSummary, TState>, summary: TSummary): void {
+  // Marks a task terminal. Waiters wake now; when not already observed, the
+  // `settled` event is published in a microtask so a direct waiter can suppress it.
+  settle(
+    task: OwnedTask<TOwner, TSummary, TState>,
+    summary: TSummary,
+    options?: { readonly observed?: boolean },
+  ): void {
     const record = task as TaskRecord<TOwner, TSummary, TState>;
     record.summary = summary;
+    if (options?.observed) {
+      record.observed = true;
+    }
     record.resolveSettled();
     this.notify(record);
+    if (options?.observed) {
+      this.emit({ type: "observed", owner: record.owner, task: record.summary });
+      this.prune(record.owner);
+      return;
+    }
     queueMicrotask(() => {
       if (record.observed || record.completionPublished) return;
       record.completionPublished = true;

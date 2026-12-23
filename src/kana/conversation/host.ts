@@ -267,7 +267,7 @@ export class KanaConversationHost<TConfiguration = never> {
   }
 
   // Session, Agent, and background-work callbacks every frontend passes to its
-  // ConversationRuntime. User tasks are offered only when the host enables them.
+  // ConversationRuntime.
   get runtimeOptions(): KanaHostRuntimeOptions<TConfiguration> {
     const registry = this.sessionRegistry;
     return {
@@ -282,7 +282,9 @@ export class KanaConversationHost<TConfiguration = never> {
       deleteSession: (sessionId) => registry.deleteSession(sessionId),
       getBackgroundJobs: (sessionId) => registry.getBackgroundJobs(sessionId),
       getSubagents: (sessionId) => registry.getSubagents(sessionId),
-      onGoalStateChanged: (sessionId, goal) => registry.recordGoalState(sessionId, goal),
+      onGoalStateChanged: (sessionId, goal, change) =>
+        registry.recordGoalState(sessionId, goal, change),
+      onAgentWakeCancelled: (sessionId, wake) => registry.recordAgentWakeCancelled(sessionId, wake),
       disposeSession: (sessionId, source, foregroundSettled) =>
         registry.disposeSession(sessionId, source, foregroundSettled),
       wakeScheduler: this.wakeScheduler,

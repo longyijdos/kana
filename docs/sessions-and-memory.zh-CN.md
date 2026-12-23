@@ -62,7 +62,7 @@ Header 还可包含可选的 `parentSessionPath`、`cacheAffinityId`（fork 时�
 
 动态 prompt 状态以内部 user-role 消息持久化，`provenance.kind` 为 `"runtime_context"`，并带有非空 `source`。每次变化后的已标识状态都会追加写入 JSONL；恢复后的 TUI 历史会隐藏这些内部消息。Active/inactive 转换与模型上下文投影见 [Agent 运行时](agent-runtime.zh-CN.md)。
 
-每条 `state` 记录保存一个具名会话状态切片（`key`，与其 `runtime_context` source 一致）的完整快照；若由 turn 内工具调用触发，则附带 `toolCallId` 及可选的 `parentToolCallId`。Session 持久化层本身与具体领域无关：加载时将所有 `state` 条目重放为按 `key` 聚合的最新值，并由各切片在恢复边界做 schema 校验。共有五个会话状态切片使用这套机制：持久型的 `todo`（fork 时继承），以及进程绑定易失型的 `background-jobs`、`subagents`、`wakes`（仅限 Agent 自建 wake）与 `goal`（不复活，用于在 resume/fork 时生成准确的失效同步）。对于 `todo_write` 工具提交，journal 会在紧凑工具结果写入前同步写入 `state[key="todo"]`；若在两者之间中断，恢复可确定性补写成功确认，而未完成的外层 `run_code` 会保留已接受的 todo 状态并恢复为 unknown。会话文件一旦创建，turn 间的状态变更（如空闲时后台 Job 退出）也会直接追加写入，同时保留未触及空会话的惰性建文件语义。Clean 模式维持相同的内存状态变化，但不写 JSONL。
+每条 `state` 记录保存一个具名会话状态切片（`key`，参与投影时与其 `runtime_context` source 一致）的完整快照；若由 turn 内工具调用触发，则附带 `toolCallId` 及可选的 `parentToolCallId`。Session 持久化层本身与具体领域无关：加载时将所有 `state` 条目重放为按 `key` 聚合的最新值，并由各切片在恢复边界做 schema 校验。共有六个会话状态切片使用这套机制：持久型的 `todo`（fork 时继承）与 `notices`（待在下一次 turn 以 `runtime_notice` provenance 一次性投递的用户运行时状态变更提醒，fork 时不继承），以及进程绑定易失型的 `background-jobs`、`subagents`、`wakes`（仅限 Agent 自建 wake）与 `goal`（不复活，用于在 resume/fork 时生成准确的失效同步）。对于 `todo_write` 工具提交，journal 会在紧凑工具结果写入前同步写入 `state[key="todo"]`；若在两者之间中断，恢复可确定性补写成功确认，而未完成的外层 `run_code` 会保留已接受的 todo 状态并恢复为 unknown。会话文件一旦创建，turn 间的状态变更（如空闲时后台 Job 退出）也会直接追加写入，同时保留未触及空会话的惰性建文件语义。Clean 模式维持相同的内存状态变化，但不写 JSONL。
 
 工具结果策略可以追加另一类内部 user-role 消息，其 `provenance.kind` 为 `"tool_result_policy"`，并带有非空的策略 `source`。它在完整 sibling 工具结果组之后写入 journal，并在下一次模型请求前重放。恢复 session 时会保留它以维持模型上下文连续性；由于它不是人类输入，恢复后的 TUI 历史和自动 session 标题都会忽略它。
 
@@ -86,7 +86,7 @@ Header 还可包含可选的 `parentSessionPath`、`cacheAffinityId`（fork 时�
 
 运行时只读取 V8，不包含旧于 V8 的兼容分支。`/fork <prompt>` 创建新会话，将源 session 文件路径写入 header 的 `parentSessionPath`，继承源会话的 `cacheAffinityId`（`source.cacheAffinityId ?? source.id`）与当前 `memoryPrompt`，并把继承的消息、当前累计 checkpoint 与可继承的会话状态（`todo`）写成一个已闭合的 snapshot turn，不对 artifact locator 做任何改写。继承消息保留原来的逻辑 `message.id`，只有 fork 中的 journal entry ID 是新生成的。
 
-首次写入时，标题优先使用显式标题；否则使用第一条既不是 recovery、runtime context，也不是工具结果策略上下文的 user-role 消息，再折叠所有空白并截断为最多 80 个 JavaScript 字符。没有可用文本时使用 `Untitled session`。
+首次写入时，标题优先使用显式标题；否则使用第一条既不是 recovery、runtime notice、runtime context，也不是工具结果策略上下文的 user-role 消息，再折叠所有空白并截断为最多 80 个 JavaScript 字符。没有可用文本时使用 `Untitled session`。
 
 ### 生命周期与容错
 

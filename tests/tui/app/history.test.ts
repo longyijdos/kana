@@ -464,12 +464,20 @@ describe("tui history transcript", () => {
           content:
             "[Session fork]\nThis session forked from an earlier conversation. Process-local runtime items from the parent session were not inherited:\n- Background Job job_1",
         },
+        {
+          ...createMessageIdentity({ kind: "runtime_notice" }),
+          role: "user",
+          content:
+            "[Runtime notice]\nThe user made the following runtime state changes since the previous turn:\n- Background job `job_1` (sleep 600): was cancelled by the user.",
+        },
       ]),
     );
     expect(syncTranscript.render(100).map(stripAnsi)).toEqual([
       "Session resumed; prior runtime state was synced.",
       "",
       "Forked session; prior background tasks from the parent session were not inherited.",
+      "",
+      "Runtime state updated by the user.",
     ]);
   });
 

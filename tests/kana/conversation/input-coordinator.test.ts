@@ -13,7 +13,11 @@ import {
   KanaSubagentManager,
   type KanaSubagentRunResult,
 } from "../../../src/kana/subagents";
-import { createWakeScheduler, type WakeScheduler } from "../../../src/kana/wake-scheduler";
+import {
+  createWakeScheduler,
+  type WakeEvent,
+  type WakeScheduler,
+} from "../../../src/kana/wake-scheduler";
 import { createNoopLogger } from "../../../src/logging";
 import { MockModel } from "../../../src/providers/mock";
 import { deferred, waitFor } from "../../helpers/async-control";
@@ -400,33 +404,69 @@ describe("ConversationInputCoordinator", () => {
     await manager.close();
   });
 
-  test("delivers only Job settlement while ignoring start and stop broadcasts", async () => {
+  test("delivers only natural Job settlement while suppressing start, stop, and TUI kill auto-wakes", async () => {
     const manager = new BackgroundJobManager();
-    const jobs = manager.bind(manager.createOwner("session-a"), { maxConcurrent: 1 });
-    const harness = createHarness({ getBackgroundJobs: () => jobs });
-    const completion = deferred<{ status: "cancelled"; exitCode: null }>();
-    const job = jobs.start({ kind: "test", label: "lifecycle", run: () => completion.promise });
+    const cancelledByUser: string[] = [];
+    const jobs = manager.bind(manager.createOwner("session-a"), {
+      maxConcurrent: 2,
+      onUserCancelled: (job) => cancelledByUser.push(job.id),
+    });
+    const cancelledAgentWakes: string[] = [];
+    const wakeScheduler = createWakeScheduler();
+    const harness = createHarness({
+      wakeScheduler,
+      getBackgroundJobs: () => jobs,
+      onAgentWakeCancelled: (wake) => cancelledAgentWakes.push(wake.id),
+    });
+    const killedCompletion = deferred<{ status: "cancelled"; exitCode: null }>();
+    const naturalCompletion = deferred<{ status: "completed"; exitCode: number }>();
+    const killedJob = jobs.start({
+      kind: "test",
+      label: "cancelled-by-user",
+      run: () => killedCompletion.promise,
+    });
+    const naturalJob = jobs.start({
+      kind: "test",
+      label: "natural",
+      run: () => naturalCompletion.promise,
+    });
 
     expect(harness.coordinator.queue.pending).toEqual([]);
     expect(harness.agent.inbox.nextTurn).toEqual([]);
 
-    const cancellation = jobs.kill(job.id, { source: "tui" });
-    expect(harness.coordinator.queue.pending).toEqual([]);
-
-    completion.resolve({ status: "cancelled", exitCode: null });
+    const cancellation = jobs.kill(killedJob.id, { source: "tui" });
+    killedCompletion.resolve({ status: "cancelled", exitCode: null });
     await cancellation;
+    await Promise.resolve();
+    expect(cancelledByUser).toEqual([killedJob.id]);
+    expect(harness.coordinator.queue.pending).toEqual([]);
+    expect(harness.agent.inbox.nextTurn).toEqual([]);
+
+    // Only agent-origin wakes notify onAgentWakeCancelled; user schedules do not.
+    const agentWake = wakeScheduler.schedule({
+      sessionId: "session-a",
+      afterMinutes: 10,
+      message: "Check build",
+      origin: "agent",
+    });
+    const userWake = harness.coordinator.scheduleInput(10, "User reminder");
+    expect(harness.coordinator.cancelScheduledInput(agentWake.id)).toBe("future");
+    expect(harness.coordinator.cancelScheduledInput(userWake.id)).toBe("future");
+    expect(cancelledAgentWakes).toEqual([agentWake.id]);
+
+    naturalCompletion.resolve({ status: "completed", exitCode: 0 });
     await waitFor(() => harness.coordinator.queue.pending.length === 1);
 
     expect(harness.coordinator.queue.pending).toMatchObject([
-      { kind: "job", jobId: job.id, content: expect.stringContaining("cancelled") },
+      { kind: "job", jobId: naturalJob.id, content: expect.stringContaining("completed") },
     ]);
-    expect(harness.agent.inbox.nextTurn[0]?.message.content).toContain("reached cancelled");
     expect(harness.agent.inbox.nextTurn).toHaveLength(1);
 
-    jobs.observe(job.id);
+    jobs.observe(naturalJob.id);
     await waitFor(() => harness.coordinator.queue.pending.length === 0);
 
     harness.close();
+    wakeScheduler.dispose();
     await manager.close();
   });
 
@@ -493,6 +533,7 @@ type HarnessOptions = {
   getBackgroundJobs?: (sessionId: string) => BackgroundJobClient | undefined;
   subagentCompletionRuns?: boolean;
   getSubagents?: (sessionId: string) => KanaSubagentClient | undefined;
+  onAgentWakeCancelled?: (wake: WakeEvent) => void;
   isRunActive?: () => boolean;
   canSteer?: () => boolean;
   canStartQueuedRun?: () => boolean;
@@ -528,6 +569,7 @@ function createHarness(options: HarnessOptions = {}) {
       return options.requestRun?.(request, requestIndex) ?? completedRun();
     },
     onQueueChanged: options.onQueueChanged ?? (() => undefined),
+    onAgentWakeCancelled: options.onAgentWakeCancelled,
     onGoalChanged: (change) => options.onGoalChanged?.(change),
     getLogger: createNoopLogger,
   });

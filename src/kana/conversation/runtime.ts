@@ -14,6 +14,7 @@ import type { KanaSubagentClient } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
 import { createWakeScheduler, type WakeEvent, type WakeScheduler } from "../wake-scheduler";
 import {
+  type ConversationGoalStateChange,
   ConversationInputCoordinator,
   type ConversationInputDisposition,
   type ConversationInputQueueSnapshot,
@@ -132,7 +133,12 @@ export type ConversationRuntimeOptions<TConfiguration> = {
   deleteSession?: (sessionId: string) => Promise<boolean> | boolean;
   getBackgroundJobs?: (sessionId: string) => BackgroundJobClient | undefined;
   getSubagents?: (sessionId: string) => KanaSubagentClient | undefined;
-  onGoalStateChanged?: (sessionId: string | undefined, goal: KanaGoalSnapshot) => void;
+  onGoalStateChanged?: (
+    sessionId: string | undefined,
+    goal: KanaGoalSnapshot,
+    change: ConversationGoalStateChange,
+  ) => void;
+  onAgentWakeCancelled?: (sessionId: string | undefined, wake: WakeEvent) => void;
   disposeSession?: (
     sessionId: string,
     source: "session_disposal" | "shutdown",
@@ -179,9 +185,12 @@ export class ConversationRuntime<TConfiguration = never> {
       onQueueChanged: (queue) => {
         this.emit({ type: "input_queue_changed", queue });
       },
+      onAgentWakeCancelled: (wake) => {
+        options.onAgentWakeCancelled?.(this.sessionData?.id, wake);
+      },
       onGoalChanged: (change, goal, discardReason) => {
         if (change !== "discarded" || discardReason === "agent_reconfigured") {
-          options.onGoalStateChanged?.(this.sessionData?.id, goal);
+          options.onGoalStateChanged?.(this.sessionData?.id, goal, change);
         }
         this.emit({
           type: "goal_state_changed",

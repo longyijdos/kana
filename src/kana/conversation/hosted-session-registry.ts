@@ -29,7 +29,8 @@ import {
 } from "../session";
 import { type KanaSubagentClient, KanaSubagentManager } from "../subagents";
 import type { KanaTodoItem, KanaTodoStateChange } from "../todo";
-import type { WakeScheduler } from "../wake-scheduler";
+import type { WakeEvent, WakeScheduler } from "../wake-scheduler";
+import type { ConversationGoalStateChange } from "./input-coordinator";
 import {
   createSessionAgentJournal,
   createSessionStateJournalSink,
@@ -147,9 +148,18 @@ export class HostedSessionRegistry {
     return this.sessions.get(sessionId)?.subagents;
   }
 
-  recordGoalState(sessionId: string | undefined, goal: KanaGoalSnapshot): void {
+  recordGoalState(
+    sessionId: string | undefined,
+    goal: KanaGoalSnapshot,
+    change?: ConversationGoalStateChange,
+  ): void {
     if (sessionId === undefined) return;
-    this.sessions.get(sessionId)?.state.recordGoal(goal);
+    this.sessions.get(sessionId)?.state.recordGoal(goal, change);
+  }
+
+  recordAgentWakeCancelled(sessionId: string | undefined, wake: WakeEvent): void {
+    if (sessionId === undefined) return;
+    this.sessions.get(sessionId)?.state.recordUserCancelledWake(wake);
   }
 
   getActiveSession(): HostedSessionIdentity | undefined {
@@ -513,11 +523,13 @@ export class HostedSessionRegistry {
           level: this.options.logLevel,
         })
       : createNoopLogger();
+    let stateController: KanaSessionStateController | undefined;
     const backgroundJobs = this.backgroundJobManager.bind(
       this.backgroundJobManager.createOwner(data.metadata.id),
       {
         maxConcurrent: this.options.getBackgroundJobMaxConcurrent(),
         logger,
+        onUserCancelled: (job) => stateController?.recordUserCancelledJob(job),
       },
     );
     const subagents = this.subagentManager.bind(
@@ -529,6 +541,7 @@ export class HostedSessionRegistry {
       {
         maxLive: this.options.getSubagentMaxLive(),
         logger,
+        onUserCancelled: (subagent) => stateController?.recordUserCancelledSubagent(subagent),
       },
     );
 
@@ -558,7 +571,10 @@ export class HostedSessionRegistry {
         staleJobCount: recoveryPlan.jobs.length,
         staleSubagentCount: recoveryPlan.subagents.length,
         settledSubagentCount: recoveryPlan.subagents.filter(
-          (item) => item.persistedOutcome?.kind === "settled" || item.status !== "running",
+          (item) =>
+            item.status !== "running" ||
+            (item.persistedOutcome?.kind === "settled" &&
+              item.persistedOutcome.outcome !== "aborted"),
         ).length,
         staleWakeCount: recoveryPlan.wakes.length,
         staleGoal: recoveryPlan.goal !== undefined,
@@ -583,7 +599,7 @@ export class HostedSessionRegistry {
       ownership,
       logger,
     };
-    hosted.state = new KanaSessionStateController({
+    stateController = new KanaSessionStateController({
       sessionId: data.metadata.id,
       initialPersistedState: data.state,
       backgroundJobs,
@@ -593,6 +609,7 @@ export class HostedSessionRegistry {
       logger,
       ...(recoveryPlan ? { initialRecovery: recoveryPlan } : {}),
     });
+    hosted.state = stateController;
     this.sessions.set(hosted.data.metadata.id, hosted);
     this.hostedSessions.add(hosted);
     if (persistent) {

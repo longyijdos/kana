@@ -92,7 +92,7 @@ export type ConversationInputRunResult =
       error: unknown;
     };
 
-type ConversationGoalStateChange =
+export type ConversationGoalStateChange =
   | "started"
   | "round_admitted"
   | "completed"
@@ -114,6 +114,7 @@ type ConversationInputCoordinatorOptions = {
   canStartQueuedRun?: () => boolean;
   requestRun: (request: ConversationInputRunRequest) => Promise<ConversationInputRunResult>;
   onQueueChanged: (queue: ConversationInputQueueSnapshot) => void;
+  onAgentWakeCancelled?: (wake: WakeEvent) => void;
   onGoalChanged: (
     change: ConversationGoalStateChange,
     goal: KanaGoalSnapshot,
@@ -344,6 +345,9 @@ export class ConversationInputCoordinator {
 
     const event = this.wakeScheduler.list(this.sessionId).find((wake) => wake.id === id);
     if (event && this.wakeScheduler.cancel(event.id)) {
+      if (event.origin === "agent") {
+        this.options.onAgentWakeCancelled?.(event);
+      }
       this.options.getLogger().info("conversation.scheduled_input_cancelled", { state: "future" });
       return "future";
     }

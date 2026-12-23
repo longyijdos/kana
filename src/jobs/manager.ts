@@ -110,6 +110,7 @@ export type BackgroundJobClient = {
 type BindBackgroundJobOwnerOptions = {
   readonly maxConcurrent: number;
   readonly logger?: Logger;
+  readonly onUserCancelled?: (job: BackgroundJobSummary) => void;
 };
 
 type OutputChunk = BackgroundJobOutputChunk & {
@@ -124,6 +125,7 @@ type JobOutput = {
   unreadDroppedBytes: number;
   nextSequence: number;
   readSequence: number;
+  cancelSource?: KillBackgroundJobOptions["source"];
 };
 
 type Job = OwnedTask<BackgroundJobOwner, BackgroundJobSummary, JobOutput>;
@@ -160,7 +162,7 @@ export class BackgroundJobManager {
       context: () => this.registry.context(owner),
       read: (jobId, readOptions) => this.read(owner, jobId, readOptions),
       peek: (jobId) => this.peek(owner, jobId),
-      kill: (jobId, killOptions) => this.kill(owner, jobId, killOptions),
+      kill: (jobId, killOptions) => this.kill(owner, jobId, killOptions, options.onUserCancelled),
       observe: (jobId) => this.registry.observe(owner, jobId),
       subscribe: (listener) => this.registry.subscribe(owner, listener),
       close: (source = "session_disposal") =>
@@ -290,20 +292,26 @@ export class BackgroundJobManager {
     owner: BackgroundJobOwner,
     jobId: string,
     options: KillBackgroundJobOptions,
+    onUserCancelled?: (job: BackgroundJobSummary) => void,
   ): Promise<BackgroundJobSummary | undefined> {
     const job = this.registry.find(owner, jobId);
     if (!job) return undefined;
+    const wasActive = isActive(job.summary.status);
     await this.stop(job, options);
-    // Only the model's own kill counts as having seen the completion; a TUI
-    // kill still reports the outcome to the model.
+    // Tool kills are already known to the model; user TUI kills suppress the
+    // auto-wake completion and instead report through the unified notice path.
     if (options.source === "tool") {
       this.registry.observe(owner, jobId);
+    } else if (options.source === "tui" && wasActive && job.summary.status === "cancelled") {
+      this.registry.observe(owner, jobId);
+      onUserCancelled?.(job.summary);
     }
     return job.summary;
   }
 
   private async stop(job: Job, options: KillBackgroundJobOptions): Promise<void> {
     if (job.summary.status === "running") {
+      job.state.cancelSource ??= options.source;
       job.summary = { ...job.summary, status: "stopping" };
       job.logger.info("background_job.cancellation_requested", {
         jobId: job.summary.id,
@@ -344,12 +352,19 @@ export class BackgroundJobManager {
     if (!isActive(job.summary.status)) {
       return;
     }
-    this.registry.settle(job, {
-      ...job.summary,
-      status: result.status,
-      exitCode: result.exitCode,
-      finishedAt: new Date(),
-    });
+    const suppressCompletion =
+      result.status === "cancelled" &&
+      (job.state.cancelSource === "tool" || job.state.cancelSource === "tui");
+    this.registry.settle(
+      job,
+      {
+        ...job.summary,
+        status: result.status,
+        exitCode: result.exitCode,
+        finishedAt: new Date(),
+      },
+      { observed: suppressCompletion },
+    );
     const level = result.status === "completed" || result.status === "cancelled" ? "info" : "warn";
     job.logger[level]("background_job.process_exited", {
       jobId: job.summary.id,

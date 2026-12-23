@@ -84,7 +84,7 @@ Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSee
 
 空闲时 `Enter` 正常提交。Run 进行中时，`Enter` 尝试把输入交给当前 run，`Tab` 则排到后续 run；准确的 steering、defer 与 FIFO 规则见[对话运行时](conversation-runtime.zh-CN.md)和 [Agent 运行时](agent-runtime.zh-CN.md)。空闲时普通输入的 Tab 不提交，打开建议面板时则补全选中项；支持的终端中，`Shift+Enter` 插入换行。以 `/` 开头会打开内置命令面板，以 `@` 开头会打开完整 Skill 面板，以 `:` 开头则打开类型独立的 prompt template 面板；三者最多显示 10 项并随选择滚动。已识别的 `@<name> <request>` 会展开为一段包含所选 Skill 路径的用户可见指引，后面接实际请求；编辑器历史仍保留原始形式。完整的模板调用会在进入普通消息、history 和 queue 链路前展开。未知 slash、未知 Skill、未知冒号输入和单独的 `!` 会作为普通模型消息发送。Skill 调用见 [Skills 与系统提示词](skills-and-prompt.zh-CN.md#显式调用-skill)，模板文件格式与参数规则见[配置与安装](configuration.zh-CN.md#prompt-templates)。
 
-Background Job 和 Subagent completion 与其它 runtime 输入共用 queued-input 投影；投递、合并与确认语义见[对话运行时](conversation-runtime.zh-CN.md)。运行中的条目也会出现在编辑器的 `Background` 预览里，但不会改变该生命周期。`/jobs` 展示不消费状态的输出尾部并控制当前 session 的 Job；`/agents` 同样只查看或取消 child，不确认终态 completion，因此 Agent 仍可能收到这两类通知。
+Background Job 和 Subagent completion 与其它 runtime 输入共用 queued-input 投影；投递、合并与确认语义见[对话运行时](conversation-runtime.zh-CN.md)。运行中的条目也会出现在编辑器的 `Background` 预览里，但不会改变该生命周期。`/jobs` 与 `/agents` 查看当前 session 任务时不消费终态结果；用 `K` 停止活动 Job 或 child 会抑制自动唤醒的 completion，并在下一次 turn 通过 `runtime_notice` 一次性告知主 Agent。
 
 `/goal <objective>` 启动进程内 Goal 的第一次 run。TUI 把后续 round 显示为弱化 continuation 标记，不显示逐轮完成通知，并允许用 `Esc` 或 `Ctrl+C` 取消。接纳顺序、终态更新、round 上限、session 切换行为和 runtime-context 投影由[对话运行时](conversation-runtime.zh-CN.md)定义。
 
@@ -138,7 +138,7 @@ BTW 用流式 `ContentViewer` 替换编辑器，上方主 transcript 继续更�
 - `McpLifecycleController` 统一处理会话可见后的首次 MCP startup和后续 MCP reload，持有活动操作的取消 signal、追加式生命周期输出以及输入禁用与恢复状态；工具集合变化时只通过回调请求 App 重建 Agent。
 - `QueuedInputController` 保存当前 run 输入的 optimistic preview，并用既有 `MessageId` 与权威 runtime snapshot 对齐。它只持有显示标签和 preview 状态；queue lane、投递顺序、scheduled metadata 与取消语义见[对话运行时](conversation-runtime.zh-CN.md)。
 - `ScheduledMessageManagerController` 展示 `/schedule` 当前 session 的定时器快照，不包含 pending 输入。创建时先选择一次性或周期，再选择预设或自定义间隔并输入消息；周期行在下次时间旁显示 `every Nm`，删除定时器不撤回排队消息。Controller 负责多步添加、刷新与删除流程。它持有列表排序、标签、快捷键和焦点恢复；timer 身份、取消、到期投递与 queue gate 见[对话运行时](conversation-runtime.zh-CN.md)。
-- `BackgroundJobManagerController` 用 `/jobs` 打开面板，并在 Job 状态变化或按 `R` 时刷新。它会保持选中项稳定、显示不消耗游标的输出尾部、用 `K` 停止活动 Job 但不确认终态，并在面板通过 `Esc` 关闭前阻止 pending run 启动。
+- `BackgroundJobManagerController` 用 `/jobs` 打开面板，并在 Job 状态变化或按 `R` 时刷新。它会保持选中项稳定、显示不消耗游标的输出尾部、用 `K` 停止活动 Job（通过下次 turn 的 `runtime_notice` 告知用户取消，而不确认已处于终态的 Job），并在面板通过 `Esc` 关闭前阻止 pending run 启动。
 - `SubagentManagerController` 用 `/agents` 打开面板，重新加载 profile 诊断、保持 run 选中项稳定、预览当前进展、用 `Enter` 按需打开 child 快照，并用 `K` 取消活动 child。详情与预览共用 Markdown 回复和工具状态/目标行，省略 thinking 与工具输出；快照生命周期见[子代理](subagents.zh-CN.md)。Child 状态变化会刷新视图，但不消费结果。
 - `BackgroundActivityController` 绑定当前 session 的 Background Job 与 Subagent 管理器，把运行中或停止中的 Job 与 Subagent 投影为 `Background`，并在任务开始或结束时刷新。它在 session 切换时重新绑定，无活动任务时不渲染任何行，也绝不确认、取消或改变所显示的任务。
 - `MemoryActivityController` 只订阅一次 host 范围的自动记忆活动源，把排队和整理中的批次投影到编辑器，并通过交互错误通路显示失败；它不随 session 切换重新绑定，也不改变 scheduler 行为。
@@ -155,7 +155,7 @@ BTW 用流式 `ContentViewer` 替换编辑器，上方主 transcript 继续更�
 - `LocalShellController` 使用独立的 `LocalShellBlock` 渲染用户发起的本地 shell 运行，不触发审批，也不纳入 session 工具历史。
 - `MemoryCompactController` 运行可中止的全量记忆合并并在 transcript 中写摘要。
 
-运行期间，`/quit`、`/help`、`/btw`、`/todo`、`/tools`、`/usage`、`/image`、`/schedule`、`/jobs` 和 `/agents` 仍可使用。`/help`、`/usage` 及只读查看器会保留当前 Agent run phase；`/image` 只把图片附加到编辑器草稿，供后续排队输入使用；`/schedule` 管理定时器，不影响 pending 输入或中断当前 turn；`/tools` 打开时会固定当前工具历史快照；`/jobs` 可查看并停止当前 session 的 Job，但不会确认其完成；`/agents` 可查看或取消 session-owned child。`/clear`、`/new`、`/fork`、`/resume`、`/skills`、`/mcp`、`/goal`、`/approval`、`/model`、`/theme`、`/memory` 和 `/compact` 会显示不可用错误，而不是静默忽略。打开底部视图时会切换焦点；关闭后优先恢复正在等待的审批，否则回到编辑器。审批到达时不会抢占当前底部视图。
+运行期间，`/quit`、`/help`、`/btw`、`/todo`、`/tools`、`/usage`、`/image`、`/schedule`、`/jobs` 和 `/agents` 仍可使用。`/help`、`/usage` 及只读查看器会保留当前 Agent run phase；`/image` 只把图片附加到编辑器草稿，供后续排队输入使用；`/schedule` 管理定时器，不影响 pending 输入或中断当前 turn；`/tools` 打开时会固定当前工具历史快照；`/jobs` 与 `/agents` 可查看或停止当前 session 的任务而不消费已处于终态的结果。`/clear`、`/new`、`/fork`、`/resume`、`/skills`、`/mcp`、`/goal`、`/approval`、`/model`、`/theme`、`/memory` 和 `/compact` 会显示不可用错误，而不是静默忽略。打开底部视图时会切换焦点；关闭后优先恢复正在等待的审批，否则回到编辑器。审批到达时不会抢占当前底部视图。
 
 ## 通知
 

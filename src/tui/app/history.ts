@@ -140,6 +140,8 @@ export function formatUserMessage(message: Extract<Message, { role: "user" }>): 
         return "Session resumed; prior runtime state was synced.";
       }
       return "Previous agent run was interrupted; recorded history was recovered safely.";
+    case "runtime_notice":
+      return "Runtime state updated by the user.";
     case "user_input":
       return message.content;
     case "runtime_context":

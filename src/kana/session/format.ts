@@ -311,7 +311,13 @@ const positiveInteger = Type.Integer({ minimum: 1 });
 
 const USER_PROVENANCE_SCHEMA = Type.Union([
   Type.Object({
-    kind: Type.Enum(["user_input", "recovery", "context_summary", "compaction_request"]),
+    kind: Type.Enum([
+      "user_input",
+      "recovery",
+      "runtime_notice",
+      "context_summary",
+      "compaction_request",
+    ]),
   }),
   Type.Object({ kind: Type.Literal("scheduled_input"), origin: Type.Enum(["user", "agent"]) }),
   Type.Object({
@@ -517,6 +523,7 @@ function findFirstPrompt(messages: readonly Message[]): string | undefined {
       message.provenance.kind !== "job_completion" &&
       message.provenance.kind !== "subagent_completion" &&
       message.provenance.kind !== "recovery" &&
+      message.provenance.kind !== "runtime_notice" &&
       message.provenance.kind !== "tool_result_policy" &&
       message.provenance.kind !== "runtime_context",
   )?.content;

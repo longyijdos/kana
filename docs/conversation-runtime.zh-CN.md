@@ -78,11 +78,11 @@ Session 切换会取消旧 session 的 timer 并清空 inbox。Shutdown 则在�
 
 每个托管 session 都获得一个绑定的 `BackgroundJobClient`。完成投递只包含有界 Job 身份与状态，不包含缓存输出。Agent run 仍可接受 steering 时，完成事件进入 `next-step`；否则进入 `next-turn`。位于 `next-turn` 队首的相邻 Job 完成事件会合并提交，但不会跨过更早的人类、scheduled 或 Goal 输入。
 
-通过 Agent Job 工具观察终态 Job 时，会确认该 Job，并取消仍在等待且 Job ID 相同的完成消息。TUI Job 管理使用独立的非消费视图，不会确认 completion。普通 Job 输出不会唤醒 Agent。Job 的执行与保留行为归[工具与执行](tools.zh-CN.md)所有。
+通过 Agent Job 工具观察终态 Job 时，会确认该 Job，并取消仍在等待且 Job ID 相同的完成消息。TUI Job 查看使用独立的非消费视图，不会确认 completion；而在 `/jobs` 中手动停止活动 Job 会抑制自动唤醒的完成通知（仍保留缓存输出供 `job_output` 读取），并记录一条待在下一次 turn 一次性投递的 `runtime_notice`。普通 Job 输出不会唤醒 Agent。Job 的执行与保留行为归[工具与执行](tools.zh-CN.md)所有。
 
 ## Subagent 完成投递
 
-Subagent 结算沿用 Background Job 的投递 lane 与顺序。通知只包含 child ID、profile 和终态；`wait_subagent` 仍是消费结果的边界。返回终态的 wait 或工具发起的取消会确认 child，并移除待投递通知；`/agents` 查看和 TUI 取消不会确认。位于 `next-turn` 队首的相邻 Subagent 通知会合并提交，但不会跨过其他类型输入。
+Subagent 结算沿用 Background Job 的投递 lane 与顺序。通知只包含 child ID、profile 和终态；`wait_subagent` 仍是消费结果的边界。返回终态的 wait 或工具发起的取消会确认 child，并移除待投递通知；`/agents` 查看不会确认。在 `/agents` 中手动取消运行中的 child 会抑制自动唤醒的完成通知（仍保留历史与结果供 `wait_subagent` 和 `continue_subagent` 使用），并与用户取消的 Agent wake、Goal 一起记录到待在下一次 turn 一次性投递的 `runtime_notice` 中。位于 `next-turn` 队首的相邻 Subagent 通知会合并提交，但不会跨过其他类型输入。
 
 完成通知在 Agent 输入提交后确认：`next-step` 在 `turn_input` 时确认；`next-turn` 在新 run 的 prompt 写入 journal 后，于 `agent_start` 时确认，包括同批相邻通知。已确认的终态记录会在下一次模型请求前退出 runtime context，因此通知与其 inactive 状态会一起进入模型上下文。工具也可以提前确认终态结果，并移除尚未投递的通知。
 
@@ -92,7 +92,7 @@ Goal 是进程内控制状态，不是 session 历史。启动时会校验目标
 
 一轮 Goal run 结算后，只有 `next-turn` 为空时 coordinator 才会允许 continuation；此前排队的人类、scheduled、deferred 与 Job 输入都会排在 Goal continuation 前。每次获准的 continuation 都是带 round metadata 的具名内部消息。达到快照上限会产生 `round_limit`，不再启动新 run。
 
-用户 abort 会取消活动 Goal。Agent 重配置、session 替换与 shutdown 会因授权执行上下文改变而丢弃它。Goal run 出错或 Agent 以 aborted 结束会把 Goal 标记为 blocked。Goal controller 状态与 run budget 不从 session 恢复；但活动 Goal 会作为易失型 session `state` 切片记录检查点，因此带着活动 Goal 退出后恢复或 fork 会通过 recovery 明确告知模型此前的授权已失效。此前 Goal run 已提交的消息仍是普通、可审计的历史。
+用户 abort 会取消活动 Goal，并记录一条待在下一次 turn 一次性投递的 `runtime_notice`。Agent 重配置、session 替换与 shutdown 会因授权执行上下文改变而丢弃它。Goal run 出错或 Agent 以 aborted 结束会把 Goal 标记为 blocked。Goal controller 状态与 run budget 不从 session 恢复；但活动 Goal 会作为易失型 session `state` 切片记录检查点，因此带着活动 Goal 退出后恢复或 fork 会通过 recovery 明确告知模型此前的授权已失效。此前 Goal run 已提交的消息仍是普通、可审计的历史。
 
 ## Agent 替换与 session 切换
 

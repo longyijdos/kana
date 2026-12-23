@@ -107,6 +107,7 @@ type SubagentState = {
   messages: readonly Message[];
   readLiveSnapshot?: () => Pick<KanaSubagentRunResult, "messages" | "model">;
   error?: string;
+  cancelSource?: CancelKanaSubagentOptions["source"];
   readonly continuation: KanaSubagentContinuation;
 };
 
@@ -134,7 +135,11 @@ export class KanaSubagentManager {
 
   bind(
     owner: KanaSubagentOwner,
-    options: { maxLive: number; logger?: Logger },
+    options: {
+      maxLive: number;
+      logger?: Logger;
+      onUserCancelled?: (subagent: KanaSubagentSummary) => void;
+    },
   ): KanaSubagentClient {
     const logger = options.logger ?? createNoopLogger();
     return {
@@ -145,7 +150,8 @@ export class KanaSubagentManager {
       context: () => this.registry.context(owner),
       wait: (agentId, waitOptions) => this.wait(owner, agentId, waitOptions),
       inspect: (agentId) => this.inspect(owner, agentId),
-      cancel: (agentId, cancelOptions) => this.cancel(owner, agentId, cancelOptions),
+      cancel: (agentId, cancelOptions) =>
+        this.cancel(owner, agentId, cancelOptions, options.onUserCancelled),
       observe: (agentId, runNumber) => this.observe(owner, agentId, runNumber),
       subscribe: (listener) => this.registry.subscribe(owner, listener),
       close: (source = "session_disposal") =>
@@ -292,17 +298,26 @@ export class KanaSubagentManager {
     owner: KanaSubagentOwner,
     agentId: string,
     options: CancelKanaSubagentOptions,
+    onUserCancelled?: (subagent: KanaSubagentSummary) => void,
   ): Promise<KanaSubagentSummary> {
     const subagent = this.registry.find(owner, agentId);
     if (!subagent) return unknownSummary(agentId);
+    const wasRunning = subagent.summary.status === "running";
     await this.stop(subagent, options);
-    // Only the model's own cancel counts as having seen the completion.
-    if (options.source === "tool") this.observe(owner, agentId, subagent.summary.runNumber);
+    // Tool cancellations are already known to the model; user TUI cancellations
+    // suppress the auto-wake completion and report via the unified notice path.
+    if (options.source === "tool") {
+      this.observe(owner, agentId, subagent.summary.runNumber);
+    } else if (options.source === "tui" && wasRunning && subagent.summary.status === "cancelled") {
+      this.observe(owner, agentId, subagent.summary.runNumber);
+      onUserCancelled?.(subagent.summary);
+    }
     return subagent.summary;
   }
 
   private async stop(subagent: Subagent, options: CancelKanaSubagentOptions): Promise<void> {
     if (subagent.summary.status === "running") {
+      subagent.state.cancelSource ??= options.source;
       subagent.logger.info("subagent.cancellation_requested", {
         agentId: subagent.summary.id,
         profile: subagent.state.profile.name,
@@ -316,6 +331,9 @@ export class KanaSubagentManager {
   private finalize(subagent: Subagent, result: KanaSubagentRunResult): void {
     if (subagent.summary.status !== "running") return;
     const status = subagent.controller.signal.aborted ? "cancelled" : result.status;
+    const suppressCompletion =
+      status === "cancelled" &&
+      (subagent.state.cancelSource === "tool" || subagent.state.cancelSource === "tui");
     subagent.state = {
       ...subagent.state,
       output: result.output,
@@ -324,13 +342,17 @@ export class KanaSubagentManager {
       error: result.error,
       continuation: result.continuation ?? subagent.state.continuation,
     };
-    this.registry.settle(subagent, {
-      ...subagent.summary,
-      status,
-      finishedAt: new Date(),
-      model: result.model,
-      terminalReason: result.terminalReason,
-    });
+    this.registry.settle(
+      subagent,
+      {
+        ...subagent.summary,
+        status,
+        finishedAt: new Date(),
+        model: result.model,
+        terminalReason: result.terminalReason,
+      },
+      { observed: suppressCompletion },
+    );
     subagent.logger[status === "errored" ? "warn" : "info"]("subagent.settled", {
       agentId: subagent.summary.id,
       profile: subagent.state.profile.name,

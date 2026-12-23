@@ -17,6 +17,7 @@ export type MessageProvenance =
   | { kind: "job_completion"; jobId: string }
   | { kind: "subagent_completion"; agentId: string; runNumber?: number }
   | { kind: "recovery" }
+  | { kind: "runtime_notice" }
   | { kind: "model_output" }
   | { kind: "tool_result" }
   | { kind: "tool_result_policy"; source: string }
@@ -32,6 +33,7 @@ export type UserMessageProvenance = Extract<
   | { kind: "job_completion" }
   | { kind: "subagent_completion" }
   | { kind: "recovery" }
+  | { kind: "runtime_notice" }
   | { kind: "tool_result_policy" }
   | { kind: "runtime_context" }
   | { kind: "context_summary" }

@@ -116,7 +116,8 @@ describe("background Job manager controller", () => {
     tui.getFocus()?.handleInput?.("K");
     await waitFor(() => jobs.list()[0]?.status === "cancelled");
     expect(stripAnsi(tui.getFocus()?.render(100).join("\n") ?? "")).toContain("cancelled");
-    expect(jobs.context()).toMatchObject([{ id: job.id, status: "cancelled" }]);
+    expect(jobs.context()).toEqual([]);
+    expect(jobs.list()).toMatchObject([{ id: job.id, status: "cancelled" }]);
     expect(errors).toEqual([]);
 
     tui.getFocus()?.handleInput?.("\x1b");

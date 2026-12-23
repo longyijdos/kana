@@ -302,11 +302,15 @@ describe("Kana subagent manager", () => {
     await expect(cancelling).resolves.toMatchObject({ status: "cancelled" });
   });
 
-  test("publishes TUI cancellation until the completion is observed", async () => {
+  test("suppresses auto-wake on TUI cancellation, notifies onUserCancelled, and retains result for wait", async () => {
     const manager = new KanaSubagentManager();
+    const cancelledByUser: string[] = [];
     const client = manager.bind(
       manager.createOwner({ sessionId: "session-1", cwd: process.cwd(), persistent: false }),
-      { maxLive: 1 },
+      {
+        maxLive: 1,
+        onUserCancelled: (subagent) => cancelledByUser.push(subagent.id),
+      },
     );
     const events: KanaSubagentEvent[] = [];
     client.subscribe((event) => events.push(event));
@@ -316,7 +320,7 @@ describe("Kana subagent manager", () => {
       spawnToolCallId: "call-spawn",
       run: ({ signal }) =>
         new Promise((resolve) => {
-          signal.addEventListener("abort", () => resolve(result("cancelled")), { once: true });
+          signal.addEventListener("abort", () => resolve(result("partial output")), { once: true });
         }),
     });
     await Promise.resolve();
@@ -326,12 +330,16 @@ describe("Kana subagent manager", () => {
     ).resolves.toMatchObject({ status: "cancelled" });
     await Promise.resolve();
 
-    expect(events.map((event) => event.type)).toEqual(["started", "settled"]);
-    expect(client.context()).toMatchObject([{ id: started.id, status: "cancelled" }]);
-
-    client.observe(started.id);
-    expect(events.map((event) => event.type)).toEqual(["started", "settled", "observed"]);
+    expect(events.map((event) => event.type)).toEqual(["started", "observed"]);
+    expect(cancelledByUser).toEqual([started.id]);
     expect(client.context()).toEqual([]);
+
+    // Retained result stays readable through wait_subagent even after immediate observation.
+    await expect(client.wait(started.id)).resolves.toMatchObject({
+      id: started.id,
+      status: "cancelled",
+      output: "partial output",
+    });
     await manager.close();
   });
 });
