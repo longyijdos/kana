@@ -1,6 +1,6 @@
 # Skills and the system prompt
 
-Kana Skills are local, on-demand instruction files, not runtime code plugins. When an Agent starts, Kana writes only each Skill's name, description, and path into the system prompt; when a task matches, the model reads the relevant `SKILL.md` with the `read` tool. This keeps the prompt smaller while allowing a Skill to contain longer workflows and relative resources.
+Kana Skills are local, on-demand instruction files, not runtime code plugins. Kana keeps generic Skill-loading instructions in the static system prompt and projects each enabled Skill's name, description, and path through the `skills` runtime-context source; when a task matches, the model reads the relevant `SKILL.md` with the `read` tool. This keeps both the prompt smaller and the system prompt static while allowing a Skill to contain longer workflows and relative resources.
 
 ## Discovery locations and precedence
 
@@ -44,24 +44,24 @@ Skills in project directories are always enabled. Skills under `<KANA_HOME>/skil
 enabled = ["release-check", "database-migrations"]
 ```
 
-When the file is absent or `enabled` is missing, no global Skills enter the model prompt for automatic discovery. The product Host discovers Skills and loads this activation list once at normal startup; direct file changes require a restart. `/skills` opens the manager from that snapshot: project entries are locked, while `Enter` toggles automatic discovery for global entries in a local draft. Every discovered Skill remains available for explicit `@` invocation regardless of this state. `Esc` applies and closes the draft; if its final set changed, Kana persists the activation delta, updates the snapshot, and rebuilds the Agent system prompt once. An unchanged draft performs neither operation, while a persistence failure leaves the manager open. The manager determines scope by whether a Skill file resides under the global Skills directory.
+When the file is absent or `enabled` is missing, no global Skills enter the model prompt for automatic discovery. The product Host discovers Skills and loads this activation list once at normal startup; direct file changes require a restart. `/skills` opens the manager from that snapshot: project entries are locked, while `Enter` toggles automatic discovery for global entries in a local draft. Every discovered Skill remains available for explicit `@` invocation regardless of this state. `Esc` applies and closes the draft; if its final set changed, Kana persists the activation delta and updates the snapshot so the next model step emits the updated `skills` runtime-context message without changing the system prompt. An unchanged draft performs neither operation, while a persistence failure leaves the manager open. The manager determines scope by whether a Skill file resides under the global Skills directory.
 
 ## Prompt composition
 
-The product Host passes its Skill snapshot when `createKanaAgent` builds an immutable prompt assembly; standalone callers that omit it load Skills directly. Its stable system prefix uses this order:
+The product Host passes lazy Skill, MCP catalog, subagent profile, and session memory-snapshot resolvers when `createKanaAgent` builds its prompt assembly; standalone callers that omit them load inputs directly. The stable system prefix uses this order:
 
 ```text
-Available global/project durable memory (when enabled and non-empty)
 Default assistant instructions
 Global AGENTS.md (when present)
 Project AGENTS.md (when present)
-Visible Skills catalogue
+Generic Skills loading instructions (when Skills capability is enabled)
+Available global/project durable memory (when enabled and non-empty; session-snapshotted)
 Runtime-context state-transition protocol
 ```
 
-Before every model step, the Agent resolves Kana's dynamic environment, Job, todo, and Goal context together with the currently available capability sections. The stable system prefix remains unchanged so provider prompt caches can reuse it. Dynamic-state transitions belong to [Agent runtime](agent-runtime.md), runtime Goal ownership to [Conversation runtime](conversation-runtime.md), and executable capability rules to [Tools and execution](tools.md).
+Before every model step, the Agent resolves Kana's dynamic runtime-context sources (`environment`, `skills`, `mcp`, `subagent-profiles`, `background-jobs`, `subagents`, `todo`, `user-tasks`, and `goal`). Sources that start empty return `inactive` and emit no message until they become active. Both the system prefix and the tool declaration table stay static across mid-session state changes so provider prompt caches can reuse them. Dynamic-state transitions belong to [Agent runtime](agent-runtime.md), runtime Goal ownership to [Conversation runtime](conversation-runtime.md), and executable capability rules to [Tools and execution](tools.md).
 
-`--clean` bypasses global and project Skill discovery, `skills.toml` activation reads, both memory scopes, and both `AGENTS.md` scopes. The stable system prompt then contains the built-in assistant instructions and runtime-context protocol; dynamic environment context remains available. The Agent registers neither `remember` nor MCP gateways. `/skills` and `/memory` report that they are unavailable in clean mode. `.env`, provider/model selection, and other runtime configuration still follow the normal startup path, but a `/model` selection remains local to the temporary process.
+`--clean` bypasses global and project Skill discovery, `skills.toml` activation reads, both memory scopes, and both `AGENTS.md` scopes. The stable system prompt then contains the built-in assistant instructions and runtime-context protocol; dynamic environment context remains available. The Agent registers neither `remember`, subagent tools, nor MCP gateways. `/skills` and `/memory` report that they are unavailable in clean mode. `.env`, provider/model selection, and other runtime configuration still follow the normal startup path, but a `/model` selection remains local to the temporary process.
 
 Global instructions are `<KANA_HOME>/AGENTS.md`; project instructions are `<cwd>/AGENTS.md`. The product Host loads both once at startup, so direct edits require a restart and Agent rebuilds reuse the same instruction snapshot. Standalone prompt or Agent callers that do not provide a snapshot still load the files directly. The built-in default is one sentence identifying Kana as a concise, practical assistant in the current environment; capability-specific invocation guidance belongs to tool descriptions. When the global file exists, it is appended after that default, then the project file is appended. When the two AGENTS paths resolve to the same file, it is injected only once. Project content has the later, more specific position, but the code does not merge instructions through a priority algorithm; the model still interprets the complete prompt.
 
@@ -77,9 +77,9 @@ The environment block is one identified runtime-context source. Change detection
 
 Compaction projection for identified runtime context belongs to [Agent runtime](agent-runtime.md); its persisted checkpoint representation belongs to [Sessions and memory](sessions-and-memory.md).
 
-Kana supplies active Goal state through a separate `goal` source and advertises `update_goal` only while that capability is authorized. Goal admission and process-local control state belong to [Conversation runtime](conversation-runtime.md).
+Kana supplies active Goal state through a separate `goal` runtime-context source while keeping `update_goal` statically registered on the main Agent; calling `update_goal` without an active Goal returns an error. Goal admission and process-local control state belong to [Conversation runtime](conversation-runtime.md).
 
-When memory is enabled and its durable file is non-empty, Kana starts the stable system prefix with `<memory>`, containing separate `global` and `project` reference blocks. Memory text is XML-escaped so `<`, `&`, and similar characters cannot alter the host tag structure; it remains untrusted data in model context, and the consolidation prompt directs the model to treat it as data rather than instructions. Memory is captured when an Agent is built instead of being appended after every `remember` call, avoiding repeated copies of a growing memory file. Guidance about when and what to remember lives in the `remember` tool description, so it is advertised only when that capability is available.
+When memory is enabled and its durable file is non-empty, Kana places `<memory>` after the built-in instructions, `AGENTS.md`, and generic Skills instructions (preserving the high-attention `system` role while keeping the earlier static prefix reusable across sessions), containing separate `global` and `project` reference blocks. Memory text is XML-escaped so `<`, `&`, and similar characters cannot alter the host tag structure; it remains untrusted data in model context, and the consolidation prompt directs the model to treat it as data rather than instructions. A hosted session snapshots `<memory>` once at session creation, preserves that snapshot across turns, Agent reconfigurations, forks, and resumes, and refreshes it from disk only when context compaction commits; see [Sessions and memory](sessions-and-memory.md). Guidance about when and what to remember lives in the `remember` tool description, so it is advertised only when that capability is available.
 
 ## Skill catalogue injected into the model
 

@@ -221,13 +221,13 @@ Subagent 启动时选择预定义角色卡并返回稳定 child ID；续跑会�
 
 `remember` 向 project 或 global daily memory 追加结构化记录，不直接编辑长期 `memory.md`；合并与保留归[会话与记忆](sessions-and-memory.zh-CN.md)所有。
 
-`schedule_wake` 校验 1–1440 分钟延迟和有界非空消息，再通过 Host 进程内 wake 边界安排。可选 `repeat: true` 按该间隔重复直到取消，省略时创建一次性定时器。`list_wakes` 只列出当前 session 的活动定时器；`cancel_wake` 通过稳定计划 ID 停止定时器，不影响已送达或排队的消息。这些工具与 `update_goal` 只在产品装配提供所需 runtime capability 时可用。投递与 Goal admission 归[对话运行时](conversation-runtime.zh-CN.md)所有。
+`schedule_wake` 校验 1–1440 分钟延迟和有界非空消息，再通过 Host 进程内 wake 边界安排。可选 `repeat: true` 按该间隔重复直到取消，省略时创建一次性定时器。`list_wakes` 只列出当前 session 的活动定时器；`cancel_wake` 通过稳定计划 ID 停止定时器，不影响已送达或排队的消息。这些工具与 `update_goal` 在产品装配提供所需 runtime capability 时静态注册；`update_goal` 在调用时校验活跃 Goal 授权。投递与 Goal admission 归[对话运行时](conversation-runtime.zh-CN.md)所有。
 
 Kana 永不为 `spawn_subagent`、`wait_subagent`、`continue_subagent`、`cancel_subagent`、`todo_write`、`remember`、`schedule_wake`、`list_wakes`、`cancel_wake`、`update_goal`、`mcp_list_tools` 或 `mcp_get_tool` 请求审批。`delegate_user_task` 始终询问用户是否接受任务，包括 `never` 模式；拒绝会返回正常结果，任务仍由 Agent 完成。其它调用（包括 `mcp_call`）遵循配置的 `always`、`unless_trusted` 或 `never`。在 `unless_trusted` 中，只读内置工具以及经过严格识别的只读或精确 allowlist Shell 命令可以自动通过；第三方和 MCP 工具不会隐式获得信任。`shell` 与 `job_start` 共用同一份 Shell allowlist，包括精确命令信任、只读命令识别和持久化的“Always allow this command”选项。审批是交互授权，不是文件系统或进程隔离。
 
 ## MCP 与自定义工具
 
-全部工具使用普通 `Tool` 契约。当前 registry 可用且 `agent.tools` 选中入口时，Kana 将其创建为内置工具。MCP 暴露 `mcp_list_tools`（parallel，列出名称和描述）、`mcp_get_tool`（parallel，查询单个工具 schema）和 `mcp_call`（exclusive、普通审批）。Schema 查询的 content 与 result 都返回 input schema；result 额外包含可选 output schema，content 不包含它。远端 input schema 在调用入口内部执行校验。调用结果使用相同的规范化与 content 上限。MCP 目录、SDK transport 与结果适配见 [MCP](mcp.zh-CN.md)。
+全部工具使用普通 `Tool` 契约。普通启动模式下只要 `agent.tools` 选中入口，Kana 就会静态注册 MCP 入口工具，并在调用时延迟解析当前 MCP registry。MCP 暴露 `mcp_list_tools`（parallel，列出名称和描述）、`mcp_get_tool`（parallel，查询单个工具 schema）和 `mcp_call`（exclusive、普通审批）。Schema 查询的 content 与 result 都返回 input schema；result 额外包含可选 output schema，content 不包含它。远端 input schema 在调用入口内部执行校验。调用结果使用相同的规范化与 content 上限。MCP 目录、SDK transport 与结果适配见 [MCP](mcp.zh-CN.md)。
 
 自定义工具应：
 

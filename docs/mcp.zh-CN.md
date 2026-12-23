@@ -21,7 +21,7 @@ Client 使用 SDK 自动协商现代与旧版协议。协议版本由 SDK 维护
 
 ## 渐进式工具目录
 
-启动时连接已启用 server，并在内部缓存过滤后的工具定义，包括 input schema 和可选 output schema。模型最初只看到 `mcp_list_tools` description 中的 server 名称与简介，以及三个入口的 schema。可选 server `description` 覆盖 server 自身提供的简介；两者都缺省时，目录仍包含 server 名称。
+启动时连接已启用 server，并在内部缓存过滤后的工具定义，包括 input schema 和可选 output schema。就绪的 server 名称与简介通过 `mcp` runtime-context source 投影，不再拼入 `mcp_list_tools` 的 description，使三个入口 schema 在 MCP 启动和 reload 期间保持静态。可选 server `description` 覆盖 server 自身提供的简介；两者都缺省时，目录仍包含 server 名称。
 
 ```text
 mcp_list_tools({ name: "github" })
@@ -43,7 +43,7 @@ mcp_call({
 
 列表通过可选 `offset` 与 `limit` 分页，默认每页 20 个工具，最多 50 个。返回 `nextOffset` 表示还有下一页。普通 Agent content 上限与 artifact 策略对两个查询工具都适用；详情 content 转存 artifact 后，模型需读取文件取得完整 input schema。查询可以重复执行，包括 context compaction 之后。不存在会在历史压缩后阻碍重新发现或调用的临时激活标记。
 
-Agent 装配读取当前 MCP registry，仅当 server 目录非空时创建入口。每个入口都需在 `agent.tools` 中被选中，才会暴露对应能力；全部不选时会禁用 Agent 访问，但不改变 server 启用状态或 `/mcp` 管理。MCP runtime 不向 Agent 注入远端工具或入口实例。
+普通启动模式下，只要 `agent.tools` 选中对应入口，Agent 装配就会静态注册这三个入口工具（即使 server 尚未连接或当前没有 ready server）。各入口在执行时延迟读取当前 MCP registry，没有 ready server 时返回明确错误；全部不选时会禁用 Agent 访问，但不改变 server 启用状态或 `/mcp` 管理。MCP runtime 不向 Agent 注入远端工具或入口实例。
 
 只有 ready server 以及 `includeTools`/`excludeTools` 保留的工具可被查询和调用。`mcp_call` 按 `(server, 远端工具原名)` 定位，并在远端调用前，使用缓存的远端 JSON Schema 校验嵌套 `arguments`。Provider 只校验入口 envelope，具体远端 schema 由 Kana 执行校验，不依赖原生逐工具约束解码。
 
@@ -87,7 +87,7 @@ Server 失败会被诊断、关闭并隔离，不关闭成功连接的 client。
 
 `<KANA_HOME>/mcp.json` 保存 server 定义，`<KANA_HOME>/mcp-enabled.json` 保存启用 ID。只有同时出现在两者中的 server 才启动。用户的 `/mcp` 操作改变启用状态；模型的 `mcp_list_tools` 与 `mcp_get_tool` 仅读取缓存目录。直接修改文件需要重启。完整配置字段见[配置与安装](configuration.zh-CN.md)。
 
-主对话初始无 MCP 入口。交互启动先显示所选 session，再加载 MCP 并用三个入口重建 Agent。Headless 在提交 run 前初始化 MCP，并要求交互 OAuth 已提前完成。Clean mode 不创建 MCP 工具。Memory-consolidation Agent 永不获得 MCP 工具。
+交互启动先显示所选 session，再连接 MCP server；由于普通模式下三个入口工具静态注册，就绪后的 server 会通过 `mcp` runtime-context source 自动对模型可见，无需变更工具数组。Headless 在提交 run 前初始化 MCP，并要求交互 OAuth 已提前完成。Clean mode 不创建 MCP 工具。Memory-consolidation Agent 永不获得 MCP 工具。
 
 Subagent 角色卡通过列出 `mcp_list_tools`、`mcp_get_tool` 与 `mcp_call` 获得 MCP 能力。全局 `agent.tools` 选择仍是这些权限的上限。它们覆盖全部当前已启用、经过过滤的 MCP 能力，不表达逐 server 或逐远端工具权限。不支持旧远端 alias 与 `mcp:*`。见 [Subagent](subagents.zh-CN.md)。
 

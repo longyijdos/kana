@@ -1,6 +1,6 @@
 # Skills 与系统提示词
 
-Kana 的 Skills 是按需加载的本地说明文件，不是运行时代码插件。启动 Agent 时，Kana 只把 Skill 的名称、描述和路径写入系统提示词；模型在任务匹配时再用 `read` 工具读取对应 `SKILL.md`。这让提示词保持较小，也让 Skill 能包含较长的工作流说明和相对资源。
+Kana 的 Skills 是按需加载的本地说明文件，不是运行时代码插件。Kana 将通用的 Skill 加载指引保留在静态系统提示词中，并通过 `skills` runtime-context source 投影每个已启用 Skill 的名称、描述和路径；模型在任务匹配时再用 `read` 工具读取对应 `SKILL.md`。这既让提示词保持较小，又让系统提示词保持静态，同时允许 Skill 包含较长的工作流说明和相对资源。
 
 ## Skill 发现位置与优先级
 
@@ -44,24 +44,24 @@ frontmatter 仅识别 `name` 和 `description`；未知字段被忽略。支持�
 enabled = ["release-check", "database-migrations"]
 ```
 
-文件不存在或 `enabled` 缺失时，全局 Skills 均不注入模型提示词供 Agent 自动发现。产品 Host 会在普通启动时发现一次 Skills 并加载一次启用列表；直接修改文件需要重启才会生效。`/skills` 从该快照打开管理界面：project 项显示为 locked，`Enter` 只在本地草稿中切换 global 项的自动发现状态。无论该状态如何，每个已发现的 Skill 都仍可通过显式 `@` 调用。`Esc` 应用并关闭草稿；最终集合有变化时，Kana 会持久化启用差量、更新快照，并只重建一次 Agent 系统提示词；未变化时两项操作都不执行，持久化失败时管理界面保持打开。管理界面显示的 scope 根据 Skill 文件是否位于全局 Skills 目录内决定。
+文件不存在或 `enabled` 缺失时，全局 Skills 均不注入模型提示词供 Agent 自动发现。产品 Host 会在普通启动时发现一次 Skills 并加载一次启用列表；直接修改文件需要重启才会生效。`/skills` 从该快照打开管理界面：project 项显示为 locked，`Enter` 只在本地草稿中切换 global 项的自动发现状态。无论该状态如何，每个已发现的 Skill 都仍可通过显式 `@` 调用。`Esc` 应用并关闭草稿；最终集合有变化时，Kana 会持久化启用差量并更新快照，让下一个 model step 通过 `skills` runtime-context 消息发送更新后的列表，而不改写系统提示词；未变化时两项操作都不执行，持久化失败时管理界面保持打开。管理界面显示的 scope 根据 Skill 文件是否位于全局 Skills 目录内决定。
 
 ## 提示词的组成
 
-产品 Host 在 `createKanaAgent` 构造不可变 prompt assembly 时传入自己的 Skill 快照；未传快照的独立调用方仍会直接加载 Skills。稳定 system 前缀按以下顺序组成：
+产品 Host 在 `createKanaAgent` 构造 prompt assembly 时传入延迟解析的 Skill、MCP 目录、subagent profile 与会话记忆快照 resolver；未传的独立调用方仍会直接加载输入。稳定 system 前缀按以下顺序组成：
 
 ```text
-可用的 global/project 长期记忆（若启用且非空）
 默认助手指令
 全局 AGENTS.md（若存在）
 项目 AGENTS.md（若存在）
-可见 Skills 的目录
+通用 Skills 加载指引（当 Skills 能力启用时）
+可用的 global/project 长期记忆（若启用且非空；按会话快照）
 Runtime-context 状态转换协议
 ```
 
-每次模型调用前，Agent 都会同时解析 Kana 的动态 environment、Job、todo、Goal 上下文和当前可用的能力 section。稳定 system 前缀保持不变，以便 provider prompt cache 复用。动态状态转换见 [Agent 运行时](agent-runtime.zh-CN.md)，Goal 的 runtime 所有权见[对话运行时](conversation-runtime.zh-CN.md)，可执行能力规则见[工具与执行](tools.zh-CN.md)。
+每次模型调用前，Agent 会解析 Kana 的动态 runtime-context source（`environment`、`skills`、`mcp`、`subagent-profiles`、`background-jobs`、`subagents`、`todo`、`user-tasks` 和 `goal`）。初始为空的 source 返回 `inactive`，在激活前不产生消息。稳定 system 前缀与工具声明表在会话内的状态变化期间均保持静态，以便 provider prompt cache 复用。动态状态转换见 [Agent 运行时](agent-runtime.zh-CN.md)，Goal 的 runtime 所有权见[对话运行时](conversation-runtime.zh-CN.md)，可执行能力规则见[工具与执行](tools.zh-CN.md)。
 
-`--clean` 会完全绕过全局和项目 Skills 发现、`skills.toml` 激活读取、两级 memory 与两级 `AGENTS.md`。此时稳定 system 提示词包含默认助手指令和 runtime-context 协议，动态环境上下文仍然可用；Agent 不注册 `remember` 或 MCP 入口。TUI 的 `/skills` 和 `/memory` 也会报告在 Clean 模式下不可用。`.env`、provider/model 和其它运行配置仍按普通启动流程加载，但 `/model` 的选择只保留在当前临时进程中。
+`--clean` 会完全绕过全局和项目 Skills 发现、`skills.toml` 激活读取、两级 memory 与两级 `AGENTS.md`。此时稳定 system 提示词包含默认助手指令和 runtime-context 协议，动态环境上下文仍然可用；Agent 不注册 `remember`、subagent 工具或 MCP 入口。TUI 的 `/skills` 和 `/memory` 也会报告在 Clean 模式下不可用。`.env`、provider/model 和其它运行配置仍按普通启动流程加载，但 `/model` 的选择只保留在当前临时进程中。
 
 全局指令路径是 `<KANA_HOME>/AGENTS.md`，项目指令路径是 `<cwd>/AGENTS.md`。产品 Host 在启动时只加载一次两者，因此直接编辑需要重启才会生效，Agent 重建会复用同一份指令快照。未提供快照的独立 prompt 或 Agent 调用方仍会直接加载文件。内置默认指令只有一句，用于声明 Kana 是当前环境中的简洁、实用助手；具体能力的调用 guidance 位于对应工具 description。全局文件存在时会追加到默认指令后，项目文件再追加到后面。若两条 AGENTS 路径解析到同一文件，只注入一次。项目内容处于更后的、更具体的位置，但代码没有把多份指令合并为任何优先级算法，模型仍需根据完整提示词解释它们。
 
@@ -77,9 +77,9 @@ Environment block 是一项已标识的 runtime-context source。变化检测、
 
 已标识 runtime context 的压缩投影见 [Agent 运行时](agent-runtime.zh-CN.md)，持久化 checkpoint 表示见[会话与记忆](sessions-and-memory.zh-CN.md)。
 
-Kana 通过独立的 `goal` source 提供 active Goal 状态，并且只在该能力获得授权时声明 `update_goal`。Goal 接纳与进程内控制状态见[对话运行时](conversation-runtime.zh-CN.md)。
+Kana 通过独立的 `goal` runtime-context source 提供 active Goal 状态，同时在主 Agent 上静态注册 `update_goal`；在没有活跃 Goal 时调用 `update_goal` 会返回错误。Goal 接纳与进程内控制状态见[对话运行时](conversation-runtime.zh-CN.md)。
 
-如果 memory 启用且对应长期文件非空，Kana 在稳定 system 前缀开头写入 `<memory>`，内部区分 `global` 与 `project` 引用块。记忆文本会 XML 转义，避免其中的 `<`、`&` 等改变宿主标签结构；但它仍是模型上下文中的不可信数据，记忆合并提示要求将其作为数据而非指令。Memory 在 Agent 构建时读取，而不会在每次 `remember` 后把不断增长的完整文件追加到历史中，从而避免重复 token。何时保存、保存什么的 guidance 位于 `remember` 工具 description，因此只会在该能力可用时声明给模型。
+如果 memory 启用且对应长期文件非空，Kana 将 `<memory>` 放在内置指令、`AGENTS.md` 和通用 Skills 指引之后（既保留 `system` 角色的高注意力权重，又让前半段静态前缀可跨会话复用），内部区分 `global` 与 `project` 引用块。记忆文本会 XML 转义，避免其中的 `<`、`&` 等改变宿主标签结构；但它仍是模型上下文中的不可信数据，记忆合并提示要求将其作为数据而非指令。托管会话只在创建新会话时对 `<memory>` 做一次快照，在多轮对话、Agent 重建、fork 与 resume 期间均保持冻结，仅在上下文压缩提交时从磁盘刷新；详见[会话与记忆](sessions-and-memory.zh-CN.md)。何时保存、保存什么的 guidance 位于 `remember` 工具 description，因此只会在该能力可用时声明给模型。
 
 ## 注入给模型的 Skill 目录
 

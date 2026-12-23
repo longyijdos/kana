@@ -29,7 +29,7 @@ Clean 模式仍在进程内分配 session ID 供 runtime 关联状态，但使�
 
 ## 会话
 
-会话持久化实现位于 `src/kana/session/`：`format.ts` 定义并校验 V6 记录与 checkpoint 转换，`journal.ts` 维护追加顺序和中断恢复状态机，`ownership.ts` 提供跨进程单写者锁，`repository.ts` 负责创建、查找、读取、尾部修复和删除。内部与跨层调用方都通过 `session/index.ts` 的稳定领域导出使用这些能力。存储外围的活动产品资源由[对话运行时](conversation-runtime.zh-CN.md)所述的 hosted-session registry 持有。
+会话持久化实现位于 `src/kana/session/`：`format.ts` 定义并校验 V7 记录与 checkpoint 转换，`journal.ts` 维护追加顺序和中断恢复状态机，`ownership.ts` 提供跨进程单写者锁，`repository.ts` 负责创建、查找、读取、尾部修复和删除。内部与跨层调用方都通过 `session/index.ts` 的稳定领域导出使用这些能力。存储外围的活动产品资源由[对话运行时](conversation-runtime.zh-CN.md)所述的 hosted-session registry 持有。
 
 会话文件位于：
 
@@ -43,10 +43,10 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 
 ### JSONL 格式
 
-新 session 的第一行是版本为 6 的 header，后续是带明确边界的 turn journal。正常运行使用 `kind: "agent"`；分叉初始历史和内部批量导入使用 `kind: "snapshot"`：
+新 session 的第一行是版本为 7 的 header，后续是带明确边界的 turn journal。正常运行使用 `kind: "agent"`；分叉初始历史和内部批量导入使用 `kind: "snapshot"`：
 
 ```json
-{"type":"session","version":6,"id":"…","createdAt":"2026-06-22T…Z","title":"Fix parser","cwd":"/repo"}
+{"type":"session","version":7,"id":"…","createdAt":"2026-06-22T…Z","title":"Fix parser","cwd":"/repo"}
 {"type":"turn_start","id":"…","parentId":null,"timestamp":"2026-06-22T…Z","turnId":"…","kind":"agent"}
 {"type":"message","id":"entry-u1","parentId":"…","timestamp":"2026-06-22T…Z","message":{"id":"message-u1","role":"user","provenance":{"kind":"user_input"},"content":"Fix parser"}}
 {"type":"message","id":"entry-c1","parentId":"entry-u1","timestamp":"2026-06-22T…Z","message":{"id":"message-c1","role":"user","provenance":{"kind":"runtime_context","source":"environment"},"content":"<runtime_context source=\"environment\">…</runtime_context>"}}
@@ -55,6 +55,8 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 {"type":"context_compaction","id":"…","parentId":"…","timestamp":"2026-06-22T…Z","reason":"threshold","coversThroughId":"…","compactedMessageCount":2,"beforeTokens":90000,"estimatedAfterTokens":60000,"summary":{"format":"kana-context-summary-v1","text":"…"}}
 {"type":"turn_end","id":"…","parentId":"…","timestamp":"2026-06-22T…Z","turnId":"…","outcome":"stop"}
 ```
+
+Header 还可包含可选的 `parentSessionPath`、`cacheAffinityId`（fork 时继承祖先的 `cacheAffinityId ?? id`，使分叉会话保持 provider prompt-cache 亲和性）和 `memoryPrompt`（会话创建时快照的 `<memory>` 块）。`context_compaction` 记录同样可携带 `memoryPrompt`，在压缩提交时从长期 `memory.md` 刷新（记忆被清空时记录为 `""`）；加载会话时以 `header.memoryPrompt` 为初始值，并按后续每条带有 `memoryPrompt` 的压缩记录更新有效记忆快照。
 
 用户消息和工具结果消息都可以包含 `images`；每一项保存 `mimeType`、原始 base64 `data`、`width` 和 `height`。图片字节以内联方式保存，而不是引用外部文件，因此即使源文件或剪贴板之后变化，用户附件和 Agent 发起的视觉观察仍然自包含。工具的结构化 `result` 只保存元数据，不重复图片字节。代价是 JSONL 会增大——base64 还会在规范化后的图片大小上增加编码开销——图片较多的会话可能明显占用空间。上下文 token 估算使用 32 像素图片 patch，不按 base64 长度计算。加载时会对两种 role 拒绝格式错误的图片数组、不支持的 MIME 类型、非字符串数据，以及非正整数尺寸。
 
@@ -66,11 +68,10 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 
 工具消息还可以带 `durationMs`，保存 Runtime 记录的有限、非负执行耗时，不受结构化 result 保存策略影响。没有该字段的旧消息仍然有效。计时边界见 [工具](tools.zh-CN.md#调用管线)。
 
-超大的文本工具结果在消息中保留有界 `content` 预览和 `artifact: { kind: "text", locator, byteLength }`。能复制且能 JSON 序列化、序列化后 UTF-8 大小不超过 128 KiB（131072 字节）的 `result` 会完整、独立地保存在同一条 JSONL 消息中。超限、无法序列化或被自定义策略显式排除的 result 会整份省略。对话 Agent 与 subagent 的完整 UTF-8 文本分别位于：
+超大的文本工具结果在消息中保留有界 `content` 预览和 `artifact: { kind: "text", locator, byteLength }`。能复制且能 JSON 序列化、序列化后 UTF-8 大小不超过 128 KiB（131072 字节）的 `result` 会完整、独立地保存在同一条 JSONL 消息中。超限、无法序列化或被自定义策略显式排除的 result 会整份省略。对话 Agent 与 subagent 的完整 UTF-8 文本统一存放在工作区共享 blob 池中：
 
 ```text
-<KANA_HOME>/artifacts/<encoded-workspace>/<session-id>/<uuid>-<safe-stem>.txt
-<KANA_HOME>/artifacts/<encoded-workspace>/.subagents/<parent-session-id>/<child-id>/<uuid>-<safe-stem>.txt
+<KANA_HOME>/artifacts/<encoded-workspace>/blobs/<uuid>-<safe-stem>.txt
 ```
 
 全部受管 artifact 目录均使用仅 owner 可访问的 `0700`，文件使用不可预测名称、exclusive no-follow 创建和 `0600`；建议文件名会缩减成不能穿越目录的安全 stem。绝对 locator 可直接交给现有 `read` 与 `grep` 工具，同时结构化 artifact 元数据让恢复和生命周期代码无需解析模型可见 notice，就能校验归属与字节长度。恢复后的 TUI 历史优先显示保留的 result；result 缺失时，artifact 元数据提供紧凑的已存储输出摘要，只在展开式查看器中显示 locator。artifact 文本可能包含原本会进入 session 的同等敏感工具输出，因此该目录属于私有用户数据，并不是通用文件管理器。Clean 模式使用惰性创建的进程级临时目录，在该托管 session 被替换或关闭时删除，不创建上述持久路径。
@@ -83,7 +84,7 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 
 后续压缩会带可选 `baseCompactionId` 指向上一个 checkpoint，并把旧摘要与新覆盖消息合并成一份新的累计摘要。`usage` 可保存该次摘要请求的模型用量。加载时会验证 `coversThroughId` 和 `baseCompactionId` 只引用已出现的记录，然后同时派生完整 `messages`、完整 `timeline` 和最后一个 `contextCheckpoint`：Agent 使用 messages/checkpoint，TUI 历史只消费 timeline。assistant 消息会把 provider usage 原样保留在 JSONL 中，因此恢复时 Agent 能从最新一条干净响应重建上下文估算锚点；若该响应早于当前 checkpoint 或包含 hosted tool，则忽略该锚点。
 
-运行时只读取 V6，不包含旧于 V6 的兼容分支。`/fork <prompt>` 创建新会话，将源 session 文件路径写入 header 的 `parentSessionPath`，并把继承的消息、当前累计 checkpoint 与最新 todo 状态的按值副本写成一个已闭合的 snapshot turn。继承消息保留原来的逻辑 `message.id`，只有 fork 中的 journal entry ID 是新生成的。
+运行时只读取 V7，不包含旧于 V7 的兼容分支。`/fork <prompt>` 创建新会话，将源 session 文件路径写入 header 的 `parentSessionPath`，继承源会话的 `cacheAffinityId`（`source.cacheAffinityId ?? source.id`）与当前 `memoryPrompt`，并把继承的消息、当前累计 checkpoint 与最新 todo 状态的按值副本写成一个已闭合的 snapshot turn，不对 artifact locator 做任何改写。继承消息保留原来的逻辑 `message.id`，只有 fork 中的 journal entry ID 是新生成的。
 
 首次写入时，标题优先使用显式标题；否则使用第一条既不是 recovery、runtime context，也不是工具结果策略上下文的 user-role 消息，再折叠所有空白并截断为最多 80 个 JavaScript 字符。没有可用文本时使用 `Untitled session`。
 
@@ -93,15 +94,15 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 - Agent journal 在任何模型 I/O 前写入 `turn_start`、本轮用户消息和所有有变化的 runtime-context 状态转换；完整 assistant 消息在其工具执行前写入，接受的 `todo_write` 会先写 `todo_state` 再写紧凑工具结果。其他工具结果同样在执行结束后独立写入，全部 sibling 结果写完后、下一次模型请求前再写入带来源的工具结果策略上下文。压缩 checkpoint 也在 adopt 前写入。终态 `turn_end` 写入后才运行 `onRunCommitted` 的 accounting/记忆等聚合后处理，随后发布 `agent_end`。手动 `/compact` 同样先写 checkpoint 再 adopt。`waitForIdle()` 不会早于这些写入和后处理完成。
 - 加载发现未闭合 turn 时会直接修复原 JSONL：为每个没有结果的工具调用追加 `status: "unknown"` 的错误结果，明确禁止自动重试，再追加内部 recovery 用户消息和 `outcome: "interrupted"` 的 `turn_end`。若最后一行是未完成的 JSON，则只截断这条未终止尾记录；已完成行中的损坏仍报错。恢复具有幂等性，因此第二次加载不会再次追加。
 - 持久 session 只有一个写入者。Kana 从创建或恢复开始持有一把跨进程排他锁，即 journal 旁的 `<session-file>.lock` 目录，直到该托管 session 的前台 run、后台 Job 与 subagent 全部结束。恢复会先获取这把锁，再做尾部修复或中断 turn 恢复，因此与之竞争的 CLI、headless 或 server 进程会以 session 正在使用的错误失败，且不改动 journal；Kana 不会接管仍然存活的持有者。持有者运行期间会持续刷新锁的 mtime，因此崩溃进程留下的锁约 10 秒后过期，之后的恢复可以接管。若锁被破坏，后续追加会失败，直到重新加载该 session。列出 session 不加锁，clean 模式的 session 也不加锁。
-- 恢复会重建 journal 中已提交的消息、最后一个 context checkpoint 和最新 todo 状态。进程内的 inbox、wake、Goal 与用户任务状态不属于 session 格式，详见[对话运行时](conversation-runtime.zh-CN.md)。
-- 恢复会检查每个保留 artifact 是否位于该 session 的受管目录、是否为普通文件，以及大小是否与记录字节数一致。引用缺失或无效时记录安全诊断，但不会让 journal 无法读取，也不会修改其中的有界预览。
-- fork 会在注册 snapshot 前把所有保留 artifact 复制到目标 session 的私有目录，再重写继承工具消息与累计 checkpoint 摘要中的 locator。因此源 session 与 fork 可以独立删除。Subagent journal 及其 artifact 属于内部 child 资源而非对话历史，不会被复制。复制或重写失败会中止 fork，并以 best-effort 回滚目标目录。
+- 恢复会重建 journal 中已提交的消息、最后一个 context checkpoint、最新 todo 状态和当前有效的 `memoryPrompt`。进程内的 inbox、wake、Goal 与用户任务状态不属于 session 格式，详见[对话运行时](conversation-runtime.zh-CN.md)。
+- 恢复会检查每个保留 artifact 是否位于当前工作区的受管 `blobs/` 目录、是否为普通文件，以及大小是否与记录字节数一致。引用缺失或无效时记录安全诊断，但不会让 journal 无法读取，也不会修改其中的有界预览。
+- fork 与源会话共享工作区 blob 池，不再复制文件或改写继承工具消息和累计 checkpoint 摘要中的 locator，从而保持对话前缀逐字节一致以命中 provider prompt cache。Subagent journal 属于内部 child 资源而非对话历史，不会被复制。
 - 继续会话按当前工作目录查找；会话选择器同样只展示当前工作区的其他会话。
 - `listKanaSessions()` 不限定 cwd 时会扫描所有工作区目录，并按活动时间降序排序。每个列出的会话以最后一条完整 timeline entry 的 timestamp 作为派生的 `updatedAt`，没有条目时回退到 `createdAt`。该值不会写回 header，因此打开或恢复会话但未追加新 journal 条目时，其位置保持不变；未终止的崩溃尾部记录不算活动。
 - 列表读取到损坏 JSONL 时会跳过该文件，避免一条坏记录隐藏其他历史；显式加载该会话仍会报错。
 - 用量统计忽略其他账本版本的 accounting 记录。格式损坏的 accounting 行会被跳过，并在会话日志中写一条 `accounting.record_skipped` 警告，不会让 `/usage` 失败。
-- 删除按 session ID 找到文件，并一并移除 `.subagents/<session-id>`。Kana 先等待当前进程中为该 session 托管的后台 Job、subagent 与 artifact store 释放，再在 session 锁的保护下删除，因此其他进程持有的 session 会以正在使用为由被拒绝。成功删除 journal 后，再以 best-effort 删除对应持久 artifact 目录和 artifact 下的 `.subagents/<session-id>` 子树，之后才报告成功；找不到返回 `false`。Child journal 契约见 [Subagent](subagents.zh-CN.md)。
-- 普通模式启动时执行保守的孤儿清理，并保留 24 小时宽限期：删除没有对应 session journal 的陈旧 artifact 目录，以及其 JSON 编码 locator 不在已有 journal 中的陈旧文件。Child artifact 文件按同一 parent 下对应的 child journal 检查，而不是按 parent journal；parent journal 缺失时，其 child-artifact 子树会在超过宽限期后按孤儿清理。近期文件、被引用文件、符号链接、异常路径和清理失败不会被冒险删除，只会保留或报告。
+- 删除按 session ID 找到文件，并一并移除 `.subagents/<session-id>`。移除 journal 前，Kana 先收集该 session 及其 subagent journal 引用的候选 blob locator；随后等待当前进程中为该 session 托管的后台 Job、subagent 与 artifact store 释放，再在 session 锁的保护下删除 journal（其他进程持有的 session 会以正在使用为由被拒绝）。Journal 删除成功后，Kana 对这批候选 blob 执行工作区级 mark-and-sweep，对照全部存活的主/子 journal 与当前进程内活跃会话（包括尚未落盘的 fork）：无引用的 blob 立即回收，仍被共享的予以保留。找不到 session 时返回 `false`。Child journal 契约见 [Subagent](subagents.zh-CN.md)。
+- 普通模式启动时对 `blobs/` 执行保守的工作区级 mark-and-sweep 孤儿清理并保留 24 小时宽限期：删除其 JSON 编码 locator 未出现在任何存活主/子 journal 或活跃会话中的陈旧 blob 文件。近期文件、被引用文件、符号链接、异常路径，以及 mark 阶段遇到任何错误的清理都会跳过删除并保守报告，绝不误删存活 blob。
 
 会话文件用 `0600` 追加。文件格式中保存完整用户、助手和工具消息，包括内联结果或有界 artifact 元数据；不要把会话目录或 artifact 目录当作无敏感信息的日志位置。
 
@@ -134,7 +135,7 @@ Clean 模式不向 session repository 注册 journal，因此当前对话只保�
 
 `MemoryConsolidationScheduler` 暴露只读活动快照和变更/失败事件。任务排队时为 `queued`，处理时为 `organizing`。首次会话检查发现无积压时不显示活动。`KanaConversationHost` 汇总 scheduler 活动，独立于当前选择的 session。
 
-合并 Agent 使用自己的 `[memory.agent]` 策略，并且没有 shell、文件工具或 `remember`。除 `[memory.agent.model]` 覆盖的字段外，它继承 `[agent.model]`，网页搜索和图片输入保持关闭。增量模式只接收当前长期记忆和一批待处理条目；条目可能来自互不相关的日期和会话。它提供 `read_memory`、`edit_memory`、`replace_memory` 和 `confirm_memory_batch`。
+合并 Agent 使用自己的 `[memory.agent]` 策略，每次整理分配独立的粘性 `sessionId` 以维持 provider 缓存路由，并且没有 shell、文件工具或 `remember`。除 `[memory.agent.model]` 覆盖的字段外，它继承 `[agent.model]`，网页搜索和图片输入保持关闭。增量模式只接收当前长期记忆和一批待处理条目；条目可能来自互不相关的日期和会话。它提供 `read_memory`、`edit_memory`、`replace_memory` 和 `confirm_memory_batch`。
 
 编辑先在内存 transaction 中检查大小。只有 Agent 为本批每个 ID 都确认处理结论、并以 `stop` 结束时，Host 才提交正文和 checkpoint。已确认的批次可以在正文不变时推进 checkpoint。中止、出错、长度截断、`turn_limit` 或未确认都会保留原正文和进度。
 
