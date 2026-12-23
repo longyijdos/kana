@@ -11,6 +11,7 @@ export {
   McpManager,
   type McpManagerErrorEvent,
   type McpManagerProgressEvent,
+  type McpServerCatalogEntry,
   type McpServerDiagnostic,
   type McpServerRegistration,
   type McpToolRegistry,

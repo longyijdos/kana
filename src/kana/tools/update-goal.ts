@@ -30,7 +30,7 @@ export function createUpdateGoalTool(
   return {
     name: "update_goal",
     description:
-      "End the active goal continuation. Mark it completed only when the objective is actually achieved, or blocked only when meaningful progress cannot continue without user input or an external state change. Do not call this while you can still make meaningful progress.",
+      "End an active goal continuation when runtime context authorizes a goal. Mark it completed only when the objective is actually achieved, or blocked only when meaningful progress cannot continue without user input or an external state change. Do not call this when no goal is active or while you can still make meaningful progress.",
     parameters: updateGoalParameters,
     outputSchema: Type.Object({
       status: Type.Union([Type.Literal("completed"), Type.Literal("blocked")]),

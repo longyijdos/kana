@@ -219,8 +219,9 @@ describe("ContextManager budgets and checkpoints", () => {
       content: "model-visible result",
       isError: false,
     });
-    expect(JSON.stringify(policyInput)).not.toContain("private chain of thought");
-    expect(JSON.stringify(policyInput)).not.toContain("structured host result");
+    expect(JSON.stringify(policyInput?.messages)).not.toContain("private chain of thought");
+    expect(JSON.stringify(policyInput?.messages)).not.toContain("structured host result");
+    expect(policyInput?.prefix?.messages).toEqual(messages.slice(0, 5));
   });
 
   test("retains recent raw messages independently of fixed prompt overhead", async () => {
@@ -377,7 +378,8 @@ describe("ContextManager budgets and checkpoints", () => {
       compactedMessageCount: 4,
     });
     expect(policyInput?.messages).toEqual([messages[0]!, messages[3]!]);
-    expect(JSON.stringify(policyInput)).not.toContain("runtime_context");
+    expect(JSON.stringify(policyInput?.messages)).not.toContain("runtime_context");
+    expect(policyInput?.prefix?.messages).toEqual(messages.slice(0, 4));
     expect(prepared.context.messages).toEqual([
       expect.objectContaining({
         role: "user",
@@ -1272,6 +1274,233 @@ describe("model compaction policy", () => {
     expect(compactionRequest.images).toBeUndefined();
     expect(compactionRequest.content).toContain('"contentOmitted":true');
     expect(compactionRequest.content).not.toContain("policy-image-bytes");
+  });
+
+  test("reuses the conversation prefix when available and retries tool calls in-prefix", async () => {
+    const observedContexts: ModelContext[] = [];
+    const tools = [
+      {
+        name: "read",
+        description: "Read a file",
+        parameters: Type.Object({ path: Type.String() }),
+      },
+    ];
+    const model = new TestModel(
+      (stream, context, attempt) => {
+        observedContexts.push({ ...context, messages: [...context.messages] });
+        if (attempt === 1) {
+          const toolCallMessage: AssistantMessage = {
+            ...messageIdentityForTest("assistant"),
+            role: "assistant",
+            stopReason: "toolUse",
+            usage: { promptTokens: 500, completionTokens: 20, totalTokens: 520 },
+            content: [{ type: "tool_call", id: "call-1", name: "read", args: { path: "a.ts" } }],
+          };
+          stream.push({ type: "start", snapshot: toolCallMessage });
+          stream.end({
+            type: "done",
+            reason: "toolUse",
+            message: toolCallMessage,
+            usage: toolCallMessage.usage,
+          });
+          return;
+        }
+        emitTextMessage(stream, "Prefixed summary.", {
+          usage: { promptTokens: 540, completionTokens: 30, totalTokens: 570 },
+        });
+      },
+      { ...MODEL_METADATA, supportsHostedWebSearch: true, supportsImageInput: true },
+    );
+    const prefixMessages: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Inspect a.ts" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Done inspecting." }],
+      },
+    ];
+    const policy = createModelCompactPolicy(model, { imageInputEnabled: true });
+
+    const result = await policy({
+      messages: prefixMessages,
+      prefix: {
+        system: "Main system prompt",
+        messages: prefixMessages,
+        tools,
+        webSearch: true,
+        imageInput: true,
+        parallelToolCalls: true,
+        maxOutputTokens: 400,
+      },
+      maxSummaryTokens: 200,
+      maxOutputTokens: 500,
+    });
+
+    expect(observedContexts).toHaveLength(2);
+    expect(observedContexts[0]?.system).toBe("Main system prompt");
+    expect(observedContexts[0]?.tools).toEqual(tools);
+    expect(observedContexts[0]?.toolChoice).toBe("none");
+    expect(observedContexts[0]?.webSearch).toBe(true);
+    expect(observedContexts[0]?.parallelToolCalls).toBe(true);
+    expect(observedContexts[0]?.imageInput).toBe(true);
+    expect(observedContexts[0]?.maxOutputTokens).toBe(400);
+    expect(observedContexts[0]?.messages.slice(0, 2)).toEqual(prefixMessages);
+    expect(observedContexts[0]?.messages[2]).toMatchObject({
+      role: "user",
+      provenance: { kind: "compaction_request" },
+    });
+    expect(observedContexts[1]?.toolChoice).toBe("none");
+    expect(observedContexts[1]?.messages.slice(0, 3)).toEqual([
+      ...(observedContexts[0]?.messages ?? []),
+    ]);
+    expect(observedContexts[1]?.messages[4]).toMatchObject({
+      role: "tool",
+      toolCallId: "call-1",
+      isError: true,
+    });
+    expect(result).toEqual({
+      summary: "Prefixed summary.",
+      usage: { promptTokens: 1_040, completionTokens: 50, totalTokens: 1_090 },
+    });
+  });
+
+  test("falls back to standalone JSON compaction when prefixed compaction exceeds context window", async () => {
+    const observedContexts: ModelContext[] = [];
+    const model = new TestModel((stream, context, attempt) => {
+      observedContexts.push({ ...context, messages: [...context.messages] });
+      if (attempt === 1) {
+        emitStreamError(stream, "error", new ContextWindowExceededError());
+        return;
+      }
+      emitTextMessage(stream, "Fallback summary.");
+    }, MODEL_METADATA);
+    const messages: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Old question" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Old answer" }],
+      },
+    ];
+    const policy = createModelCompactPolicy(model);
+
+    const result = await policy({
+      messages,
+      prefix: {
+        system: "Main system prompt",
+        messages,
+        tools: [{ name: "read", description: "Read", parameters: Type.Object({}) }],
+        maxOutputTokens: 400,
+      },
+      maxSummaryTokens: 200,
+      maxOutputTokens: 500,
+    });
+
+    expect(observedContexts).toHaveLength(2);
+    expect(observedContexts[0]?.system).toBe("Main system prompt");
+    expect(observedContexts[1]?.system).toContain("You compress earlier conversation history");
+    expect(observedContexts[1]?.tools).toBeUndefined();
+    expect(observedContexts[1]?.messages).toHaveLength(1);
+    expect(result.summary).toBe("Fallback summary.");
+  });
+
+  test("skips prefixed compaction when remaining budget cannot fit the compaction prompt and summary", async () => {
+    const observedContexts: ModelContext[] = [];
+    const model = new TestModel((stream, context) => {
+      observedContexts.push({ ...context, messages: [...context.messages] });
+      emitTextMessage(stream, "Standalone summary.");
+    }, MODEL_METADATA);
+    const messages: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Old question" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Old answer" }],
+      },
+    ];
+    const policy = createModelCompactPolicy(model);
+
+    // Remaining budget exceeds maxSummaryTokens alone, but after subtracting
+    // the appended compaction instruction prompt it leaves less than 200 tokens.
+    const result = await policy({
+      messages,
+      prefix: {
+        system: "Main system prompt",
+        messages,
+        maxOutputTokens: 250,
+      },
+      prefixRemainingBudget: 250,
+      maxSummaryTokens: 200,
+      maxOutputTokens: 500,
+    });
+
+    expect(observedContexts).toHaveLength(1);
+    expect(observedContexts[0]?.system).toContain("You compress earlier conversation history");
+    expect(observedContexts[0]?.tools).toBeUndefined();
+    expect(observedContexts[0]?.maxOutputTokens).toBe(500);
+    expect(result.summary).toBe("Standalone summary.");
+  });
+
+  test("falls back to standalone JSON compaction when prefixed compaction stops for length", async () => {
+    const observedContexts: ModelContext[] = [];
+    const model = new TestModel((stream, context, attempt) => {
+      observedContexts.push({ ...context, messages: [...context.messages] });
+      if (attempt === 1) {
+        const truncated: AssistantMessage = {
+          ...messageIdentityForTest("assistant"),
+          role: "assistant",
+          stopReason: "length",
+          usage: { promptTokens: 400, completionTokens: 200, totalTokens: 600 },
+          content: [{ type: "text", text: "Truncated summary" }],
+        };
+        stream.push({ type: "start", snapshot: truncated });
+        stream.end({
+          type: "done",
+          reason: "length",
+          message: truncated,
+          usage: truncated.usage,
+        });
+        return;
+      }
+      emitTextMessage(stream, "Standalone fallback summary.", {
+        usage: { promptTokens: 150, completionTokens: 40, totalTokens: 190 },
+      });
+    }, MODEL_METADATA);
+    const messages: Message[] = [
+      { ...messageIdentityForTest("user"), role: "user", content: "Old question" },
+      {
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Old answer" }],
+      },
+    ];
+    const policy = createModelCompactPolicy(model);
+
+    const result = await policy({
+      messages,
+      prefix: {
+        system: "Main system prompt",
+        messages,
+        maxOutputTokens: 400,
+      },
+      prefixRemainingBudget: 600,
+      maxSummaryTokens: 200,
+      maxOutputTokens: 500,
+    });
+
+    expect(observedContexts).toHaveLength(2);
+    expect(observedContexts[0]?.system).toBe("Main system prompt");
+    expect(observedContexts[0]?.toolChoice).toBe("none");
+    expect(observedContexts[0]?.maxOutputTokens).toBeLessThan(500);
+    expect(observedContexts[1]?.system).toContain("You compress earlier conversation history");
+    expect(result).toEqual({
+      summary: "Standalone fallback summary.",
+      usage: { promptTokens: 550, completionTokens: 240, totalTokens: 790 },
+    });
   });
 });
 

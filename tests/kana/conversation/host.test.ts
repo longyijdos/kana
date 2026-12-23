@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Message, ToolResultArtifact } from "@/core";
-import { Agent } from "../../../src/agent";
+import { Agent, createModelCompactPolicy } from "../../../src/agent";
 import {
   appendKanaMemory,
   ConversationRuntime,
@@ -24,12 +24,16 @@ import {
   type KanaTodoItem,
   type MemoryConsolidationActivity,
   type MemoryConsolidationEvent,
+  saveKanaMemory,
 } from "../../../src/kana";
 import { loadKanaUsageSummary } from "../../../src/kana/accounting";
 import type { KanaAgentOptions } from "../../../src/kana/agent";
-import { createKanaToolResultArtifactPolicy } from "../../../src/kana/artifacts";
-import { getKanaSubagentArtifactParentDirectory } from "../../../src/kana/artifacts/store";
+import {
+  createKanaToolResultArtifactPolicy,
+  getKanaWorkspaceArtifactBlobDirectory,
+} from "../../../src/kana/artifacts";
 import { createKanaAgentModelRuntime } from "../../../src/kana/model";
+import { buildKanaPromptAssembly } from "../../../src/kana/prompt";
 import { getKanaSubagentDirectory } from "../../../src/kana/subagents";
 import { createRememberTool, createTodoWriteTool } from "../../../src/kana/tools";
 import { MockModel } from "../../../src/providers/mock";
@@ -815,10 +819,12 @@ describe("Kana conversation host", () => {
       const model = new ControlledModel();
       let runSubagent: KanaAgentOptions["runSubagent"];
       let child: Agent | undefined;
+      let childSessionId: string | undefined;
       const host = createKanaConversationHost({
         env,
         createAgent: (config, options = {}) => {
           if (!options.subagentProfile) runSubagent = options.runSubagent;
+          else childSessionId = options.sessionId;
           expect(config.agent.toolResultArtifacts).toBe(artifactsEnabled);
           const agent = new Agent({
             model: options.subagentProfile
@@ -858,6 +864,7 @@ describe("Kana conversation host", () => {
           run: runSubagent,
         });
         await waitFor(() => model.requests.length === 1);
+        expect(childSessionId).toBe(started.id);
         model.requests[0]!.complete(
           [
             { type: "thinking", text: "Reading the parser first" },
@@ -891,10 +898,7 @@ describe("Kana conversation host", () => {
         expect(artifact !== undefined).toBe(artifactsEnabled);
         if (artifact) {
           expect(path.dirname(artifact.locator)).toBe(
-            path.join(
-              getKanaSubagentArtifactParentDirectory(sessionId, process.cwd(), env),
-              started.id,
-            ),
+            getKanaWorkspaceArtifactBlobDirectory(process.cwd(), env),
           );
           expect(readFileSync(artifact.locator, "utf8")).toBe(content);
           expect(toolMessage?.content).toContain(artifact.locator);
@@ -1189,7 +1193,7 @@ describe("Kana conversation host", () => {
     await host.close();
   });
 
-  test("rewrites forked artifact locators on the live runtime Agent", async () => {
+  test("preserves artifact locators and checkpoint summaries across fork and shares blobs until all references are deleted", async () => {
     const env = createTempEnv();
     let saveArtifact: (() => Promise<ToolResultArtifact>) | undefined;
     let seedMessages: Message[] | undefined;
@@ -1214,33 +1218,113 @@ describe("Kana conversation host", () => {
       },
     });
     const runtime = createRuntime(host);
-    const sourceSessionId = runtime.sessionId;
+    const sourceSessionId = runtime.sessionId!;
     const saved = await saveArtifact?.();
     if (!saved) {
       throw new Error("Expected artifact store to save an artifact.");
     }
-    seedMessages = [
-      {
-        ...messageIdentityForTest("tool"),
-        role: "tool",
-        toolCallId: "call-1",
-        toolName: "shell",
-        content: `Output saved to ${saved.locator}`,
-        artifact: saved,
-        isError: false,
-      },
-    ];
-    await runtime.reconfigure();
+    const seededToolMessage: Message = {
+      ...messageIdentityForTest("tool"),
+      role: "tool",
+      toolCallId: "call-1",
+      toolName: "shell",
+      content: `Output saved to ${saved.locator}`,
+      artifact: saved,
+      isError: false,
+    };
+    seedMessages = [seededToolMessage];
+    runtime.reconfigure();
+    // Commit parent session to disk so deleteSession exercises workspace GC.
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: `Keep ${saved.locator}`,
+    });
 
     const fork = await runtime.forkSession("Continue with artifact.");
     const liveMessage = runtime.state.messages.find((message) => message.role === "tool");
 
-    expect(liveMessage?.role).toBe("tool");
-    expect(liveMessage?.artifact?.locator).toContain(fork.id);
-    expect(liveMessage?.artifact?.locator).not.toContain(sourceSessionId ?? "");
+    expect(liveMessage).toEqual(seededToolMessage);
+    expect(existsSync(saved.locator)).toBe(true);
+
+    // Deleting parent while fork is still only in memory must preserve the shared blob.
+    await expect(runtime.deleteSession(sourceSessionId)).resolves.toBe(true);
+    expect(existsSync(saved.locator)).toBe(true);
+
+    // Persist the fork, start a fresh session, then delete the fork to trigger GC.
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Persist fork.",
+    });
+    await runtime.startNewSession();
+    await expect(runtime.deleteSession(fork.id)).resolves.toBe(true);
+    expect(existsSync(saved.locator)).toBe(false);
 
     await runtime.close();
     await host.close();
+  });
+
+  test("inherits parent cacheAffinityId across fork, grandchild fork, and resume", async () => {
+    const env = createTempEnv();
+    const seenBindings: Array<{ sessionId?: string; cacheAffinityId?: string }> = [];
+    const host = createKanaConversationHost({
+      env,
+      createAgent: (_config, options = {}) => {
+        seenBindings.push({
+          sessionId: options.sessionId,
+          cacheAffinityId: options.cacheAffinityId,
+        });
+        return new Agent({
+          model: new MockModel({ provider: "mock", model: "mock", response: "Done." }),
+          messages: options.messages,
+          journal: options.journal,
+        });
+      },
+    });
+    const runtime = createRuntime(host);
+    const rootId = runtime.sessionId!;
+    expect(seenBindings[0]).toEqual({ sessionId: rootId, cacheAffinityId: rootId });
+
+    const firstFork = await runtime.forkSession("First fork");
+    expect(firstFork.id).not.toBe(rootId);
+    expect(seenBindings[1]).toEqual({ sessionId: firstFork.id, cacheAffinityId: rootId });
+
+    // Grandchild fork also inherits the root cacheAffinityId.
+    const secondFork = await runtime.forkSession("Grandchild fork");
+    expect(secondFork.id).not.toBe(firstFork.id);
+    expect(seenBindings[2]).toEqual({ sessionId: secondFork.id, cacheAffinityId: rootId });
+
+    // Persist grandchild fork and resume it in a new host.
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Persist grandchild.",
+    });
+    await runtime.close();
+    await host.close();
+
+    const resumedBindings: Array<{ sessionId?: string; cacheAffinityId?: string }> = [];
+    const resumedHost = createKanaConversationHost({
+      env,
+      session: { type: "resume", sessionId: secondFork.id },
+      createAgent: (_config, options = {}) => {
+        resumedBindings.push({
+          sessionId: options.sessionId,
+          cacheAffinityId: options.cacheAffinityId,
+        });
+        return new Agent({
+          model: new MockModel({ provider: "mock", model: "mock", response: "Done." }),
+          messages: options.messages,
+          journal: options.journal,
+        });
+      },
+    });
+    const resumedRuntime = createRuntime(resumedHost);
+    expect(resumedBindings[0]).toEqual({ sessionId: secondFork.id, cacheAffinityId: rootId });
+
+    await resumedRuntime.close();
+    await resumedHost.close();
   });
 
   test("disposes temporary session artifacts when the runtime changes sessions", async () => {
@@ -1377,6 +1461,204 @@ describe("Kana conversation host", () => {
     expect(competitor.loadSession(session.id).messages).toHaveLength(1);
 
     await competitor.close();
+  });
+
+  test("freezes session memory across turns, reconfigure, fork, and resume, refreshing only on compaction or new session", async () => {
+    const env = createTempEnv();
+    saveKanaMemory("global", "Memory V1.", { env });
+
+    const seenSystems: Array<string | undefined> = [];
+    const makeAgent = (options: KanaAgentOptions = {}, contextLimit = 40_000): Agent => {
+      const model = new ControlledModel();
+      const agent = new Agent({
+        model,
+        promptAssembly: buildKanaPromptAssembly({
+          env,
+          memoryEnabled: options.memoryEnabled ?? false,
+          resolveMemoryPrompt: options.resolveMemoryPrompt,
+        }),
+        messages: options.messages,
+        journal: options.journal,
+        onRunCommitted: options.onRunCommitted,
+        onCompactionCommitted: options.onCompactionCommitted,
+        context: {
+          contextLimit,
+          maxOutputTokens: 200,
+          compactPolicy: createModelCompactPolicy(model),
+          checkpoint: options.contextCheckpoint,
+        },
+      });
+      const origStream = model.stream.bind(model);
+      model.stream = (context) => {
+        seenSystems.push(context.system);
+        const stream = origStream(context);
+        const req = model.requests.at(-1);
+        queueMicrotask(() => req?.complete("Summary or reply."));
+        return stream;
+      };
+      return agent;
+    };
+
+    const host = createKanaConversationHost<string>({
+      env,
+      applyAgentConfiguration: () => {},
+      createAgent: (_config, options = {}) => makeAgent(options),
+    });
+    const runtime = createRuntime(host);
+    const sessionId = runtime.sessionId!;
+
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 1",
+    });
+    expect(seenSystems[0]).toContain("Memory V1.");
+
+    // Mutate MEMORY.md mid-session; turns, reconfigure, and fork must stay frozen.
+    saveKanaMemory("global", "Memory V2.", { env });
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 2",
+    });
+    expect(seenSystems[1]).toBe(seenSystems[0]);
+
+    runtime.reconfigure("reconfigured");
+    expect(runtime.state.system).toBe(seenSystems[0]);
+
+    // Manual compact uses old system for compaction call, then immediately updates to V2.
+    await runtime.compact();
+    expect(seenSystems[2]).toBe(seenSystems[0]);
+    expect(runtime.state.system).toContain("Memory V2.");
+    expect(runtime.getStableContext().system).toBe(runtime.state.system);
+
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 3",
+    });
+    expect(seenSystems[3]).toBe(runtime.state.system);
+    expect(seenSystems[3]).toContain("Memory V2.");
+
+    // Fork inherits V2 even if disk changed to V3.
+    saveKanaMemory("global", "Memory V3.", { env });
+    const forked = await runtime.forkSession("Forked branch");
+    expect(runtime.state.system).toBe(seenSystems[3]);
+    expect(runtime.state.system).not.toContain("Memory V3.");
+
+    // New session reads fresh V3 from disk.
+    await runtime.startNewSession();
+    expect(runtime.state.system).toContain("Memory V3.");
+
+    await runtime.close();
+    await host.close();
+
+    // Resuming original session keeps V2 from its compaction entry, not V3 on disk.
+    const resumedHost = createKanaConversationHost({
+      env,
+      session: { type: "resume", sessionId },
+      createAgent: (_config, options = {}) => makeAgent(options),
+    });
+    const resumedRuntime = createRuntime(resumedHost);
+    expect(resumedRuntime.state.system).toBe(seenSystems[3]);
+    expect(resumedRuntime.state.system).not.toContain("Memory V3.");
+
+    // Clearing MEMORY.md and compacting clears <memory> both live and after resume.
+    saveKanaMemory("global", "", { env });
+    await resumedRuntime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Turn 4",
+    });
+    await resumedRuntime.compact();
+    expect(resumedRuntime.state.system).not.toContain("<memory>");
+    expect(forked.id).not.toBe(sessionId);
+
+    await resumedRuntime.close();
+    await resumedHost.close();
+
+    const reopenedHost = createKanaConversationHost({
+      env,
+      session: { type: "resume", sessionId },
+      createAgent: (_config, options = {}) => makeAgent(options),
+    });
+    const reopenedRuntime = createRuntime(reopenedHost);
+    expect(reopenedRuntime.state.system).not.toContain("<memory>");
+    await reopenedRuntime.close();
+    await reopenedHost.close();
+  });
+
+  test("refreshes memory in system right after auto-compaction so post-compaction turns share the same prefix", async () => {
+    const env = createTempEnv();
+    saveKanaMemory("global", "Auto V1.", { env });
+    const observedSystems: Array<string | undefined> = [];
+
+    const host = createKanaConversationHost({
+      env,
+      createAgent: (_config, options = {}) => {
+        const model = new ControlledModel();
+        const origStream = model.stream.bind(model);
+        model.stream = (context) => {
+          observedSystems.push(context.system);
+          const stream = origStream(context);
+          const req = model.requests.at(-1);
+          queueMicrotask(() => req?.complete("ok"));
+          return stream;
+        };
+        return new Agent({
+          model,
+          promptAssembly: buildKanaPromptAssembly({
+            env,
+            memoryEnabled: options.memoryEnabled ?? false,
+            resolveMemoryPrompt: options.resolveMemoryPrompt,
+          }),
+          messages: options.messages,
+          journal: options.journal,
+          onRunCommitted: options.onRunCommitted,
+          context: {
+            contextLimit: 1_200,
+            maxOutputTokens: 150,
+            compactAtRatio: 0.5,
+            targetRatio: 0.25,
+            compactPolicy: createModelCompactPolicy(model),
+            checkpoint: options.contextCheckpoint,
+          },
+        });
+      },
+    });
+    const runtime = createRuntime(host);
+
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "A".repeat(900),
+    });
+    expect(observedSystems).toHaveLength(1);
+    expect(observedSystems[0]).toContain("Auto V1.");
+
+    saveKanaMemory("global", "Auto V2.", { env });
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "B".repeat(900),
+    });
+    // Call 1 = compaction with old system (Auto V1), Call 2 = post-compaction reply with new system (Auto V2).
+    expect(observedSystems).toHaveLength(3);
+    expect(observedSystems[1]).toBe(observedSystems[0]);
+    expect(observedSystems[2]).toContain("Auto V2.");
+    expect(runtime.state.system).toBe(observedSystems[2]);
+    expect(runtime.getStableContext().system).toBe(observedSystems[2]);
+
+    // Next turn uses the exact same post-compaction system (zero double miss).
+    await runtime.submit({
+      ...messageIdentityForTest("user"),
+      role: "user",
+      content: "Short follow-up",
+    });
+    expect(observedSystems[3]).toBe(observedSystems[2]);
+
+    await runtime.close();
+    await host.close();
   });
 });
 

@@ -12,7 +12,7 @@ import {
 import { formatError, parseWithSchema } from "@/utils";
 import { type KanaTodoItem, normalizeKanaTodoItems } from "../todo";
 
-export const SESSION_VERSION = 6;
+export const SESSION_VERSION = 7;
 const CONTEXT_SUMMARY_FORMAT = "kana-context-summary-v1";
 const DEFAULT_SESSION_TITLE = "Untitled session";
 const MAX_SESSION_TITLE_LENGTH = 80;
@@ -27,7 +27,9 @@ export type KanaSessionMetadata = {
   readonly cwd: string;
   readonly path: string;
   readonly parentSessionPath?: string;
+  readonly cacheAffinityId?: string;
   readonly subagent?: KanaSubagentSessionIdentity;
+  readonly memoryPrompt?: string;
 };
 
 type KanaSessionSubagentProfile = {
@@ -60,7 +62,9 @@ export type KanaSessionHeader = {
   readonly title: string;
   readonly cwd: string;
   readonly parentSessionPath?: string;
+  readonly cacheAffinityId?: string;
   readonly subagent?: KanaSubagentSessionIdentity;
+  readonly memoryPrompt?: string;
 };
 
 type KanaSessionTurnKind = "agent" | "snapshot";
@@ -108,6 +112,7 @@ export type KanaSessionContextCompactionEntry = {
     readonly text: string;
   };
   readonly usage?: ModelUsage;
+  readonly memoryPrompt?: string;
 };
 
 export type KanaSessionTodoStateEntry = {
@@ -133,7 +138,9 @@ export type CreateKanaSessionOptions = {
   readonly id?: string;
   readonly title?: string;
   readonly parentSessionPath?: string;
+  readonly cacheAffinityId?: string;
   readonly subagent?: KanaSubagentSessionIdentity;
+  readonly memoryPrompt?: string;
 };
 
 export type FindKanaSessionOptions = {
@@ -151,6 +158,7 @@ export type LoadKanaSessionResult = {
   readonly timeline: readonly KanaSessionTimelineEntry[];
   readonly todoState: readonly KanaTodoItem[];
   readonly contextCheckpoint?: ContextCheckpoint;
+  readonly memoryPrompt?: string;
   readonly recoveredInterruptedTurn?: {
     readonly turnId: string;
     readonly unknownToolCallCount: number;
@@ -160,6 +168,7 @@ export type LoadKanaSessionResult = {
 
 export type AppendCompactionOptions = {
   readonly turnId?: string;
+  readonly memoryPrompt?: string;
 };
 
 export type AppendSnapshotOptions = AppendKanaSessionMessagesOptions & {
@@ -184,7 +193,9 @@ export function headerToMetadata(
     cwd: header.cwd,
     path: filePath,
     parentSessionPath: header.parentSessionPath,
+    cacheAffinityId: header.cacheAffinityId,
     subagent: header.subagent,
+    memoryPrompt: header.memoryPrompt,
   };
 }
 
@@ -197,7 +208,9 @@ export function metadataToHeader(metadata: KanaSessionMetadata): KanaSessionHead
     title: metadata.title,
     cwd: metadata.cwd,
     parentSessionPath: metadata.parentSessionPath,
+    cacheAffinityId: metadata.cacheAffinityId,
     subagent: metadata.subagent,
+    memoryPrompt: metadata.memoryPrompt,
   };
 }
 
@@ -220,6 +233,7 @@ export function contextCheckpointToEntry(
   parentId: string | null,
   messageIds: string[],
   knownCompactionIds: ReadonlySet<string>,
+  memoryPrompt?: string,
 ): KanaSessionContextCompactionEntry {
   const coversThroughId = messageIds[checkpoint.coveredMessageCount - 1];
   if (!coversThroughId) {
@@ -248,6 +262,7 @@ export function contextCheckpointToEntry(
       text: checkpoint.summary,
     },
     usage: checkpoint.usage,
+    ...(memoryPrompt === undefined ? {} : { memoryPrompt }),
   };
 }
 
@@ -371,6 +386,7 @@ const HEADER_SCHEMA = Type.Object({
   title: Type.String(),
   cwd: Type.String(),
   parentSessionPath: Type.Optional(Type.String()),
+  cacheAffinityId: Type.Optional(nonEmptyString),
   subagent: Type.Optional(
     Type.Object({
       parentSessionId: nonEmptyString,
@@ -378,6 +394,7 @@ const HEADER_SCHEMA = Type.Object({
       profile: SUBAGENT_PROFILE_SCHEMA,
     }),
   ),
+  memoryPrompt: Type.Optional(Type.String()),
 });
 
 const ENTRY_IDENTITY = {
@@ -412,6 +429,7 @@ const TIMELINE_ENTRY_SCHEMAS = {
       text: Type.String({ pattern: "\\S" }),
     }),
     usage: Type.Optional(MODEL_USAGE_SCHEMA),
+    memoryPrompt: Type.Optional(Type.String()),
   }),
   todo_state: Type.Object({
     type: Type.Literal("todo_state"),

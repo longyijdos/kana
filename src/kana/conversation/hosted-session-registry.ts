@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { AgentJournal, ContextCheckpoint } from "@/agent";
 import type { Message } from "@/core";
 import { type BackgroundJobClient, BackgroundJobManager } from "@/jobs";
@@ -5,13 +6,14 @@ import { createNoopLogger, createSessionLogger, type Logger, type LogLevel } fro
 import {
   auditKanaSessionArtifacts,
   cleanupOrphanedKanaSessionArtifacts,
-  createPersistentKanaSessionArtifactStore,
+  collectKanaSessionArtifactReferences,
+  createPersistentKanaArtifactStore,
   createTemporaryKanaSessionArtifactStore,
-  deleteKanaSessionArtifacts,
-  forkKanaSessionArtifacts,
+  deleteUnreferencedKanaArtifacts,
   type KanaArtifactCleanupResult,
   type KanaSessionArtifactStore,
 } from "../artifacts";
+import { formatKanaMemoryForPrompt } from "../memory";
 import { getKanaSessionLogPath } from "../path";
 import {
   acquireKanaSessionOwnership,
@@ -40,6 +42,7 @@ type HostedSessionSelection =
 
 type HostedSessionIdentity = {
   id: string;
+  cacheAffinityId: string;
   cwd: string;
   persistent: boolean;
 };
@@ -54,6 +57,7 @@ export type HostedSessionAgentBinding = {
   subagents?: KanaSubagentClient;
   userTasks?: KanaUserTaskManager;
   journal?: AgentJournal;
+  resolveMemoryPrompt?: () => string | undefined;
   resolveTodoState?: () => readonly KanaTodoItem[];
   commitTodoState: (change: KanaTodoStateChange) => void;
 };
@@ -68,6 +72,7 @@ type HostedSessionRegistryOptions = {
   logLevel: LogLevel;
   getBackgroundJobMaxConcurrent: () => number;
   getSubagentMaxLive: () => number;
+  isMemoryEnabled: () => boolean;
 };
 
 type HostedSession = JournaledHostedSession & {
@@ -104,7 +109,11 @@ export class HostedSessionRegistry {
       this.logArtifactCleanup(
         initialSession?.logger,
         "orphan_cleanup",
-        cleanupOrphanedKanaSessionArtifacts({ cwd: process.cwd(), env: this.options.env }),
+        cleanupOrphanedKanaSessionArtifacts({
+          cwd: process.cwd(),
+          env: this.options.env,
+          retainedLocators: this.collectRetainedArtifactLocators(),
+        }),
       );
     }
     return initialSession === undefined ? undefined : initialSession.data;
@@ -168,9 +177,15 @@ export class HostedSessionRegistry {
       journal:
         hostedSession.journal === undefined
           ? undefined
-          : createSessionAgentJournal(hostedSession, hostedSession.journal, (id) => {
-              this.resumableSessionId = id;
-            }),
+          : createSessionAgentJournal(
+              hostedSession,
+              hostedSession.journal,
+              (id) => {
+                this.resumableSessionId = id;
+              },
+              () => this.readCompactionMemoryPrompt(hostedSession.data.metadata.cwd),
+            ),
+      resolveMemoryPrompt: () => hostedSession.data.memoryPrompt,
       resolveTodoState: () => hostedSession.data.todoState,
       commitTodoState: (change) =>
         commitSessionTodoState(hostedSession, change, onTodoStateCommitted),
@@ -188,11 +203,13 @@ export class HostedSessionRegistry {
   }
 
   createNewSession(): { id: string } {
+    const memoryPrompt = this.readInitialMemoryPrompt(process.cwd());
     const hosted = this.registerSession({
-      metadata: this.createSessionMetadata(),
+      metadata: this.createSessionMetadata(undefined, undefined, memoryPrompt),
       messages: [],
       timeline: [],
       todoState: [],
+      memoryPrompt,
     });
     hosted.logger.info("session.created");
     return { id: hosted.data.metadata.id };
@@ -211,55 +228,37 @@ export class HostedSessionRegistry {
     this.assertForkingAvailable();
     let source = this.activeSession;
     if (!source) {
+      const initialMemoryPrompt = this.readInitialMemoryPrompt(process.cwd());
       source = this.registerSession({
-        metadata: this.createSessionMetadata(),
+        metadata: this.createSessionMetadata(undefined, undefined, initialMemoryPrompt),
         messages: [],
         timeline: [],
         todoState: [],
+        memoryPrompt: initialMemoryPrompt,
       });
     }
-    const metadata = this.createSessionMetadata(source.data.metadata.path, prompt);
-    let forkedMessages = messages;
-    let forkedCheckpoint = contextCheckpoint;
-    if (this.options.persistent) {
-      try {
-        const forked = forkKanaSessionArtifacts({
-          messages,
-          contextCheckpoint,
-          sourceSessionId: source.data.metadata.id,
-          targetSessionId: metadata.id,
-          cwd: source.data.metadata.cwd,
-          env: this.options.env,
-        });
-        forkedMessages = forked.messages;
-        forkedCheckpoint = forked.contextCheckpoint;
-        if (forked.copiedArtifactCount > 0) {
-          source.logger.info("session.artifact_forked", {
-            artifactCount: forked.copiedArtifactCount,
-          });
-        }
-      } catch (error) {
-        source.logger.error("session.artifact_fork_failed", {
-          phase: "copy",
-          error,
-        });
-        throw error;
-      }
-    }
+    const cacheAffinityId = source.data.metadata.cacheAffinityId ?? source.data.metadata.id;
+    const metadata = this.createSessionMetadata(
+      source.data.metadata.path,
+      prompt,
+      source.data.memoryPrompt,
+      cacheAffinityId,
+    );
     const hosted = this.registerSession({
       metadata,
-      messages: forkedMessages,
+      messages,
       timeline: [],
       todoState: source.data.todoState,
-      contextCheckpoint: forkedCheckpoint,
+      contextCheckpoint,
+      memoryPrompt: source.data.memoryPrompt,
     });
     if (this.options.persistent) {
-      hosted.pendingForkMessages = forkedMessages;
+      hosted.pendingForkMessages = messages;
       hosted.pendingForkCheckpoint =
-        forkedCheckpoint === undefined
+        contextCheckpoint === undefined
           ? undefined
           : {
-              ...forkedCheckpoint,
+              ...contextCheckpoint,
               baseCompactionId: undefined,
             };
       hosted.pendingForkTodoState = source.data.todoState;
@@ -269,8 +268,8 @@ export class HostedSessionRegistry {
     });
     return {
       id: hosted.data.metadata.id,
-      messages: forkedMessages,
-      contextCheckpoint: forkedCheckpoint,
+      messages,
+      contextCheckpoint,
       todoState: hosted.data.todoState,
     };
   }
@@ -307,6 +306,18 @@ export class HostedSessionRegistry {
         });
       }
     }
+    const cwd = hosted?.data.metadata.cwd ?? process.cwd();
+    const collected = collectKanaSessionArtifactReferences({
+      sessionId,
+      cwd,
+      env: this.options.env,
+    });
+    const candidateArtifacts = new Set(collected.candidates);
+    for (const message of hosted?.data.messages ?? []) {
+      if (message.role === "tool" && message.artifact) {
+        candidateArtifacts.add(path.resolve(message.artifact.locator));
+      }
+    }
     const deleted = deleteKanaSession(sessionId, {
       cwd: process.cwd(),
       env: this.options.env,
@@ -315,15 +326,16 @@ export class HostedSessionRegistry {
       return false;
     }
 
-    this.logArtifactCleanup(
-      hosted?.logger ?? this.getLogger(),
-      "session_delete",
-      deleteKanaSessionArtifacts({
-        sessionId,
-        cwd: hosted?.data.metadata.cwd ?? process.cwd(),
-        env: this.options.env,
-      }),
-    );
+    const cleanup = deleteUnreferencedKanaArtifacts({
+      candidates: [...candidateArtifacts],
+      retainedLocators: this.collectRetainedArtifactLocators(),
+      cwd,
+      env: this.options.env,
+    });
+    this.logArtifactCleanup(hosted?.logger ?? this.getLogger(), "session_delete", {
+      removedFileCount: cleanup.removedFileCount,
+      failures: [...collected.failures, ...cleanup.failures],
+    });
     this.sessions.delete(sessionId);
     this.pendingDisposals.delete(sessionId);
     if (this.activeSession?.data.metadata.id === sessionId) {
@@ -406,11 +418,13 @@ export class HostedSessionRegistry {
       return hosted;
     }
 
+    const memoryPrompt = this.readInitialMemoryPrompt(process.cwd());
     const hosted = this.registerSession({
-      metadata: this.createSessionMetadata(),
+      metadata: this.createSessionMetadata(undefined, undefined, memoryPrompt),
       messages: [],
       timeline: [],
       todoState: [],
+      memoryPrompt,
     });
     hosted.logger.info("session.started", {
       resumed: false,
@@ -462,8 +476,7 @@ export class HostedSessionRegistry {
     const hosted: HostedSession = {
       data: data,
       artifactStore: persistent
-        ? createPersistentKanaSessionArtifactStore({
-            sessionId: data.metadata.id,
+        ? createPersistentKanaArtifactStore({
             cwd: data.metadata.cwd,
             env: this.options.env,
           })
@@ -496,7 +509,6 @@ export class HostedSessionRegistry {
     if (persistent) {
       const audit = auditKanaSessionArtifacts({
         messages: hosted.data.messages,
-        sessionId: hosted.data.metadata.id,
         cwd: hosted.data.metadata.cwd,
         env: this.options.env,
       });
@@ -588,10 +600,9 @@ export class HostedSessionRegistry {
     phase: "orphan_cleanup" | "session_delete",
     result: KanaArtifactCleanupResult,
   ): void {
-    if (result.removedDirectoryCount > 0 || result.removedFileCount > 0) {
+    if (result.removedFileCount > 0) {
       logger?.info("session.artifact_cleaned", {
         phase,
-        directoryCount: result.removedDirectoryCount,
         fileCount: result.removedFileCount,
       });
     }
@@ -603,17 +614,57 @@ export class HostedSessionRegistry {
     }
   }
 
-  private identityOf(session: HostedSession): HostedSessionIdentity {
-    const { id, cwd } = session.data.metadata;
-    return { id, cwd, persistent: this.options.persistent };
+  private collectRetainedArtifactLocators(): ReadonlySet<string> {
+    const retained = new Set<string>();
+    for (const session of this.hostedSessions) {
+      for (const messages of [session.data.messages, session.pendingForkMessages]) {
+        for (const message of messages ?? []) {
+          if (message.role === "tool" && message.artifact) {
+            retained.add(path.resolve(message.artifact.locator));
+          }
+        }
+      }
+    }
+    return retained;
   }
 
-  private createSessionMetadata(parentSessionPath?: string, title?: string): KanaSessionMetadata {
+  private identityOf(session: HostedSession): HostedSessionIdentity {
+    const { id, cacheAffinityId, cwd } = session.data.metadata;
+    return {
+      id,
+      cacheAffinityId: cacheAffinityId ?? id,
+      cwd,
+      persistent: this.options.persistent,
+    };
+  }
+
+  private createSessionMetadata(
+    parentSessionPath?: string,
+    title?: string,
+    memoryPrompt?: string,
+    cacheAffinityId?: string,
+  ): KanaSessionMetadata {
     return createKanaSession({
       env: this.options.env,
       title,
       parentSessionPath,
+      memoryPrompt,
+      cacheAffinityId,
     });
+  }
+
+  private readInitialMemoryPrompt(cwd: string): string | undefined {
+    if (!this.options.persistent || !this.options.isMemoryEnabled()) {
+      return undefined;
+    }
+    return formatKanaMemoryForPrompt({ cwd, env: this.options.env });
+  }
+
+  private readCompactionMemoryPrompt(cwd: string): string | undefined {
+    if (!this.options.persistent || !this.options.isMemoryEnabled()) {
+      return undefined;
+    }
+    return formatKanaMemoryForPrompt({ cwd, env: this.options.env }) ?? "";
   }
 
   private assertSavedSessionsAvailable(): void {

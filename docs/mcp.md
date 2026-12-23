@@ -21,7 +21,7 @@ The client lets the SDK negotiate modern and legacy protocol versions. SDK-owned
 
 ## Progressive tool catalogs
 
-Startup connects enabled servers and caches their filtered tool definitions internally, including input schemas and any optional output schemas. The model initially sees server names and summaries in the `mcp_list_tools` description, together with the three gateway schemas. An optional server `description` overrides the description supplied by the server; without either, the catalog still includes the server name.
+Startup connects enabled servers and caches their filtered tool definitions internally, including input schemas and any optional output schemas. Ready server names and summaries are projected through the `mcp` runtime-context source rather than embedded in `mcp_list_tools`'s description, keeping the three gateway schemas static across MCP startup and reload. An optional server `description` overrides the description supplied by the server; without either, the catalog still includes the server name.
 
 ```text
 mcp_list_tools({ name: "github" })
@@ -43,7 +43,7 @@ mcp_call({
 
 Lists are paginated with optional `offset` and `limit` (default 20, maximum 50). A result with `nextOffset` has another page. Normal Agent content limits and artifact policies apply to both queries; if description content is saved to an artifact, the model must read it for the complete input schema. Queries are repeatable, including after context compaction. There is no transient activation flag that prevents rediscovery or invocation when earlier history is compacted.
 
-Agent composition reads the current MCP registry and creates the gateways only when its server catalog is non-empty. Each gateway must be selected in `agent.tools` to expose its capability; selecting none disables Agent access without changing server activation or `/mcp` management. MCP runtime does not inject remote tools or gateway instances into the Agent.
+Agent composition registers the three gateways statically in normal launches whenever `agent.tools` selects them, even before servers connect or when no server is ready. Each gateway resolves the live MCP registry lazily at execution time and returns a clear error when no server is ready; selecting none in `agent.tools` disables Agent access without changing server activation or `/mcp` management. MCP runtime does not inject remote tools or gateway instances into the Agent.
 
 Only ready servers and tools retained by `includeTools`/`excludeTools` are available to description lookup and invocation. `mcp_call` resolves the pair `(server, original tool name)` and validates the nested `arguments` against the cached remote JSON Schema before any remote invocation. The provider validates only the gateway envelope, so concrete remote schemas are enforced inside Kana rather than through native per-tool decoding.
 
@@ -87,7 +87,7 @@ The catalog is fixed for each manager generation. `notifications/tools/list_chan
 
 `<KANA_HOME>/mcp.json` contains server definitions, and `<KANA_HOME>/mcp-enabled.json` contains enabled IDs. A configured server starts only when its ID appears in both sets. The user-facing `/mcp` operation changes enabled state; model-facing `mcp_list_tools` and `mcp_get_tool` only read the cached catalog. Direct file edits require a restart. Exact configuration fields belong to [Configuration and installation](configuration.md).
 
-The main conversation initially has no MCP gateways. Interactive startup waits until the chosen session is visible before loading MCP and rebuilding the Agent with the three gateways. Headless initializes MCP before submitting its run and requires interactive OAuth to have been completed earlier. Clean mode creates no MCP tools. Memory-consolidation Agents never receive MCP tools.
+Interactive startup waits until the chosen session is visible before connecting MCP servers; because the three gateways are registered statically in normal mode, newly ready servers become visible through the `mcp` runtime-context source without changing the tool array. Headless initializes MCP before submitting its run and requires interactive OAuth to have been completed earlier. Clean mode creates no MCP tools. Memory-consolidation Agents never receive MCP tools.
 
 Subagent role cards grant MCP access by listing `mcp_list_tools`, `mcp_get_tool`, and `mcp_call`. The global `agent.tools` selection remains the ceiling for these permissions. They cover all currently enabled and filtered MCP capabilities; they do not express per-server or per-remote-tool access. Old remote aliases and `mcp:*` are not supported. See [Subagents](subagents.md).
 

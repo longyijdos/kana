@@ -324,7 +324,98 @@ describe("memory consolidation agent", () => {
     expect(input).toContain("<user_request>");
     expect(input).toContain("Prioritize current architecture decisions.");
   });
+
+  test("reuses one sticky sessionId across consolidation turns on Responses models", async () => {
+    const env = createTempEnv();
+    const observed: Array<{ sessionId: string | null; promptCacheKey: unknown }> = [];
+    const responses = [
+      responsesSse([
+        {
+          type: "response.output_item.done",
+          output_index: 0,
+          item: {
+            type: "function_call",
+            id: "fc_1",
+            call_id: "call_read",
+            name: "read_memory",
+            arguments: "{}",
+          },
+        },
+        { type: "response.completed", response: { status: "completed", output: [] } },
+      ]),
+      responsesSse([
+        {
+          type: "response.output_item.done",
+          output_index: 0,
+          item: {
+            type: "message",
+            id: "msg_1",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text: "No updates needed." }],
+          },
+        },
+        { type: "response.completed", response: { status: "completed", output: [] } },
+      ]),
+    ];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as Record<string, unknown>;
+        observed.push({
+          sessionId: request.headers.get("session_id"),
+          promptCacheKey: body.prompt_cache_key,
+        });
+        return responses.shift() ?? new Response("Unexpected request", { status: 500 });
+      },
+    });
+    try {
+      const { providersDirectory } = getKanaConfigPaths(env);
+      mkdirSync(providersDirectory, { recursive: true });
+      writeFileSync(
+        path.join(providersDirectory, "memory-responses.toml"),
+        [
+          `base_url = "http://127.0.0.1:${server.port}/v1"`,
+          "max_retries = 0",
+          "[[models]]",
+          'name = "test"',
+          'protocol = "responses"',
+          "context_window = 32768",
+          "max_output_tokens = 4096",
+        ].join("\n"),
+      );
+      const config: KanaConfig = {
+        ...DEFAULT_KANA_CONFIG,
+        memory: {
+          ...DEFAULT_KANA_CONFIG.memory,
+          agent: {
+            ...DEFAULT_KANA_CONFIG.memory.agent,
+            model: { provider: "custom:memory-responses", name: "test" },
+          },
+        },
+      };
+      const agent = createMemoryConsolidationAgent(config, { scope: "global", mode: "full", env });
+      await agent.prompt(formatFullMemoryConsolidationInput());
+
+      expect(observed).toHaveLength(2);
+      expect(typeof observed[0]?.promptCacheKey).toBe("string");
+      expect(observed[0]?.sessionId).toBe(observed[0]?.promptCacheKey as string);
+      expect(observed[1]).toEqual(observed[0]);
+    } finally {
+      server.stop(true);
+    }
+  });
 });
+
+function responsesSse(events: object[]): Response {
+  return new Response(
+    `${events.map((event) => `data: ${JSON.stringify(event)}`).join("\n\n")}\n\n`,
+    {
+      headers: { "content-type": "text/event-stream" },
+    },
+  );
+}
 
 function finish(reason: "stop" | "length" | "tool_calls") {
   return [{ delta: {}, finish_reason: reason }];

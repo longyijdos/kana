@@ -5,7 +5,7 @@ import type { McpToolRegistry } from "@/mcp";
 import { formatError, shortId } from "@/utils";
 import type { recordKanaAgentRunAccounting } from "../accounting";
 import type { KanaAgentOptions } from "../agent";
-import { createPersistentKanaSubagentArtifactStore } from "../artifacts";
+import { createPersistentKanaArtifactStore } from "../artifacts";
 import type { KanaConfig, KanaCustomProviderSnapshot } from "../config";
 import {
   createKanaSubagentJournal,
@@ -61,12 +61,11 @@ export function runHostedSubagent(
   const agent = options.createAgentProduct(config, {
     env: options.env,
     logger: options.logger,
+    sessionId: context.agentId,
     resolveMcp: options.resolveMcp,
     subagentProfile: context.profile,
     artifactStore: context.owner.persistent
-      ? createPersistentKanaSubagentArtifactStore({
-          parentSessionId: context.owner.sessionId,
-          agentId: context.agentId,
+      ? createPersistentKanaArtifactStore({
           cwd: context.owner.cwd,
           env: options.env,
         })

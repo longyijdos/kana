@@ -137,5 +137,27 @@ export function responsesRequestContract(
       ]);
       expect(JSON.stringify(disabled)).not.toContain("tool-image-bytes");
     });
+
+    test("forwards toolChoice 'none' without altering serialized tools or hosted web search", () => {
+      const baseContext: ModelContext = {
+        system: "system",
+        messages: [{ ...messageIdentityForTest("user"), role: "user", content: "question" }],
+        tools: [
+          {
+            name: "read",
+            description: "Read a file",
+            parameters: { type: "object", properties: { path: { type: "string" } } },
+          },
+        ],
+        webSearch: true,
+      };
+
+      const autoRequest = buildRequest(baseContext);
+      const disabledRequest = buildRequest({ ...baseContext, toolChoice: "none" });
+
+      expect(autoRequest.tool_choice).toBe("auto");
+      expect(disabledRequest.tool_choice).toBe("none");
+      expect(disabledRequest.tools).toEqual(autoRequest.tools);
+    });
   });
 }

@@ -188,6 +188,7 @@ export class KanaConversationHost<TConfiguration = never> {
       logLevel: this.configData.logging.level,
       getBackgroundJobMaxConcurrent: () => this.configData.agent.backgroundJobs.maxConcurrent,
       getSubagentMaxLive: () => this.configData.agent.subagents.maxLive,
+      isMemoryEnabled: () => this.customizations !== undefined && this.configData.memory.enabled,
     });
     this.memoryConsolidationQueue = createMemoryConsolidationQueue();
     this.memoryConsolidation = this.createMemoryConsolidation();
@@ -540,21 +541,27 @@ export class KanaConversationHost<TConfiguration = never> {
 
     return {
       ...agentOptions,
+      cacheAffinityId: session?.cacheAffinityId,
       resolveMcp: this.resolveMcp,
       memoryEnabled: this.customizations !== undefined && config.memory.enabled,
+      resolveMemoryPrompt: sessionBinding.resolveMemoryPrompt,
       resolveTodoState: sessionBinding.resolveTodoState,
       env: this.env,
       onMemoryRecorded: (entry) => rememberedScopes.add(entry.scope),
       logger,
       artifactStore: sessionBinding.artifactStore,
       backgroundJobs: sessionBinding.backgroundJobs,
-      subagents: sessionBinding.subagents,
+      subagents: this.persistent ? sessionBinding.subagents : undefined,
       userTasks: this.enableUserTasks ? sessionBinding.userTasks : undefined,
       subagentProfiles: this.subagentProfileSnapshot.profiles,
-      skills: this.customizations?.skills.load().skills.filter((skill) => skill.enabled) ?? [],
+      resolveSkills: this.customizations
+        ? () => this.customizations!.skills.load().skills.filter((skill) => skill.enabled)
+        : undefined,
       customProviderSnapshot: this.customProviderSnapshot,
       instructionSections: this.instructionSections,
-      runSubagent: (context) => this.runSubagent(context, bindToolExecution, config, logger),
+      runSubagent: this.persistent
+        ? (context) => this.runSubagent(context, bindToolExecution, config, logger)
+        : undefined,
       wakeScheduler: this.enableScheduledWakeTool ? this.wakeScheduler : undefined,
       messages: options.messages ?? sessionBinding.messages,
       inbox: options.inbox,

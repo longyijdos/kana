@@ -18,6 +18,7 @@ export function createSessionAgentJournal(
   hostedSession: JournaledHostedSession,
   journal: KanaSessionJournal,
   onResumableSession: (sessionId: string) => void,
+  readCompactionMemoryPrompt?: () => string | undefined,
 ): AgentJournal {
   return {
     startRun: ({ runId, messages }) => {
@@ -57,11 +58,16 @@ export function createSessionAgentJournal(
       };
     },
     appendCompaction: ({ runId, compaction }) => {
+      const memoryPrompt = readCompactionMemoryPrompt?.();
       const entry = writeSessionJournal(hostedSession, "compaction", () =>
-        journal.appendCompaction(compaction, { turnId: runId }),
+        journal.appendCompaction(compaction, { turnId: runId, memoryPrompt }),
       );
       appendSessionTimeline(hostedSession, [entry]);
-      hostedSession.data = { ...hostedSession.data, contextCheckpoint: compaction };
+      hostedSession.data = {
+        ...hostedSession.data,
+        contextCheckpoint: compaction,
+        ...(memoryPrompt === undefined ? {} : { memoryPrompt: memoryPrompt || undefined }),
+      };
     },
     endRun: ({ runId, reason }) => {
       const entry = writeSessionJournal(hostedSession, "end", () => journal.endTurn(runId, reason));

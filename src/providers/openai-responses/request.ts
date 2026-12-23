@@ -54,7 +54,7 @@ export function buildOpenAIResponsesRequest(
     ...(tools.length > 0
       ? {
           tools,
-          tool_choice: "auto",
+          tool_choice: context.toolChoice ?? "auto",
           ...(context.parallelToolCalls === undefined
             ? {}
             : { parallel_tool_calls: context.parallelToolCalls }),

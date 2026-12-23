@@ -122,7 +122,7 @@ Clean 模式中 `/skills`、`/mcp`、`/memory`、`/agents`、`/fork` 和 `/resum
 
 ## 临时旁路提问
 
-`/btw <question>` 使用主 Agent 最新的稳定上下文、模型、system 指令、图片输入策略和上下文／输出上限发起一次临时查询。它使用裸 Agent，没有工具、hosted web search、inbox 投递、journal、session 绑定或产品提交回调。追加的 system 指令要求直接回答，把此前工具调用和 runtime state 视为参考上下文，并禁止继续主任务或模拟工具执行，包括输出 DSML 工具调用标记。它复用主 Agent 已有的 checkpoint 或摘要，不生成新摘要，也不会改变主消息或 checkpoint、写入 session transcript，或 steer 当前 run。Clean 模式支持相同交互。
+`/btw <question>` 通过共用的同前缀纯文本回合（`runPrefixedTextTurn`）发起一次临时查询，在设置 `toolChoice: "none"`（保持工具与托管搜索声明不变以保缓存，同时禁止调用函数工具与托管搜索）的前提下精确复用主 Agent 最新的稳定前缀（`model`、`system`、`tools`、`webSearch`、`imageInput`、`parallelToolCalls`、经 checkpoint 投影的消息及上下文／输出上限），从而直接命中当前对话的 provider prompt cache。旁路指令（要求基于已有上下文直接作答，禁止继续主任务或调用／模拟工具，包括输出 DSML 工具调用标记）与用户问题合并在末尾追加的 user 消息中，不修改 `system` 或清空 `tools`；查看器中仅展示用户问题与助手回复。该查询不执行任何工具——若某 provider 仍误发 `toolUse`，则在同前缀后追加错误工具结果重试一次，重试耗尽时显示失败而非 `Done`（`length` 则标记为 `Truncated`）——也没有 inbox 投递、journal、session 绑定或产品提交回调。它复用主 Agent 已有的 checkpoint 或摘要，不生成新摘要，也不会改变主消息或 checkpoint、写入 session transcript，或 steer 当前 run。Clean 模式支持相同交互。
 
 BTW 用流式 `ContentViewer` 替换编辑器，上方主 transcript 继续更新。Up/Down 滚动，Left/Right 与 PageUp/PageDown 翻页，Home/End 跳转。输出默认跟随底部；Up、Left、PageUp 或 Home 暂停跟随，End 恢复。Esc 隐藏查看器但不取消请求，`/btw` 重开同一查看器并保留滚动状态。同一时间只能运行一个 BTW 请求；运行中拒绝新问题，结束后新问题替换原 slot。请求错误留在 BTW 查看器内。切换 session 会清空 slot 并取消请求；关闭应用时也会等待取消完成。
 

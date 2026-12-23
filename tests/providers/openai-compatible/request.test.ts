@@ -100,6 +100,30 @@ describe("buildOpenAICompatibleRequest", () => {
     expect(request.max_tokens).toBe(4_096);
   });
 
+  test("forwards toolChoice 'none' while keeping serialized tool definitions intact", () => {
+    const baseContext = {
+      system: "system",
+      messages: [{ ...messageIdentityForTest("user"), role: "user" as const, content: "question" }],
+      tools: [
+        {
+          name: "read",
+          description: "Read a file",
+          parameters: { type: "object", properties: { path: { type: "string" } } },
+        },
+      ],
+    };
+
+    const autoRequest = buildOpenAICompatibleRequest(baseContext, createConfig());
+    const disabledRequest = buildOpenAICompatibleRequest(
+      { ...baseContext, toolChoice: "none" },
+      createConfig(),
+    );
+
+    expect(autoRequest.tool_choice).toBe("auto");
+    expect(disabledRequest.tool_choice).toBe("none");
+    expect(disabledRequest.tools).toEqual(autoRequest.tools);
+  });
+
   test("replays configured assistant fields only to their source endpoint and model", () => {
     const baseConfig = createConfig();
     const config = {

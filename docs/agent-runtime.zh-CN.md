@@ -52,11 +52,11 @@ Provider 失败导致 run 结束时，进程内 `agent_end` 事件携带 `errorM
 
 ## Prompt assembly 与 runtime context
 
-`PromptAssembly` 分离稳定 system prefix、动态 context 和按 capability 持有的工具。构造后它保持不可变，但会在每次 model step 前解析所有 context 与 tool renderer。Agent 根据 `codemode` 确定模型可见的工具：`off` 保留普通工具，`mixed` 增加 `run_code`，`only` 只公开 `run_code`。解析出的工具仍可在脚本内部调用；普通执行只查找模型可见的工具。两份列表在同一个 step 边界刷新，因此只有后续 model step 才能观察到 capability 变化。上下文估算只计入模型可见的名称、描述和输入 schema，包括 `run_code` 描述中的类型说明，不再单独计算返回 schema metadata。
+`PromptAssembly` 分离稳定 system prefix、动态 context 和按 capability 持有的工具。普通回合中 system section 保持静态，同时支持通过 `resolve()` 回调在上下文压缩等显式刷新边界由 `PromptAssembly.resolveSystem()` 重算。每次 model step 前，assembly 解析所有 context 与 tool renderer。Agent 根据 `codemode` 确定模型可见的工具：`off` 保留普通工具，`mixed` 增加 `run_code`，`only` 只公开 `run_code`。解析出的工具仍可在脚本内部调用；普通执行只查找模型可见的工具。两份列表在同一个 step 边界刷新，因此只有后续 model step 才能观察到 capability 变化。上下文估算只计入模型可见的名称、描述和输入 schema，包括 `run_code` 描述中的类型说明，不再单独计算返回 schema metadata。
 
 每个 runtime-context renderer 必须返回带稳定 source、明确且非空的 `active` 或 `inactive` 状态。初始就是 inactive 的 source 不产生消息；激活后，每次变化都会成为内部 user message，并与普通 run 输入一样遵循“先写入、后调用模型”；未变化状态不会重复。
 
-Runtime-context 消息是权威状态，不是对话。稳定 system 指令只让每个 source 的最后一次转换生效。未压缩的 model projection 保留全部转换，因此无需重写更早的 provider-message prefix。Kana 当前为 environment、todo、Goal 与后台 Job 使用独立 source；Agent 协议不依赖这些产品 renderer。
+Runtime-context 消息是权威状态，不是对话。稳定 system 指令只让每个 source 的最后一次转换生效。未压缩的 model projection 保留全部转换，因此无需重写更早的 provider-message prefix。Kana 为 environment、Skills、MCP server 目录、subagent profile、后台 Job、subagent 运行状态、todo、用户任务与 Goal 授权使用独立 source；Agent 协议不依赖这些产品 renderer。
 
 `AgentConfig.promptAssembly` 不能与旧的 `system` 和 `tools` 输入组合。尚未采用动态 source 的嵌入方会把旧形式转换成单个不可变 assembly。
 
@@ -100,7 +100,7 @@ Agent 不会自行从 `next-turn` 启动新 run。Kana 的[对话运行时](conv
 
 `Agent.state` 以只读视图暴露模型、已装配 system prompt 与工具、历史、inbox、当前运行状态、流式 assistant message、pending tool-call ID、context checkpoint 和最终错误。`agent.settings` 暴露解析后的运行设置，即模型能力与配置上限、默认值的组合，loop 和工具运行时直接使用这份设置。`estimateContextTokens()` 按需遍历历史进行估算，因此状态显示优先使用 `turn_end` 携带的估算值。`waitForIdle()` 覆盖 journal closure 与注入的后处理，不只等待 provider 和工具执行。
 
-`Agent.getStableContext()` 返回只读的消息、与消息配套的 context checkpoint、已装配 system prompt，以及当前模型、图片输入策略和上下文／输出上限。快照在初始 run 输入接受后、每次完整 `turn_end` 发布前，以及已消费的 `turn_input` 发布前推进。流式输出与单项工具提交不会推进快照；失败或截断响应中未执行的工具调用不能构成完整边界。Loop 独立于 journal-backed history 更新提供完整上下文。构造、reset 和成功的空闲手动压缩会初始化或刷新快照。
+`Agent.getStableContext()` 返回只读的消息、与消息配套的 context checkpoint、已装配 system prompt 与工具，以及当前模型、web search、图片输入、并行工具调用和上下文／输出上限。快照在初始 run 输入接受后、每次完整 `turn_end` 发布前，以及已消费的 `turn_input` 发布前推进。流式输出与单项工具提交不会推进快照；失败或截断响应中未执行的工具调用不能构成完整边界。Loop 独立于 journal-backed history 更新提供完整上下文。构造、reset 和成功的空闲手动压缩会初始化或刷新快照。
 
 ## 上下文预算与压缩
 
@@ -124,13 +124,13 @@ maxSummaryTokens = min(Agent 输出上限, promptBudget × 10%, targetTokens × 
 
 Runtime-context 消息永不进入摘要策略输入。在 checkpoint 边界，每个 source 的最后状态只有仍 active 时才紧接摘要重新投影；边界后的全部转换保持原顺序。Tool-result policy context 仍是普通的可摘要对话上下文，除非其 provenance 合同另有定义。
 
-注入的 `CompactPolicy` 生成实际摘要。Kana 用主 Agent 当前 Model 执行一次无工具 `generate()`，而不是启动另一个 Agent loop。生成请求使用 Agent 模型的输出上限，让推理模型拥有与普通 Agent 请求相同的 completion 容量，可见摘要仍受 context target 约束。输入包含上一份累计摘要与本次新覆盖消息；assistant thinking、assistant usage 和结构化 host result 被省略，模型可见的工具内容、错误与符合条件的视觉观察保留。响应必须以 `stop` 完成并进入摘要预算，否则继续使用此前 checkpoint。
+注入的 `CompactPolicy` 生成实际摘要。Kana 默认模型策略会优先通过共用的同前缀纯文本回合（`runPrefixedTextTurn`）复用主 Agent 精确的已投影前缀（`system`、`tools`、`webSearch`、`imageInput`、`parallelToolCalls` 以及包含 runtime-context 消息在内的被覆盖消息），通过 `toolChoice: "none"` 在保留工具与托管搜索声明以维持前缀缓存的同时禁止调用工具，并仅在末尾追加摘要指令 user 消息。该回合不执行任何工具；若某 provider 仍误发 `toolUse`，则在同前缀后追加错误工具结果重试一次，同时保持前缀缓存命中。当该前缀加上压缩指令后剩余空间不足以容纳摘要预算，或前缀请求触发 `ContextWindowExceededError`、`length` 或重试后仍返回 `toolUse` 时，回退到独立的无工具 `generate()` JSON 请求（输入上一份累计摘要与本次新覆盖的非 runtime 消息，省略 assistant thinking、assistant usage 和结构化 host result，保留模型可见工具内容、错误与符合条件的视觉观察）。两条路径都使用剩余输出上限，让推理模型保持 completion 容量；可见摘要必须以 `stop` 结束并进入摘要预算，否则继续使用此前 checkpoint。
 
 图片观察遵循当前有效的模型与 Agent 图片策略。支持图片的请求会收到结构化图片和元数据，让摘要把视觉事实保留为文本；图片输入不受支持或被关闭时只接收 omission metadata，不带 base64，但压缩仍可完成。
 
 Prompt 估算区分可重放 context 与 response 计费输入。不包含 provider-hosted tool 的响应可成为精确 `input_tokens` 锚点，后续持久消息只增加本地估算。Hosted-tool 响应不会替换锚点，因为临时 provider 内容可能计费却不在可重放历史中。恢复后的 Agent 会从当前 checkpoint 之后最新的已持久化干净 assistant 响应重建锚点；没有有效锚点时，对完整 projection 做本地估算，文本使用保守 UTF-8 估算，并加入协议/schema 开销和图片 patch 数量。
 
-明确的 provider context-window 拒绝只可在任何 assistant 输出开始前触发一次强制压缩与重试；部分输出、第二次拒绝或没有安全切分点都会终止。手动 `/compact` 强制使用同一策略，不添加合成输入。两种情况下都只有注入的 commit hook 成功后才 adopt checkpoint。Checkpoint 记录与恢复规则归[会话与记忆](sessions-and-memory.zh-CN.md)所有。
+明确的 provider context-window 拒绝只可在任何 assistant 输出开始前触发一次强制压缩与重试；部分输出、第二次拒绝或没有安全切分点都会终止。手动 `/compact` 强制使用同一策略，不添加合成输入。两种情况下都只有注入的 commit hook 成功后才 adopt checkpoint。压缩提交后、紧接着的压缩后首次模型请求发出前，Agent 会立即重新调用 `PromptAssembly.resolveSystem()` 同步刷新 `system`（例如更新后的长期记忆），使压缩请求命中旧前缀缓存、而压缩后的首轮与后续轮次共享同一份新前缀。Checkpoint 记录与恢复规则归[会话与记忆](sessions-and-memory.zh-CN.md)所有。
 
 ## 提交边界
 

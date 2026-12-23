@@ -34,7 +34,7 @@ import {
 import type { KanaGoalSnapshot, KanaGoalUpdate } from "./goal-controller";
 import type { KanaMemoryEntry } from "./memory";
 import { createKanaAgentModelRuntime, resolveKanaModelMetadata } from "./model";
-import { buildKanaPromptAssembly } from "./prompt";
+import { buildKanaPromptAssembly, formatMcpCatalogRuntimeContext } from "./prompt";
 import type { KanaSkill } from "./skills/types";
 import type {
   KanaSubagentClient,
@@ -75,8 +75,10 @@ export type KanaAgentOptions = Pick<
   resolveMcp?: () => McpToolRegistry | undefined;
   env?: NodeJS.ProcessEnv;
   memoryEnabled?: boolean;
+  resolveMemoryPrompt?: () => string | undefined;
   wakeScheduler?: WakeScheduler;
   sessionId?: string;
+  cacheAffinityId?: string;
   contextCheckpoint?: ContextCheckpoint;
   artifactStore?: KanaSessionArtifactStore;
   backgroundJobs?: BackgroundJobClient;
@@ -91,6 +93,7 @@ export type KanaAgentOptions = Pick<
   subagentProfiles?: readonly KanaSubagentProfile[];
   runSubagent?: (context: KanaSubagentRunContext) => Promise<KanaSubagentRunResult>;
   skills?: readonly KanaSkill[];
+  resolveSkills?: () => readonly KanaSkill[];
   customProviderSnapshot?: KanaCustomProviderSnapshot;
   instructionSections?: readonly PromptSystemSection[];
 };
@@ -108,11 +111,13 @@ export function createKanaAgent(
   const backgroundJobs = options.backgroundJobs;
   const subagentProfile = options.subagentProfile;
   const subagents = options.subagents;
-  const skills = subagentProfile ? [] : (options.skills ?? []);
+  const resolveSkills = subagentProfile
+    ? undefined
+    : (options.resolveSkills ?? (options.skills ? () => options.skills! : undefined));
   const runtime = createKanaAgentModelRuntime(config, dependencies.providers, {
     env: options.env,
     logger: options.logger,
-    sessionId: options.sessionId,
+    sessionId: options.cacheAffinityId ?? options.sessionId,
     customProviderSnapshot: options.customProviderSnapshot,
   });
   const { model } = runtime;
@@ -124,10 +129,9 @@ export function createKanaAgent(
         enabledTools.has(tool.name) &&
         (subagentProfile === undefined || subagentProfile.tools.includes(tool.name)),
     );
-  const resolveMcpTools = (): Tool[] => {
-    const registry = options.resolveMcp?.();
-    return registry?.catalog.length ? selectEnabledTools(createMcpTools(registry)) : [];
-  };
+  const mcpTools: Tool[] = options.resolveMcp
+    ? selectEnabledTools(createMcpTools(options.resolveMcp))
+    : [];
   const workspaceTools: Tool[] = selectEnabledTools([
     createListTool({
       root: cwd,
@@ -178,36 +182,38 @@ export function createKanaAgent(
       ]),
     });
   }
-  if (!subagentProfile && subagents && subagentProfiles.length > 0 && options.runSubagent) {
-    const resolveSubagentImageInput = (profile: KanaSubagentProfile): boolean => {
-      if (!profile.model) return runtime.imageInput;
-      const cached = subagentImageInput.get(profile.digest);
-      if (cached !== undefined) return cached;
-      const metadata = resolveKanaModelMetadata(profile.model.provider, profile.model.name, {
-        env: options.env,
-        customProviderSnapshot: options.customProviderSnapshot,
-      });
-      const supported = config.imageInput && metadata?.supportsImageInput === true;
-      subagentImageInput.set(profile.digest, supported);
-      return supported;
-    };
-    const availableTools = (profile: KanaSubagentProfile): string[] => [
-      ...KANA_WORKSPACE_TOOL_NAMES.filter(
-        (name) =>
-          enabledTools.has(name) &&
-          profile.tools.includes(name) &&
-          (name !== "view_image" || resolveSubagentImageInput(profile)),
-      ),
-      ...resolveMcpTools()
-        .filter((tool) => profile.tools.includes(tool.name))
-        .map((tool) => tool.name),
-    ];
-    const createSubagentTools = (): Tool[] =>
-      selectEnabledTools([
+  const resolveSubagentImageInput = (profile: KanaSubagentProfile): boolean => {
+    if (!profile.model) return runtime.imageInput;
+    const cached = subagentImageInput.get(profile.digest);
+    if (cached !== undefined) return cached;
+    const metadata = resolveKanaModelMetadata(profile.model.provider, profile.model.name, {
+      env: options.env,
+      customProviderSnapshot: options.customProviderSnapshot,
+    });
+    const supported = config.imageInput && metadata?.supportsImageInput === true;
+    subagentImageInput.set(profile.digest, supported);
+    return supported;
+  };
+  const availableSubagentTools = (profile: KanaSubagentProfile): string[] => [
+    ...KANA_WORKSPACE_TOOL_NAMES.filter(
+      (name) =>
+        enabledTools.has(name) &&
+        profile.tools.includes(name) &&
+        (name !== "view_image" || resolveSubagentImageInput(profile)),
+    ),
+    ...(options.resolveMcp?.()?.catalog.length
+      ? mcpTools.filter((tool) => profile.tools.includes(tool.name)).map((tool) => tool.name)
+      : []),
+  ];
+  const hasSubagents =
+    !subagentProfile && subagents !== undefined && options.runSubagent !== undefined;
+  if (hasSubagents) {
+    toolSections.push({
+      name: "subagents",
+      tools: selectEnabledTools([
         createSpawnSubagentTool({
           subagents,
           profiles: subagentProfiles,
-          availableTools,
           run: options.runSubagent as (
             context: KanaSubagentRunContext,
           ) => Promise<KanaSubagentRunResult>,
@@ -215,11 +221,7 @@ export function createKanaAgent(
         createWaitSubagentTool(subagents),
         createContinueSubagentTool(subagents),
         createCancelSubagentTool(subagents),
-      ]);
-    toolSections.push({
-      name: "subagents",
-      tools: createSubagentTools(),
-      resolve: createSubagentTools,
+      ]),
     });
   }
   if (!subagentProfile) {
@@ -236,18 +238,13 @@ export function createKanaAgent(
   const resolveGoal = options.resolveGoal;
   const updateGoal = options.updateGoal;
   if (!subagentProfile && resolveGoal && updateGoal) {
-    const resolveGoalTools = (): Tool[] =>
-      resolveGoal()?.status !== "active"
-        ? []
-        : [
-            createUpdateGoalTool({
-              update: updateGoal,
-            }),
-          ];
     toolSections.push({
       name: "goal",
-      tools: resolveGoalTools(),
-      resolve: resolveGoalTools,
+      tools: [
+        createUpdateGoalTool({
+          update: updateGoal,
+        }),
+      ],
     });
   }
   if (!subagentProfile && options.memoryEnabled) {
@@ -281,13 +278,16 @@ export function createKanaAgent(
       ]),
     });
   }
-  if (options.resolveMcp) {
+  if (mcpTools.length > 0) {
     toolSections.push({
       name: "mcp",
-      tools: resolveMcpTools(),
-      resolve: resolveMcpTools,
+      tools: mcpTools,
     });
   }
+  const resolveMcpCatalog =
+    mcpTools.length > 0 && options.resolveMcp
+      ? () => options.resolveMcp?.()?.catalog ?? []
+      : undefined;
   const promptAssembly = subagentProfile
     ? createPromptAssembly({
         system: [
@@ -296,13 +296,24 @@ export function createKanaAgent(
             content: subagentProfile.instructions,
           },
         ],
+        ...(resolveMcpCatalog
+          ? {
+              context: [
+                {
+                  name: "mcp",
+                  render: () => formatMcpCatalogRuntimeContext(resolveMcpCatalog()),
+                },
+              ],
+            }
+          : {}),
         tools: toolSections,
       })
     : buildKanaPromptAssembly({
         cwd,
         env: options.env,
         memoryEnabled: options.memoryEnabled ?? false,
-        skills,
+        resolveMemoryPrompt: options.resolveMemoryPrompt,
+        resolveSkills,
         instructionSections: options.instructionSections,
         resolveBackgroundJobState: backgroundJobs ? () => backgroundJobs.context() : undefined,
         toolSections,
@@ -311,7 +322,16 @@ export function createKanaAgent(
           ? () => options.userTasks?.context() ?? []
           : undefined,
         resolveGoalState: resolveGoal,
-        resolveSubagentState: subagents ? () => subagents.context() : undefined,
+        resolveSubagentState: hasSubagents ? () => subagents.context() : undefined,
+        resolveSubagentProfiles: hasSubagents
+          ? () =>
+              subagentProfiles.map((profile) => ({
+                name: profile.name,
+                description: profile.description,
+                availableTools: availableSubagentTools(profile),
+              }))
+          : undefined,
+        resolveMcpCatalog,
       });
 
   return new Agent({

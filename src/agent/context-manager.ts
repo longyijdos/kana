@@ -10,6 +10,7 @@ import {
 } from "@/core";
 import { createNoopLogger, type Logger } from "@/logging";
 import { sliceUtf8Prefix, sliceUtf8Suffix } from "@/utils";
+import type { PrefixedTextTurnPrefix } from "./prefixed-text-turn";
 import { isRuntimeContextMessage, resolveRuntimeContextMessages } from "./prompt-assembly";
 import {
   estimateContextTokens,
@@ -52,6 +53,12 @@ export type ContextCheckpoint = {
 export type CompactPolicyInput = {
   previousSummary?: string;
   messages: readonly Message[];
+  // Exact projected model request prefix covering the messages to compact,
+  // enabling cache-preserving summarization before falling back to JSON.
+  prefix?: PrefixedTextTurnPrefix;
+  // Remaining token capacity after the projected prefix before hitting the
+  // prompt budget, shared by the appended compaction instruction and summary.
+  prefixRemainingBudget?: number;
   maxSummaryTokens: number;
   maxOutputTokens: number;
   signal?: AbortSignal;
@@ -218,6 +225,16 @@ export class ContextManager {
       estimatedTokens = estimateContextTokens(prepared);
     }
 
+    return {
+      ...this.finalizeContext(prepared, estimatedTokens),
+      compaction,
+    };
+  }
+
+  finalizeContext(
+    prepared: ModelContext,
+    estimatedTokens = estimateContextTokens(prepared),
+  ): PreparedContext {
     if (estimatedTokens >= this.promptBudget) {
       throw new Error(
         `Prepared model context is estimated at ${estimatedTokens} tokens, leaving no output capacity within the ${this.promptBudget}-token prompt budget.`,
@@ -239,7 +256,6 @@ export class ContextManager {
     return {
       context: { ...prepared, maxOutputTokens },
       estimatedTokens,
-      compaction,
     };
   }
 
@@ -340,6 +356,20 @@ export class ContextManager {
 
     const previousCheckpoint = this.checkpointData;
     const previousMeasurement = this.usageMeasurement;
+    const prefixSource: ModelContext = {
+      ...context,
+      messages: context.messages.slice(0, coveredMessageCount),
+    };
+    const { signal: _prefixSignal, ...rawPrefix } = this.createModelContext(prefixSource);
+    const prefixRemainingBudget =
+      this.promptBudget - this.estimateNextPrompt(prefixSource, rawPrefix);
+    const prefix: PrefixedTextTurnPrefix | undefined =
+      prefixRemainingBudget >= this.maxSummaryTokens
+        ? {
+            ...rawPrefix,
+            maxOutputTokens: Math.min(this.maxOutputTokens, prefixRemainingBudget),
+          }
+        : undefined;
     try {
       const result = await this.compactPolicy({
         previousSummary: this.checkpointData?.summary,
@@ -348,6 +378,7 @@ export class ContextManager {
         messages: compactedMessages
           .filter((message) => !isRuntimeContextMessage(message))
           .map(messageForCompaction),
+        ...(prefix ? { prefix, prefixRemainingBudget } : {}),
         maxSummaryTokens: this.maxSummaryTokens,
         maxOutputTokens: this.maxOutputTokens,
         signal: options.signal,
@@ -443,10 +474,8 @@ export class ContextManager {
     }
 
     return {
-      system: context.system,
+      ...context,
       messages,
-      tools: context.tools,
-      signal: context.signal,
     };
   }
 

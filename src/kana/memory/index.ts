@@ -15,4 +15,5 @@ export {
 } from "./consolidation-scheduler";
 export { createMemoryConsolidationTransaction } from "./consolidation-tools";
 export { acquireKanaMemoryLock, KanaMemoryLockLostError } from "./lock";
+export { formatKanaMemoryForPrompt } from "./prompt";
 export * from "./storage";

@@ -108,7 +108,7 @@ Header 值以明文保存在 TOML 中，因此 Bearer 凭据仍应通过 `api_ke
 
 Chat Completions 模型使用[供应商](providers.zh-CN.md)中记录的共享 OpenAI-compatible 路径，包括流式文本、reasoning delta、已配置的 assistant replay 字段、本地工具调用、用量、图片观察、取消、无活动超时、重试和安全诊断。该协议不支持托管网页搜索。
 
-Responses 模型使用相同的传输、鉴权和诊断，并接入共享的语义 Responses processor，因此 reasoning、文本、函数调用和托管 `web_search_call` item 会以普通 Kana 内容流式呈现。请求设置 `store: false`，函数工具以 `strict: false` 发送。存在 Kana 会话 ID 时，Responses 请求还会附带 `session_id` 和 `x-session-id` 请求头，并默认将 `prompt_cache_key` 设为该会话 ID 以保持网关路由与缓存粘性；显式配置的 `[headers]` 或 `[models.params]` 可覆盖这些默认值。已完成的 output item 仅回放给同一 Custom endpoint 和模型，除 Responses schema 要求保留 `id` 的 `web_search_call` 外其余 item 去掉 server item ID；其余历史退化为可见文本和本地函数调用。HTTP 失败、输出开始前的无活动超时与输出开始前已识别的暂时性 Responses SSE 错误共享 `max_retries` 重试预算。配置推理控制时，Kana 还会请求 `reasoning.encrypted_content`，使 reasoning 可以无状态回放，因此推理模型应配置推理控制。只有模型设置了 `supports_hosted_web_search` 且 Agent 的 `web_search` 策略允许时，Kana 才会添加 `web_search`。
+Responses 模型使用相同的传输、鉴权和诊断，并接入共享的语义 Responses processor，因此 reasoning、文本、函数调用和托管 `web_search_call` item 会以普通 Kana 内容流式呈现。请求设置 `store: false`，函数工具以 `strict: false` 发送。存在 Kana 会话亲和键时（会话 ID、分叉会话继承的根 `cacheAffinityId`，或 subagent 与记忆整理的独立粘性 ID），Responses 请求还会附带 `session_id` 和 `x-session-id` 请求头，并默认将 `prompt_cache_key` 设为该键以保持网关路由与缓存粘性；显式配置的 `[headers]` 或 `[models.params]` 可覆盖这些默认值。已完成的 output item 仅回放给同一 Custom endpoint 和模型，除 Responses schema 要求保留 `id` 的 `web_search_call` 外其余 item 去掉 server item ID；其余历史退化为可见文本和本地函数调用。HTTP 失败、输出开始前的无活动超时与输出开始前已识别的暂时性 Responses SSE 错误共享 `max_retries` 重试预算。配置推理控制时，Kana 还会请求 `reasoning.encrypted_content`，使 reasoning 可以无状态回放，因此推理模型应配置推理控制。只有模型设置了 `supports_hosted_web_search` 且 Agent 的 `web_search` 策略允许时，Kana 才会添加 `web_search`。
 
 两个适配器都拒绝 redirect，避免把 Bearer 凭据转发到另一个 origin。
 

@@ -1,41 +1,17 @@
-import { randomUUID } from "node:crypto";
-import type { Dirent } from "node:fs";
-import {
-  chmodSync,
-  constants,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { ContextCheckpoint } from "@/agent";
-import type { Message, ToolResultArtifact } from "@/core";
+import type { Message } from "@/core";
 import { errorCode } from "@/utils";
 import { encodeKanaWorkspacePath, getKanaConfigPaths } from "../path";
-import {
-  getKanaSessionArtifactDirectory,
-  getKanaSubagentArtifactParentDirectory,
-  getKanaWorkspaceArtifactDirectory,
-} from "./store";
+import { getKanaWorkspaceArtifactBlobDirectory } from "./store";
 
-// A fork copies artifacts before its snapshot is journaled. The grace period
-// prevents another Kana process from mistaking that short protocol gap for a
-// crash orphan while still giving abandoned files a deterministic cleanup path.
+// A blob can be written before its tool result or fork snapshot is journaled.
+// Startup GC waits out this grace window so concurrent Kana processes never
+// mistake in-flight writes for crash orphans.
 const ORPHAN_CLEANUP_GRACE_MS = 24 * 60 * 60 * 1_000;
 
-export type ForkKanaSessionArtifactsResult = {
-  messages: readonly Message[];
-  contextCheckpoint?: ContextCheckpoint;
-  copiedArtifactCount: number;
-};
-
 export type KanaArtifactCleanupResult = {
-  removedDirectoryCount: number;
   removedFileCount: number;
   failures: unknown[];
 };
@@ -48,12 +24,11 @@ export type KanaArtifactAuditResult = {
 
 export function auditKanaSessionArtifacts(options: {
   messages: readonly Message[];
-  sessionId: string;
   cwd: string;
   env?: NodeJS.ProcessEnv;
 }): KanaArtifactAuditResult {
-  const directory = path.resolve(
-    getKanaSessionArtifactDirectory(options.sessionId, options.cwd, options.env),
+  const blobDirectory = path.resolve(
+    getKanaWorkspaceArtifactBlobDirectory(options.cwd, options.env),
   );
   const result: KanaArtifactAuditResult = {
     artifactCount: options.messages.filter(
@@ -67,9 +42,7 @@ export function auditKanaSessionArtifacts(options: {
   }
 
   try {
-    assertManagedDirectory(path.dirname(path.dirname(directory)), "artifact root");
-    assertManagedDirectory(path.dirname(directory), "workspace artifact path");
-    assertManagedDirectory(directory, "session artifact path");
+    assertManagedBlobHierarchy(blobDirectory);
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
       result.missingCount = result.artifactCount;
@@ -87,7 +60,7 @@ export function auditKanaSessionArtifacts(options: {
     const artifactPath = path.resolve(artifact.locator);
     if (
       artifact.kind !== "text" ||
-      path.dirname(artifactPath) !== directory ||
+      path.dirname(artifactPath) !== blobDirectory ||
       !message.content.includes(artifact.locator)
     ) {
       result.invalidCount += 1;
@@ -109,158 +82,187 @@ export function auditKanaSessionArtifacts(options: {
   return result;
 }
 
-export function forkKanaSessionArtifacts(options: {
-  messages: readonly Message[];
-  contextCheckpoint?: ContextCheckpoint;
-  sourceSessionId: string;
-  targetSessionId: string;
+export function collectKanaSessionArtifactReferences(options: {
+  sessionId: string;
   cwd: string;
   env?: NodeJS.ProcessEnv;
-}): ForkKanaSessionArtifactsResult {
-  const { messages, contextCheckpoint } = options;
-  const artifacts = collectArtifactReferences(messages);
-  if (artifacts.size === 0) {
-    return { messages, contextCheckpoint, copiedArtifactCount: 0 };
+}): { candidates: string[]; failures: unknown[] } {
+  const blobDirectory = path.resolve(
+    getKanaWorkspaceArtifactBlobDirectory(options.cwd, options.env),
+  );
+  if (!existsSync(blobDirectory)) {
+    return { candidates: [], failures: [] };
   }
 
-  const sourceDirectory = path.resolve(
-    getKanaSessionArtifactDirectory(options.sourceSessionId, options.cwd, options.env),
-  );
-  const targetDirectory = path.resolve(
-    getKanaSessionArtifactDirectory(options.targetSessionId, options.cwd, options.env),
-  );
-  const locatorMap = new Map<string, string>();
-  let createdTargetDirectory = false;
-
+  const failures: unknown[] = [];
+  let blobPaths: string[];
+  let sessionJournals: string[];
   try {
-    ensurePrivateDirectorySync(path.dirname(path.dirname(sourceDirectory)));
-    ensurePrivateDirectorySync(path.dirname(sourceDirectory));
-    ensurePrivateDirectorySync(path.dirname(targetDirectory));
-    validateSourceArtifacts(artifacts, sourceDirectory);
-    if (existsSync(targetDirectory)) {
-      throw new Error("Target session artifact directory already exists.");
+    assertManagedBlobHierarchy(blobDirectory);
+    blobPaths = listRegularFiles(blobDirectory);
+    if (blobPaths.length === 0) {
+      return { candidates: [], failures: [] };
     }
-    mkdirSync(targetDirectory, { mode: 0o700 });
-    createdTargetDirectory = true;
-
-    for (const artifact of artifacts.values()) {
-      const targetPath = path.join(targetDirectory, `${randomUUID()}-tool-result.txt`);
-      copyFileSync(artifact.locator, targetPath, constants.COPYFILE_EXCL);
-      chmodSync(targetPath, 0o600);
-      locatorMap.set(artifact.locator, targetPath);
-    }
-
-    return {
-      ...rewriteArtifactLocators(messages, contextCheckpoint, locatorMap),
-      copiedArtifactCount: artifacts.size,
-    };
+    const sessionDirectory = getWorkspaceSessionDirectory(options.cwd, options.env);
+    sessionJournals = findSessionAndSubagentJournals(sessionDirectory, options.sessionId);
   } catch (error) {
-    if (createdTargetDirectory) {
-      try {
-        rmSync(targetDirectory, { recursive: true, force: true });
-      } catch {
-        // Preserve the copy or rewrite failure that made the fork unusable. A
-        // later orphan-cleanup pass owns any rollback residue.
-      }
-    }
-    throw error;
+    return { candidates: [], failures: [error] };
   }
+
+  const remaining = new Map(blobPaths.map((filePath) => [filePath, JSON.stringify(filePath)]));
+  const candidates: string[] = [];
+  for (const journalPath of sessionJournals) {
+    if (remaining.size === 0) break;
+    try {
+      const journal = readFileSync(journalPath, "utf8");
+      for (const [blobPath, encoded] of remaining) {
+        if (journal.includes(encoded)) {
+          candidates.push(blobPath);
+          remaining.delete(blobPath);
+        }
+      }
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  return { candidates, failures };
 }
 
-export function deleteKanaSessionArtifacts(options: {
-  sessionId: string;
+export function deleteUnreferencedKanaArtifacts(options: {
+  candidates: readonly string[];
+  retainedLocators?: ReadonlySet<string>;
   cwd: string;
   env?: NodeJS.ProcessEnv;
 }): KanaArtifactCleanupResult {
   const result: KanaArtifactCleanupResult = {
-    removedDirectoryCount: 0,
     removedFileCount: 0,
     failures: [],
   };
+  if (options.candidates.length === 0) {
+    return result;
+  }
+
+  const blobDirectory = path.resolve(
+    getKanaWorkspaceArtifactBlobDirectory(options.cwd, options.env),
+  );
+  if (!existsSync(blobDirectory)) {
+    return result;
+  }
+
+  const eligible = new Map<string, string>();
   try {
-    const directory = getKanaSessionArtifactDirectory(options.sessionId, options.cwd, options.env);
-    const subagentDirectory = getKanaSubagentArtifactParentDirectory(
-      options.sessionId,
-      options.cwd,
-      options.env,
-    );
-    if (!existsSync(directory) && !existsSync(subagentDirectory)) {
-      return result;
-    }
-    assertManagedDirectory(path.dirname(path.dirname(directory)), "artifact root");
-    assertManagedDirectory(path.dirname(directory), "workspace artifact path");
-    for (const target of [directory, subagentDirectory]) {
-      try {
-        if (target === subagentDirectory && existsSync(target)) {
-          assertManagedDirectory(path.dirname(target), "subagent artifact root");
-        }
-        const removed = removeArtifactDirectory(target);
-        result.removedDirectoryCount += removed.removedDirectoryCount;
-        result.failures.push(...removed.failures);
-      } catch (error) {
-        result.failures.push(error);
-      }
+    assertManagedBlobHierarchy(blobDirectory);
+    for (const candidate of options.candidates) {
+      const resolved = path.resolve(candidate);
+      if (path.dirname(resolved) !== blobDirectory) continue;
+      if (options.retainedLocators?.has(resolved)) continue;
+      if (!existsSync(resolved)) continue;
+      const stats = lstatSync(resolved);
+      if (!stats.isFile() || stats.isSymbolicLink()) continue;
+      eligible.set(resolved, JSON.stringify(resolved));
     }
   } catch (error) {
     result.failures.push(error);
+    return result;
   }
+
+  sweepUnreferencedBlobs(eligible, getWorkspaceSessionDirectory(options.cwd, options.env), result);
   return result;
 }
 
 export function cleanupOrphanedKanaSessionArtifacts(options: {
   cwd: string;
   env?: NodeJS.ProcessEnv;
+  retainedLocators?: ReadonlySet<string>;
 }): KanaArtifactCleanupResult {
-  const artifactDirectory = getKanaWorkspaceArtifactDirectory(options.cwd, options.env);
-  if (!existsSync(artifactDirectory)) {
-    return { removedDirectoryCount: 0, removedFileCount: 0, failures: [] };
+  const blobDirectory = path.resolve(
+    getKanaWorkspaceArtifactBlobDirectory(options.cwd, options.env),
+  );
+  if (!existsSync(blobDirectory)) {
+    return { removedFileCount: 0, failures: [] };
   }
 
-  const sessionDirectory = path.join(
-    getKanaConfigPaths(options.env).sessionsPath,
-    encodeKanaWorkspacePath(options.cwd),
-  );
   const result: KanaArtifactCleanupResult = {
-    removedDirectoryCount: 0,
     removedFileCount: 0,
     failures: [],
   };
-  let sessionFilePaths: string[];
-  let artifactEntries: Dirent[];
+  const cleanupCutoff = Date.now() - ORPHAN_CLEANUP_GRACE_MS;
+  const aged = new Map<string, string>();
 
   try {
-    assertManagedDirectory(path.dirname(artifactDirectory), "Artifact root");
-    assertManagedDirectory(artifactDirectory, "Workspace artifact path");
-    sessionFilePaths = listJournalPaths(sessionDirectory);
-    artifactEntries = readdirSync(artifactDirectory, { withFileTypes: true });
+    assertManagedBlobHierarchy(blobDirectory);
+    for (const filePath of listRegularFiles(blobDirectory)) {
+      if (options.retainedLocators?.has(filePath)) continue;
+      const stats = lstatSync(filePath);
+      if (stats.isSymbolicLink() || stats.mtimeMs > cleanupCutoff) continue;
+      aged.set(filePath, JSON.stringify(filePath));
+    }
   } catch (error) {
-    return {
-      removedDirectoryCount: 0,
-      removedFileCount: 0,
-      failures: [error],
-    };
+    return { removedFileCount: 0, failures: [error] };
   }
 
-  const cleanupCutoff = Date.now() - ORPHAN_CLEANUP_GRACE_MS;
-  for (const entry of artifactEntries) {
-    if (!entry.isDirectory() || entry.name === ".subagents") {
-      continue;
-    }
-    cleanupArtifactDirectory(
-      path.join(artifactDirectory, entry.name),
-      findJournalPath(sessionFilePaths, entry.name),
-      cleanupCutoff,
-      result,
-    );
-  }
-  cleanupSubagentArtifacts(
-    artifactDirectory,
-    sessionDirectory,
-    sessionFilePaths,
-    cleanupCutoff,
-    result,
-  );
+  sweepUnreferencedBlobs(aged, getWorkspaceSessionDirectory(options.cwd, options.env), result);
   return result;
+}
+
+// Mark-and-sweep over all surviving workspace journals. Any mark-phase I/O or
+// safety failure aborts the sweep so live blobs are never deleted conservatively.
+function sweepUnreferencedBlobs(
+  candidates: Map<string, string>,
+  sessionDirectory: string,
+  result: KanaArtifactCleanupResult,
+): void {
+  if (candidates.size === 0) {
+    return;
+  }
+
+  let journals: string[];
+  try {
+    journals = listAllWorkspaceJournals(sessionDirectory);
+    for (const journalPath of journals) {
+      if (candidates.size === 0) break;
+      const journal = readFileSync(journalPath, "utf8");
+      for (const [blobPath, encoded] of candidates) {
+        if (journal.includes(encoded)) {
+          candidates.delete(blobPath);
+        }
+      }
+    }
+  } catch (error) {
+    result.failures.push(error);
+    return;
+  }
+
+  for (const blobPath of candidates.keys()) {
+    try {
+      rmSync(blobPath, { force: true });
+      result.removedFileCount += 1;
+    } catch (error) {
+      result.failures.push(error);
+    }
+  }
+}
+
+function getWorkspaceSessionDirectory(cwd: string, env?: NodeJS.ProcessEnv): string {
+  return path.join(getKanaConfigPaths(env).sessionsPath, encodeKanaWorkspacePath(cwd));
+}
+
+function assertManagedBlobHierarchy(blobDirectory: string): void {
+  assertManagedDirectory(path.dirname(path.dirname(blobDirectory)), "artifact root");
+  assertManagedDirectory(path.dirname(blobDirectory), "workspace artifact path");
+  assertManagedDirectory(blobDirectory, "workspace artifact blob path");
+}
+
+function listRegularFiles(directory: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const filePath = path.join(directory, entry.name);
+    const stats = lstatSync(filePath);
+    if (stats.isFile() && !stats.isSymbolicLink()) {
+      files.push(filePath);
+    }
+  }
+  return files;
 }
 
 function listJournalPaths(directory: string): string[] {
@@ -271,201 +273,43 @@ function listJournalPaths(directory: string): string[] {
     .map((entry) => path.join(directory, entry.name));
 }
 
-function findJournalPath(journals: readonly string[], sessionId: string): string | undefined {
-  return journals.find((filePath) => filePath.endsWith(`_${sessionId}.jsonl`));
+function findSessionAndSubagentJournals(sessionDirectory: string, sessionId: string): string[] {
+  if (!existsSync(sessionDirectory)) return [];
+  const mainJournals = listJournalPaths(sessionDirectory);
+  const matching: string[] = [];
+  const mainMatch = mainJournals.find((filePath) => filePath.endsWith(`_${sessionId}.jsonl`));
+  if (mainMatch) {
+    matching.push(mainMatch);
+  }
+
+  const subagentRoot = path.join(sessionDirectory, ".subagents");
+  if (!existsSync(subagentRoot)) return matching;
+  assertManagedDirectory(subagentRoot, "subagent journal root");
+  const childDir = readdirSync(subagentRoot, { withFileTypes: true }).find(
+    (entry) => entry.isDirectory() && entry.name === sessionId,
+  );
+  if (childDir) {
+    matching.push(...listJournalPaths(path.join(subagentRoot, childDir.name)));
+  }
+  return matching;
 }
 
-function cleanupSubagentArtifacts(
-  artifactDirectory: string,
-  sessionDirectory: string,
-  parentJournals: readonly string[],
-  cleanupCutoff: number,
-  result: KanaArtifactCleanupResult,
-): void {
-  const subagentDirectory = path.join(artifactDirectory, ".subagents");
-  if (!existsSync(subagentDirectory)) return;
-  try {
-    assertManagedDirectory(subagentDirectory, "subagent artifact root");
-    for (const parent of readdirSync(subagentDirectory, { withFileTypes: true })) {
-      if (!parent.isDirectory()) continue;
-      const parentDirectory = path.join(subagentDirectory, parent.name);
-      if (!findJournalPath(parentJournals, parent.name)) {
-        cleanupArtifactDirectory(parentDirectory, undefined, cleanupCutoff, result);
-        continue;
-      }
-      try {
-        const journalRoot = path.join(sessionDirectory, ".subagents");
-        if (existsSync(journalRoot)) assertManagedDirectory(journalRoot, "subagent journal root");
-        const journals = listJournalPaths(path.join(journalRoot, parent.name));
-        for (const child of readdirSync(parentDirectory, { withFileTypes: true })) {
-          if (!child.isDirectory()) continue;
-          cleanupArtifactDirectory(
-            path.join(parentDirectory, child.name),
-            findJournalPath(journals, child.name),
-            cleanupCutoff,
-            result,
-          );
-        }
-      } catch (error) {
-        result.failures.push(error);
-      }
-    }
-  } catch (error) {
-    result.failures.push(error);
+function listAllWorkspaceJournals(sessionDirectory: string): string[] {
+  if (!existsSync(sessionDirectory)) return [];
+  const journals = listJournalPaths(sessionDirectory);
+  const subagentRoot = path.join(sessionDirectory, ".subagents");
+  if (!existsSync(subagentRoot)) return journals;
+  assertManagedDirectory(subagentRoot, "subagent journal root");
+  for (const parent of readdirSync(subagentRoot, { withFileTypes: true })) {
+    if (!parent.isDirectory()) continue;
+    journals.push(...listJournalPaths(path.join(subagentRoot, parent.name)));
   }
+  return journals;
 }
 
-function cleanupArtifactDirectory(
-  directory: string,
-  journalPath: string | undefined,
-  cleanupCutoff: number,
-  result: KanaArtifactCleanupResult,
-): void {
-  if (journalPath) {
-    cleanupUnreferencedArtifactFiles(directory, journalPath, cleanupCutoff, result);
-    return;
-  }
-  try {
-    if (lstatSync(directory).mtimeMs > cleanupCutoff) return;
-    const removed = removeArtifactDirectory(directory);
-    result.removedDirectoryCount += removed.removedDirectoryCount;
-    result.removedFileCount += removed.removedFileCount;
-    result.failures.push(...removed.failures);
-  } catch (error) {
-    result.failures.push(error);
-  }
-}
-
-function collectArtifactReferences(messages: readonly Message[]): Map<string, ToolResultArtifact> {
-  const artifacts = new Map<string, ToolResultArtifact>();
-  for (const message of messages) {
-    if (message.role !== "tool" || !message.artifact) {
-      continue;
-    }
-    if (!message.content.includes(message.artifact.locator)) {
-      throw new Error("Tool result artifact notice does not contain its retained locator.");
-    }
-    artifacts.set(message.artifact.locator, message.artifact);
-  }
-  return artifacts;
-}
-
-function validateSourceArtifacts(
-  artifacts: ReadonlyMap<string, ToolResultArtifact>,
-  sourceDirectory: string,
-): void {
-  assertManagedDirectory(sourceDirectory, "Source session artifact path", "private");
-  chmodSync(sourceDirectory, 0o700);
-
-  for (const artifact of artifacts.values()) {
-    const artifactPath = path.resolve(artifact.locator);
-    if (artifact.kind !== "text" || path.dirname(artifactPath) !== sourceDirectory) {
-      throw new Error("Fork source contains an artifact from another session scope.");
-    }
-    const artifactStats = lstatSync(artifactPath);
-    if (
-      !artifactStats.isFile() ||
-      artifactStats.isSymbolicLink() ||
-      artifactStats.size !== artifact.byteLength
-    ) {
-      throw new Error("Fork source artifact is missing, unsafe, or has changed size.");
-    }
-  }
-}
-
-function rewriteArtifactLocators(
-  messages: readonly Message[],
-  contextCheckpoint: ContextCheckpoint | undefined,
-  locatorMap: ReadonlyMap<string, string>,
-): Pick<ForkKanaSessionArtifactsResult, "messages" | "contextCheckpoint"> {
-  const rewritten = messages.map((message) => {
-    if (message.role !== "tool" || !message.artifact) {
-      return message;
-    }
-    const sourceLocator = message.artifact.locator;
-    const targetLocator = locatorMap.get(sourceLocator);
-    if (!targetLocator) {
-      throw new Error("Forked artifact locator has no copied target.");
-    }
-    return {
-      ...message,
-      content: message.content.replaceAll(sourceLocator, targetLocator),
-      artifact: { ...message.artifact, locator: targetLocator },
-    };
-  });
-  if (!contextCheckpoint) {
-    return { messages: rewritten, contextCheckpoint };
-  }
-  let summary = contextCheckpoint.summary;
-  for (const [sourceLocator, targetLocator] of locatorMap) {
-    summary = summary.replaceAll(sourceLocator, targetLocator);
-  }
-  return { messages: rewritten, contextCheckpoint: { ...contextCheckpoint, summary } };
-}
-
-function ensurePrivateDirectorySync(directory: string): void {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  assertManagedDirectory(directory, `Artifact storage path ${directory}`, "private");
-  chmodSync(directory, 0o700);
-}
-
-function assertManagedDirectory(
-  directory: string,
-  name: string,
-  kind: "managed" | "private" = "managed",
-): void {
+function assertManagedDirectory(directory: string, name: string): void {
   const stats = lstatSync(directory);
   if (!stats.isDirectory() || stats.isSymbolicLink()) {
-    throw new Error(`${name} is not a ${kind} directory.`);
-  }
-}
-
-function removeArtifactDirectory(directory: string): KanaArtifactCleanupResult {
-  if (!existsSync(directory)) {
-    return { removedDirectoryCount: 0, removedFileCount: 0, failures: [] };
-  }
-  try {
-    assertManagedDirectory(directory, "Artifact cleanup target");
-    rmSync(directory, { recursive: true, force: true });
-    return { removedDirectoryCount: 1, removedFileCount: 0, failures: [] };
-  } catch (error) {
-    return {
-      removedDirectoryCount: 0,
-      removedFileCount: 0,
-      failures: [error],
-    };
-  }
-}
-
-function cleanupUnreferencedArtifactFiles(
-  directory: string,
-  journalPath: string,
-  cleanupCutoff: number,
-  result: KanaArtifactCleanupResult,
-): void {
-  try {
-    assertManagedDirectory(directory, "Session artifact path");
-    const journal = readFileSync(journalPath, "utf8");
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (!entry.isFile()) {
-        continue;
-      }
-      const artifactPath = path.join(directory, entry.name);
-      const artifactStats = lstatSync(artifactPath);
-      // Locators are JSON string fields in the append-only journal. Searching
-      // for the encoded string is conservative and avoids repairing or fully
-      // parsing a possibly interrupted journal during best-effort cleanup.
-      if (
-        artifactStats.isSymbolicLink() ||
-        artifactStats.mtimeMs > cleanupCutoff ||
-        journal.includes(JSON.stringify(artifactPath))
-      ) {
-        continue;
-      }
-      rmSync(artifactPath, { force: true });
-      result.removedFileCount += 1;
-    }
-  } catch (error) {
-    result.failures.push(error);
+    throw new Error(`${name} is not a managed directory.`);
   }
 }

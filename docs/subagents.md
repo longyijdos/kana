@@ -4,7 +4,7 @@ Kana supports bounded asynchronous subagents selected from predefined role-card 
 
 ## Profiles
 
-Kana ships no profiles of its own: each profile is a Markdown role card under `<KANA_HOME>/agents`, normally `~/.kana/agents`. Delegation is opt-in, so the subagent tools exist only while at least one valid card does. The lowercase hyphenated filename without `.md` is the profile name. Each file is at most 64 KiB and uses this format:
+Kana ships no profiles of its own: each profile is a Markdown role card under `<KANA_HOME>/agents`, normally `~/.kana/agents`. In normal launches, the four subagent control tools are registered statically according to `agent.tools`, while available profiles and their effective tool lists are projected through the `subagent-profiles` runtime-context source; `spawn_subagent` returns an error when no valid card is configured. The lowercase hyphenated filename without `.md` is the profile name. Each file is at most 64 KiB and uses this format:
 
 ```markdown
 ---
@@ -38,9 +38,9 @@ The host derives the child model and capability limits from the conversation's v
 - workspace tools must be enabled by both `agent.tools` and the card;
 - MCP gateways must be allowed by both `agent.tools` and the role card; `mcp_list_tools`, `mcp_get_tool`, and `mcp_call` cover all currently enabled, filtered MCP capabilities, without per-server or per-remote-tool permissions;
 - child Agents never receive `spawn_subagent`, `wait_subagent`, `continue_subagent`, `cancel_subagent`, Background Job, todo, Goal, memory, or scheduled-wake tools;
-- children inherit `agent.tool_result_artifacts` and the result-size budget; oversized non-`read` text is saved in child-owned artifacts rather than the parent conversation's artifact directory. Storage and cleanup follow [Sessions and memory](sessions-and-memory.md).
+- children inherit `agent.tool_result_artifacts` and the result-size budget; oversized non-`read` text is saved in the shared workspace artifact blob pool. Storage and cleanup follow [Sessions and memory](sessions-and-memory.md).
 
-The card body is the child's complete system prompt, and the task is its user message. Its runtime-context section list is empty: it receives no default Kana prompt, environment context, AGENTS.md content, memory, Skills, live host state, parent conversation messages, or inherited checkpoint. The main Agent must include every task-specific fact, constraint, path, and expected result in the `task` argument. The child uses the ordinary approval hook, so cards cannot weaken `approval.mode` or Shell/MCP approval rules. The TUI serializes simultaneous main/child approval requests in FIFO order and labels child prompts with their exact profile and short Agent identity.
+The card body is the child's complete system prompt, and the task is its user message. Its runtime-context section list contains only the `mcp` server catalog when the role card and `agent.tools` grant MCP gateways (and is otherwise empty): it receives no default Kana prompt, environment context, AGENTS.md content, memory, Skills, live host state, parent conversation messages, or inherited checkpoint. Each child passes its stable `agentId` as the provider `sessionId` so multi-turn tool loops and `continue_subagent` keep cache affinity. The main Agent must include every task-specific fact, constraint, path, and expected result in the `task` argument. The child uses the ordinary approval hook, so cards cannot weaken `approval.mode` or Shell/MCP approval rules. The TUI serializes simultaneous main/child approval requests in FIFO order and labels child prompts with their exact profile and short Agent identity.
 
 ## Lifecycle and tools
 
@@ -65,7 +65,7 @@ In normal mode every child has an independent internal journal:
 <KANA_HOME>/sessions/<encoded-workspace>/.subagents/<parent-session-id>/<timestamp>_<child-id>.jsonl
 ```
 
-All runs of the child append to the same journal. It uses the session turn record format but includes the parent ID, spawning tool-call ID, and complete profile snapshot in its header. These files are persistent logs for debugging, auditing, accounting, and possible future history views; they are not runtime manager state, ordinary resumable sessions, or entries in `/resume`. A new Kana process never restores them into `KanaSubagentManager`. Forking a parent copies neither child journals nor their artifacts. Deleting the parent removes both its complete child-journal directory and child-artifact subtree. Child artifacts remain available after the child settles or Kana exits.
+All runs of the child append to the same journal. It uses the session turn record format but includes the parent ID, spawning tool-call ID, and complete profile snapshot in its header. These files are persistent logs for debugging, auditing, accounting, and possible future history views; they are not runtime manager state, ordinary resumable sessions, or entries in `/resume`. A new Kana process never restores them into `KanaSubagentManager`. Forking a parent does not copy child journals. Deleting the parent removes its complete child-journal directory and sweeps any workspace artifact blobs that are no longer referenced by surviving sessions. Child artifacts remain available after the child settles or Kana exits.
 
 `/agents` is available while the main Agent runs. It shows the startup profile snapshot and only the current hosted session instance's running and retained terminal records with their latest run number. Arrows select, `Enter` opens a current in-process progress snapshot, `K` cancels a live child without acknowledging its completion, and `R` refreshes the selected child's preview. `Esc` from detail returns to the list with its selection preserved; `Esc` from the list closes the manager. Startup profile diagnostics appear in the panel. Exiting Kana discards this runtime state; resuming the parent session in a later process does not repopulate it from child journals.
 

@@ -155,7 +155,7 @@ describe("Kana Agent tools", () => {
     expect(disabledByConfig.state.tools.map((tool) => tool.name)).toEqual(["read"]);
   });
 
-  test("advertises each subagent profile's effective tools", () => {
+  test("keeps spawn_subagent description static and exposes profile tools via runtime context", async () => {
     const config = testConfig();
     const subagentManager = new KanaSubagentManager();
     const subagents = subagentManager.bind(
@@ -194,13 +194,13 @@ describe("Kana Agent tools", () => {
       ),
     );
 
-    expect(agent.state.tools.find((tool) => tool.name === "spawn_subagent")?.description).toContain(
-      "- explorer: Explore the repository Available tools: read, mcp_call.",
-    );
+    const spawn = agent.state.tools.find((tool) => tool.name === "spawn_subagent");
+    expect(spawn?.description).toContain("Choose only a profile listed in runtime context.");
+    expect(spawn?.description).not.toContain("explorer");
     expect(agent.state.tools.map((tool) => tool.name)).toContain("continue_subagent");
   });
 
-  test("omits subagent tools while no profile is configured", () => {
+  test("keeps subagent tools statically registered even when no profile is configured", () => {
     const config = testConfig();
     const subagentManager = new KanaSubagentManager();
     const subagents = subagentManager.bind(
@@ -232,7 +232,17 @@ describe("Kana Agent tools", () => {
       ),
     );
 
-    expect(agent.state.tools.map((tool) => tool.name)).toEqual(["read"]);
+    expect(agent.state.tools.map((tool) => tool.name)).toEqual([
+      "read",
+      "spawn_subagent",
+      "wait_subagent",
+      "continue_subagent",
+      "cancel_subagent",
+    ]);
+    const spawn = agent.state.tools.find((tool) => tool.name === "spawn_subagent")!;
+    expect(() =>
+      spawn.execute({ profile: "explorer", task: "Inspect" }, { toolCallId: "c1", update() {} }),
+    ).toThrow("No subagent profiles are configured.");
   });
 
   test("filters MCP gateways with built-ins while keeping active update_goal available", async () => {
@@ -270,7 +280,7 @@ describe("Kana Agent tools", () => {
     }
   });
 
-  test("advertises update_goal only while a goal is active", () => {
+  test("keeps update_goal statically registered across active and inactive goals", () => {
     const activeGoal = createGoal("active");
     const completedGoal = createGoal("completed");
     const active = withKanaAgentEnvironment(() =>
@@ -282,16 +292,22 @@ describe("Kana Agent tools", () => {
     const completed = withKanaAgentEnvironment(() =>
       createAgentForTest(testConfig(), {
         resolveGoal: () => completedGoal,
-        updateGoal: (change) => ({ ...completedGoal, status: change.status }),
+        updateGoal: () => {
+          throw new Error("There is no active goal to update.");
+        },
       }),
     );
 
     expect(active.state.tools.map((tool) => tool.name)).toContain("update_goal");
-    expect(completed.state.tools.map((tool) => tool.name)).not.toContain("update_goal");
+    expect(completed.state.tools.map((tool) => tool.name)).toContain("update_goal");
+    const completedTool = completed.state.tools.find((tool) => tool.name === "update_goal")!;
+    expect(() =>
+      completedTool.execute({ status: "completed" }, { toolCallId: "g1", update() {} }),
+    ).toThrow("There is no active goal to update.");
   });
 
-  test("requires both MCP availability and global gateway selection", () => {
-    for (const enabled of [true, false]) {
+  test("keeps MCP gateways statically registered when MCP capability and tool selection allow them", () => {
+    for (const hasResolver of [true, false]) {
       for (const tools of [
         [],
         ["read"],
@@ -304,11 +320,11 @@ describe("Kana Agent tools", () => {
               ...config,
               agent: { ...config.agent, tools: [...tools] },
             },
-            { resolveMcp: () => (enabled ? createMcpRegistry() : undefined) },
+            hasResolver ? { resolveMcp: () => undefined } : {},
           ),
         );
         expect(agent.state.tools.map((tool) => tool.name)).toEqual(
-          tools.filter((name) => enabled || !name.startsWith("mcp_")),
+          tools.filter((name) => hasResolver || !name.startsWith("mcp_")),
         );
       }
     }
@@ -438,7 +454,14 @@ describe("Kana Agent tools", () => {
       "mcp_list_tools",
       "mcp_call",
     ]);
-    expect(agent.state.system).toBe("Inspect only and report evidence.");
+    expect(agent.state.system).toContain("Inspect only and report evidence.");
+    const noMcpChild = withKanaAgentEnvironment(() =>
+      createAgentForTest(testConfig(), {
+        subagentProfile: { ...profile, tools: ["read"] },
+        resolveMcp: () => createMcpRegistry(),
+      }),
+    );
+    expect(noMcpChild.state.system).toBe("Inspect only and report evidence.");
     const config = testConfig();
     const restricted = withKanaAgentEnvironment(() =>
       createAgentForTest(

@@ -12,10 +12,7 @@ import {
   loadKanaSkills,
   saveEnabledGlobalSkillNames,
 } from "@/kana";
-import {
-  type BuildKanaPromptAssemblyOptions,
-  buildKanaPromptAssembly,
-} from "../../../src/kana/prompt";
+import { buildKanaPromptAssembly } from "../../../src/kana/prompt";
 import { createKanaSkillStore } from "../../../src/kana/skills/store";
 
 const tempDirs: string[] = [];
@@ -393,8 +390,8 @@ describe("Kana skills", () => {
     expect(enabledSkillNames(store.load())).toEqual(["third"]);
   });
 
-  test("builds the system prompt with available skills", () => {
-    const prompt = buildSystemPrompt({
+  test("keeps generic skill instructions in system and puts available skills in runtime context", async () => {
+    const assembly = buildKanaPromptAssembly({
       cwd: "/repo",
       env: createTempEnv(),
       skills: [
@@ -406,13 +403,19 @@ describe("Kana skills", () => {
         },
       ],
     });
+    const prompt = await assembly.assemble({ signal: new AbortController().signal });
 
-    expect(prompt).not.toContain('"currentDate":');
-    expect(prompt).toContain("<available_skills>");
-    expect(prompt).toContain("<name>test-skill</name>");
+    expect(prompt.system).toContain("Skills listed in runtime context");
+    expect(prompt.system).not.toContain('"currentDate":');
+    expect(prompt.system).not.toContain("<available_skills>");
+    expect(prompt.context.find((snapshot) => snapshot.source === "skills")).toEqual({
+      source: "skills",
+      status: "active",
+      content: expect.stringContaining("<name>test-skill</name>"),
+    });
   });
 
-  test("createKanaAgent lists skills loaded from the default directories", () => {
+  test("createKanaAgent lists skills loaded from the default directories", async () => {
     const cwd = createTempDir();
     const home = createTempDir();
     const previousCwd = process.cwd();
@@ -445,14 +448,21 @@ describe("Kana skills", () => {
           },
         },
       };
+      const loadedSkills = loadKanaSkillActivations().skills.filter((skill) => skill.enabled);
       const agent = createKanaAgent(
         config.agent,
         { providers: config.provider },
-        { skills: loadKanaSkillActivations().skills.filter((skill) => skill.enabled) },
+        { skills: loadedSkills },
       );
 
-      expect(agent.state.system).toContain("<name>project-skill</name>");
-      expect(agent.state.system).toContain(
+      expect(agent.state.system).toContain("Skills listed in runtime context");
+      expect(agent.state.system).not.toContain("<name>project-skill</name>");
+      const assembly = buildKanaPromptAssembly({ cwd: resolvedCwd, skills: loadedSkills });
+      const assembled = await assembly.assemble({ signal: new AbortController().signal });
+      const skillsContext = assembled.context.find((snapshot) => snapshot.source === "skills");
+      expect(skillsContext?.status).toBe("active");
+      expect(skillsContext?.content).toContain("<name>project-skill</name>");
+      expect(skillsContext?.content).toContain(
         `<location>${path.join(
           resolvedCwd,
           ".kana",
@@ -526,8 +536,4 @@ function restoreEnv(name: string, value: string | undefined): void {
   }
 
   process.env[name] = value;
-}
-
-function buildSystemPrompt(options: BuildKanaPromptAssemblyOptions): string {
-  return buildKanaPromptAssembly(options).initialSystem ?? "";
 }
