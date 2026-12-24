@@ -20,6 +20,7 @@ export type SlashCommandControllerOptions = {
   openResumePicker: () => void;
   openSkillManager: () => void;
   openMcpServerManager: () => void;
+  reloadMcpServers: () => void;
   openScheduledMessageManager: () => void;
   openBackgroundJobManager?: () => void;
   openSubagentManager?: () => void;
@@ -46,7 +47,6 @@ const RAW_FALLBACK_HANDLERS: Partial<Record<SlashCommand["name"], NoArgHandler>>
 const NO_ARG_HANDLERS: Partial<Record<SlashCommand["name"], NoArgHandler>> = {
   help: (options) => options.showHelp(),
   skills: (options) => options.openSkillManager(),
-  mcp: (options) => options.openMcpServerManager(),
   schedule: (options) => options.openScheduledMessageManager(),
   jobs: (options) =>
     runOptional(options, options.openBackgroundJobManager, "Background Job management"),
@@ -104,6 +104,15 @@ export class SlashCommandController {
           this.options.resumeSession(command.arguments);
         } else {
           this.options.openResumePicker();
+        }
+        break;
+      case "mcp":
+        if (!command.arguments) {
+          this.options.openMcpServerManager();
+        } else if (command.arguments === "reload") {
+          this.options.reloadMcpServers();
+        } else {
+          this.showUsage(command);
         }
         break;
       case "fork":

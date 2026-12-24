@@ -81,6 +81,57 @@ describe("TUI MCP management", () => {
     expect(internal.editor.render(80).join("\n")).not.toContain("(Loading...)");
   });
 
+  test("reloads MCP servers directly via /mcp reload after cancelling startup", async () => {
+    let toolsReady = false;
+    const agentToolStates: boolean[] = [];
+    const app = new KanaTuiApp(
+      () => {
+        agentToolStates.push(toolsReady);
+        return createAgentStub() as never;
+      },
+      createTerminal(),
+      {
+        ...createOptions(),
+        mcp: {
+          load: (_onProgress, signal) =>
+            new Promise((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+          management: {
+            loadServers: () => [
+              { id: "filesystem", type: "stdio", command: "npx", args: [], enabled: true },
+            ],
+            saveEnabledServerIds: () => {},
+            reload: async () => {
+              toolsReady = true;
+              return {
+                status: "MCP reload complete: 1/1 servers ready · 2 tools",
+                warnings: [],
+              };
+            },
+          },
+        },
+      },
+    );
+    const internal = app as unknown as AppInternals;
+
+    app.start();
+    await waitFor(() => renderTranscript(internal.transcript).includes("Starting MCP servers..."));
+    internal.handleGlobalInput("\x1b");
+    await waitFor(() => renderTranscript(internal.transcript).includes("MCP startup cancelled."));
+
+    internal.handleCommand({ name: "mcp", arguments: "reload", raw: "/mcp reload" });
+    await waitFor(() => agentToolStates.length === 3);
+
+    expect(agentToolStates).toEqual([false, false, true]);
+    expect(internal.mcpServerManager.active).toBe(false);
+    expect(renderTranscript(internal.transcript)).toContain(
+      "MCP reload complete: 1/1 servers ready · 2 tools",
+    );
+    expect(internal.tui.getFocus()).toBe(internal.editor);
+    expect(internal.editor.render(80).join("\n")).not.toContain("(Loading...)");
+  });
+
   test("closes the MCP manager when the resume picker opens", () => {
     const app = new KanaTuiApp(() => createAgentStub() as never, createTerminal(), {
       ...createOptions(),

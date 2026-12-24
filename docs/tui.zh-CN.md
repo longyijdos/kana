@@ -99,7 +99,7 @@ Background Job 和 Subagent completion 与其它 runtime 输入共用 queued-inp
 | `/fork <prompt>` | 从当前 Agent 历史创建分叉会话后发送 prompt。 |
 | `/resume [id]` | 恢复或删除已保存的会话。 |
 | `/skills` | 管理全局 Skill 的自动发现状态并重建 Agent 系统提示词；所有 Skill 仍可通过 `@` 显式调用。 |
-| `/mcp` | 管理 MCP server 开关，并在选择变化时 reload。 |
+| `/mcp [reload]` | 管理 MCP server 开关并在选择变化时 reload，或传入 `reload` 立即重新连接已启用 server。 |
 | `/schedule` | 查看、添加、刷新或删除当前 session 的进程内一次性或周期定时器。 |
 | `/jobs` | 管理当前 session 拥有的 Job：刷新、查看不消耗游标的输出尾部，以及停止活动 Job。Agent 运行期间同样可用；TUI 查看和停止不会确认终态完成。 |
 | `/agents` | 查看角色卡 profile，检查当前 session 的 child transcript，刷新或取消活动 subagent；主 Agent 运行期间同样可用。 |

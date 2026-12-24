@@ -99,7 +99,7 @@ An input can contain up to 10 images. The editor renders attachment count, dimen
 | `/fork <prompt>` | Create a fork from current Agent history, then send the prompt. |
 | `/resume [id]` | Resume or delete a saved session. |
 | `/skills` | Manage automatic discovery for global Skills and rebuild the Agent system prompt; every Skill remains explicitly invocable through `@`. |
-| `/mcp` | Manage active MCP servers and reload them when the selection changes. |
+| `/mcp [reload]` | Manage active MCP servers and reload them when the selection changes, or pass `reload` to reconnect enabled servers immediately. |
 | `/schedule` | View, add, refresh, or delete in-process one-shot or repeating timers for the current session. |
 | `/jobs` | Manage Jobs owned by the current session: refresh, inspect a non-consuming output tail, and stop active Jobs. It is also available while the Agent is running; TUI viewing and stopping do not acknowledge terminal completion. |
 | `/agents` | View role-card profiles, inspect current-session child transcripts, refresh, or cancel a live subagent. Available while the main Agent runs. |

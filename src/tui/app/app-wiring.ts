@@ -323,6 +323,15 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
         isRunning: status.running,
       });
     },
+    reloadMcpServers: () => {
+      editor.clear();
+      if (unavailableInCleanMode("MCP management is")) return;
+      if (!mcpServerManager) {
+        showError(new Error("MCP management is unavailable."));
+        return;
+      }
+      void mcpLifecycle.reload();
+    },
     openScheduledMessageManager: () => {
       editor.clear();
       overlays.open(scheduledMessageManager, () => scheduledMessageManager.open());

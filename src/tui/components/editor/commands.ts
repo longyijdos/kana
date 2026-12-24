@@ -111,7 +111,8 @@ export const PROMPT_COMMANDS: PromptCommand[] = [
   {
     name: "mcp",
     availability: "idle",
-    description: "Manage active MCP servers.",
+    argumentSyntax: "[reload]",
+    description: "Manage or reload active MCP servers.",
   },
   {
     name: "schedule",

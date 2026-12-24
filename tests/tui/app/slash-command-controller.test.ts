@@ -15,6 +15,8 @@ describe("slash command controller", () => {
     harness.handle("fork", "Continue here");
     harness.handle("resume", "session-a");
     harness.handle("resume");
+    harness.handle("mcp");
+    harness.handle("mcp", "reload");
     harness.handle("approval");
     harness.handle("model");
     harness.handle("schedule");
@@ -33,6 +35,8 @@ describe("slash command controller", () => {
       "fork:Continue here",
       "resume:session-a",
       "resume-picker",
+      "mcp",
+      "mcp-reload",
       "approval",
       "model",
       "schedule",
@@ -53,6 +57,7 @@ describe("slash command controller", () => {
     harness.handle("fork");
     harness.handle("image");
     harness.handle("goal");
+    harness.handle("mcp", "extra");
     harness.handle("approval", "never");
     harness.handle("usage", "global");
     harness.handle("todo", "extra");
@@ -63,6 +68,7 @@ describe("slash command controller", () => {
       "error:Usage: /fork <prompt>",
       "error:Usage: /image <path>",
       "error:Usage: /goal <objective>",
+      "error:Usage: /mcp [reload]",
       "error:Usage: /approval",
       "error:Usage: /usage",
       "error:Usage: /todo",
@@ -105,6 +111,7 @@ describe("slash command controller", () => {
       ["resume", "session-a"],
       ["skills"],
       ["mcp"],
+      ["mcp", "reload"],
       ["goal", "Ship the feature"],
       ["approval"],
       ["model"],
@@ -147,6 +154,7 @@ function createHarness(running = false) {
     openResumePicker: () => events.push("resume-picker"),
     openSkillManager: () => events.push("skills"),
     openMcpServerManager: () => events.push("mcp"),
+    reloadMcpServers: () => events.push("mcp-reload"),
     openScheduledMessageManager: () => events.push("schedule"),
     openBackgroundJobManager: () => events.push("jobs"),
     openSubagentManager: () => events.push("agents"),

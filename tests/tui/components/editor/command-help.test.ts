@@ -66,8 +66,8 @@ describe("prompt command help", () => {
     expect(formatPromptCommandUsage("fork")).toBe("Usage: /fork <prompt>");
     expect(formatPromptCommandHelpLine(memory!)).toContain("/memory");
     expect(formatPromptCommandUsage("memory")).toBe("Usage: /memory");
-    expect(formatPromptCommandHelpLine(mcp!)).toContain("/mcp");
-    expect(formatPromptCommandUsage("mcp")).toBe("Usage: /mcp");
+    expect(formatPromptCommandHelpLine(mcp!)).toContain("/mcp [reload]");
+    expect(formatPromptCommandUsage("mcp")).toBe("Usage: /mcp [reload]");
     expect(formatPromptCommandHelpLine(schedule!)).toContain("/schedule");
     expect(formatPromptCommandUsage("schedule")).toBe("Usage: /schedule");
     expect(formatPromptCommandHelpLine(goal!)).toContain("/goal <objective>");
