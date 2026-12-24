@@ -1,6 +1,17 @@
 import { bold, type Color, color, mapLines, truncateToWidth, wrapPlainText } from "../render";
 import type { Component } from "../runtime";
-import { isDown, isEnter, isEscape, isLeft, isPageDown, isPageUp, isRight, isUp } from "../runtime";
+import {
+  isDown,
+  isEnd,
+  isEnter,
+  isEscape,
+  isHome,
+  isLeft,
+  isPageDown,
+  isPageUp,
+  isRight,
+  isUp,
+} from "../runtime";
 import { tuiTheme } from "../theme";
 import { ListViewport, visibleLimitForHeight } from "../utils/list-viewport";
 import {
@@ -24,10 +35,46 @@ export type ChoicePromptOptions<T extends string> = {
   defaultValue: T;
   titleColor?: Color;
   selectionColor?: Color;
+  cancelLabel?: string;
   highlight?: (line: string) => string;
   onSelect: (value: T) => void;
   onCancel?: () => void;
 };
+
+export type ConfirmationPromptOptions = {
+  title: string;
+  detail?: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  escapeLabel?: string;
+  tone?: "error" | "warning";
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
+export function createConfirmationPrompt(
+  options: ConfirmationPromptOptions,
+): ChoicePrompt<"no" | "yes"> {
+  return new ChoicePrompt({
+    title: options.title,
+    detail: options.detail,
+    options: [
+      { value: "no", label: options.cancelLabel ?? "No, cancel" },
+      { value: "yes", label: options.confirmLabel },
+    ],
+    defaultValue: "no",
+    titleColor: options.tone === "warning" ? tuiTheme.warning : tuiTheme.error,
+    cancelLabel: options.escapeLabel ?? "cancel",
+    onSelect: (decision) => {
+      if (decision === "yes") {
+        options.onConfirm();
+      } else {
+        options.onCancel();
+      }
+    },
+    onCancel: options.onCancel,
+  });
+}
 
 export class ChoicePrompt<T extends string> implements Component {
   private selectedIndex: number;
@@ -83,17 +130,12 @@ export class ChoicePrompt<T extends string> implements Component {
           );
     const optionsView = this.renderOptions(width, selectionColor, optionBudget);
     this.optionsPaged = optionsView.paged;
-    const footerParts =
-      detail.paged || optionsView.paged
-        ? [
-            ...(totalOptions > 0 ? ["Enter select"] : []),
-            "←/→ page",
-            ...(this.options.onCancel ? ["Esc cancel"] : []),
-          ]
-        : [
-            ...(totalOptions > 0 ? ["Enter select", "↑/↓ select"] : []),
-            ...(this.options.onCancel ? ["Esc cancel"] : []),
-          ];
+    const footerParts = [
+      ...(totalOptions > 1 ? ["↑/↓ move"] : []),
+      ...(detail.paged || optionsView.paged ? ["←/→ page"] : []),
+      ...(totalOptions > 0 ? ["Enter select"] : []),
+      ...(this.options.onCancel ? [`Esc ${this.options.cancelLabel ?? "cancel"}`] : []),
+    ];
     const lines = [
       ...titleLines,
       ...detail.lines,
@@ -140,6 +182,16 @@ export class ChoicePrompt<T extends string> implements Component {
       return;
     }
 
+    if (isHome(data)) {
+      this.moveTo(0);
+      return;
+    }
+
+    if (isEnd(data)) {
+      this.moveTo(this.options.options.length - 1);
+      return;
+    }
+
     if (isEnter(data)) {
       const option = this.options.options[this.selectedIndex];
 
@@ -154,9 +206,17 @@ export class ChoicePrompt<T extends string> implements Component {
       return;
     }
 
-    this.selectedIndex =
-      (this.selectedIndex + delta + this.options.options.length) % this.options.options.length;
-    this.optionsViewport.moveTo(this.selectedIndex, this.options.options.length);
+    this.optionsViewport.move(delta, this.options.options.length);
+    this.selectedIndex = this.optionsViewport.selectedIndex;
+  }
+
+  private moveTo(index: number): void {
+    if (this.options.options.length === 0) {
+      return;
+    }
+
+    this.optionsViewport.moveTo(index, this.options.options.length);
+    this.selectedIndex = this.optionsViewport.selectedIndex;
   }
 
   private renderOptions(

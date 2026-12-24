@@ -7,7 +7,7 @@ import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
 import { createTuiStub } from "../app-fixture";
 
-const HELP_LINE = "Enter resume · ↑/↓ select · ←/→ page · K delete · Esc close";
+const HELP_LINE = "↑/↓ move · ←/→ page · Enter resume · D delete · Esc close";
 
 const session: KanaSessionMetadata = {
   id: "session-1",
@@ -55,13 +55,14 @@ describe("session overlay controller", () => {
     expect(harness.render()).toContain("test-model");
   });
 
-  test("opens the delete confirmation with k instead of resuming", () => {
+  test("opens the delete confirmation with d instead of resuming", () => {
     const harness = createHarness({ sessions: [session], deleteSession: () => true });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
 
     expect(harness.focused()).toContain("Delete session?");
+    expect(harness.focused()).toContain("Esc back");
     expect(harness.render()).not.toContain("Sessions");
     expect(harness.events).toEqual([]);
   });
@@ -74,7 +75,7 @@ describe("session overlay controller", () => {
 
     harness.controller.openResume();
     harness.press("\x1b[B");
-    harness.press("k");
+    harness.press("d");
 
     expect(harness.focused()).toContain("Delete session?");
 
@@ -99,7 +100,7 @@ describe("session overlay controller", () => {
     });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
     await flush();
@@ -110,9 +111,8 @@ describe("session overlay controller", () => {
     expect(picker).toContain(HELP_LINE);
     expect(picker).not.toContain("Test session");
     expect(selectedLine(picker)).toContain("Second session");
-    expect(stripAnsi(harness.transcript.render(80).join("\n"))).toContain(
-      "Deleted session Test session.",
-    );
+    expect(harness.notices).toEqual([{ text: "Deleted session Test session.", tone: "muted" }]);
+    expect(stripAnsi(harness.transcript.render(80).join("\n"))).not.toContain("Deleted session");
     expect(harness.events).toEqual([]);
   });
 
@@ -130,7 +130,7 @@ describe("session overlay controller", () => {
     });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
     await flush();
@@ -153,7 +153,7 @@ describe("session overlay controller", () => {
     });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
     await flush();
@@ -163,9 +163,8 @@ describe("session overlay controller", () => {
     expect(picker).toContain("Sessions");
     expect(picker).not.toContain("Test session");
     expect(selectedLine(picker)).toContain("Second session");
-    expect(stripAnsi(harness.transcript.render(80).join("\n"))).toContain(
-      "Session not found: session-1",
-    );
+    expect(harness.notices).toEqual([{ text: "Session not found: session-1", tone: "error" }]);
+    expect(stripAnsi(harness.transcript.render(80).join("\n"))).not.toContain("Session not found");
     expect(harness.events).toEqual([]);
   });
 
@@ -178,21 +177,20 @@ describe("session overlay controller", () => {
     const harness = createHarness({ sessions, deleteSession: () => deletion });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
 
     expect(harness.focused()).toContain("Delete session?");
-    expect(stripAnsi(harness.transcript.render(80).join("\n"))).not.toContain("Deleted session");
+    expect(harness.notices).toEqual([]);
 
     sessions.splice(0, 1);
     resolveDeletion?.(true);
     await deletion;
     await flush();
 
-    expect(stripAnsi(harness.transcript.render(80).join("\n"))).toContain(
-      "Deleted session Test session.",
-    );
+    expect(harness.notices).toEqual([{ text: "Deleted session Test session.", tone: "muted" }]);
+    expect(stripAnsi(harness.transcript.render(80).join("\n"))).not.toContain("Deleted session");
     expect(harness.focused()).toContain("No saved sessions for this workspace.");
   });
 });
@@ -207,15 +205,16 @@ function createHarness(options: {
   const layout = new AppLayout({ main: transcript, bottom: editor });
   const tui = createTuiStub();
   const events: string[] = [];
+  const notices: Array<{ text: string; tone?: "error" | "muted" }> = [];
   const controller = new SessionOverlayController({
     editor,
     bottomArea: new BottomAreaController({ layout, tui, fallback: editor }),
-    transcript,
     listSessions: () => options.sessions,
     deleteSession: options.deleteSession ?? (() => false),
     hasCurrentSession: () => options.hasCurrentSession ?? true,
     onResume: (sessionId) => events.push(`resume:${sessionId}`),
     onStop: () => events.push("stop"),
+    onNotice: (text, tone) => notices.push({ text, tone }),
     onError: (error) => events.push(`error:${String(error)}`),
   });
 
@@ -225,6 +224,7 @@ function createHarness(options: {
     transcript,
     tui,
     events,
+    notices,
     render: () => stripAnsi(layout.render(80).join("\n")),
     focused: () => stripAnsi(tui.getFocus()?.render(80).join("\n") ?? ""),
     press: (data: string) => tui.getFocus()?.handleInput?.(data),

@@ -7,17 +7,17 @@ import { stripAnsi } from "../../../../src/tui/render";
 import { createTuiStub } from "../app-fixture";
 
 describe("skill manager controller", () => {
-  test("saves and refreshes once when an edited draft closes", () => {
+  test("saves and refreshes once when an edited draft is applied with enter", () => {
     const harness = createHarness();
 
     harness.controller.open();
     harness.tui.getFocus()?.handleInput?.("\x1b[B");
-    harness.tui.getFocus()?.handleInput?.("\r");
+    harness.tui.getFocus()?.handleInput?.(" ");
 
     expect(harness.saved).toEqual([]);
     expect(harness.refreshCount()).toBe(0);
 
-    harness.tui.getFocus()?.handleInput?.("\x1b");
+    harness.tui.getFocus()?.handleInput?.("\r");
 
     expect(harness.saved).toEqual([["global-a", "global-b"]]);
     expect(harness.refreshCount()).toBe(1);
@@ -26,11 +26,24 @@ describe("skill manager controller", () => {
     expect(harness.tui.getFocus()).toBe(harness.editor);
   });
 
-  test("closes an unchanged draft without saving or refreshing", () => {
+  test("discards an edited draft without saving or refreshing on escape", () => {
     const harness = createHarness();
 
     harness.controller.open();
+    harness.tui.getFocus()?.handleInput?.("\x1b[B");
+    harness.tui.getFocus()?.handleInput?.(" ");
     harness.tui.getFocus()?.handleInput?.("\x1b");
+
+    expect(harness.saved).toEqual([]);
+    expect(harness.refreshCount()).toBe(0);
+    expect(harness.controller.active).toBe(false);
+  });
+
+  test("closes an unchanged draft without saving or refreshing on enter", () => {
+    const harness = createHarness();
+
+    harness.controller.open();
+    harness.tui.getFocus()?.handleInput?.("\r");
 
     expect(harness.saved).toEqual([]);
     expect(harness.refreshCount()).toBe(0);
@@ -46,8 +59,8 @@ describe("skill manager controller", () => {
 
     harness.controller.open();
     harness.tui.getFocus()?.handleInput?.("\x1b[B");
+    harness.tui.getFocus()?.handleInput?.(" ");
     harness.tui.getFocus()?.handleInput?.("\r");
-    harness.tui.getFocus()?.handleInput?.("\x1b");
 
     expect(harness.controller.active).toBe(true);
     expect(harness.refreshCount()).toBe(0);
@@ -66,8 +79,8 @@ describe("skill manager controller", () => {
 
     harness.controller.open();
     harness.tui.getFocus()?.handleInput?.("\x1b[B");
+    harness.tui.getFocus()?.handleInput?.(" ");
     harness.tui.getFocus()?.handleInput?.("\r");
-    harness.tui.getFocus()?.handleInput?.("\x1b");
 
     expect(harness.saved).toEqual([["global-a", "global-b"]]);
     expect(harness.controller.active).toBe(false);

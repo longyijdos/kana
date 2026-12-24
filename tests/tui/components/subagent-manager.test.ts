@@ -28,9 +28,11 @@ describe("subagent manager", () => {
     expect(rendered).toContain("Profiles · explorer");
     expect(rendered).toContain("complete · explorer · run 1 · completed");
     expect(rendered).toContain("review\ncomplete");
+    expect(rendered).not.toContain("K stop");
 
     manager.handleInput("K");
     manager.handleInput("\x1b[B");
+    expect(stripAnsi(manager.render(100).join("\n"))).toContain("K stop");
     manager.handleInput("\x1b[A");
     manager.handleInput("\x1b[B");
     manager.handleInput("K");
@@ -103,6 +105,9 @@ describe("subagent manager", () => {
 
     const rendered = stripAnsi(manager.render(100).join("\n"));
     expect(rendered).toContain("Profiles · none · add <KANA_HOME>/agents/<name>.md");
+    expect(rendered).toContain("R refresh · Esc close");
+    expect(rendered).not.toContain("Enter transcript");
+    expect(rendered).not.toContain("K stop");
   });
 
   test("shows runs hidden before and after the viewport", () => {

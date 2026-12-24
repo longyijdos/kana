@@ -35,10 +35,13 @@ describe("skill manager", () => {
     expect(rendered).toContain("› [x] project-skill  project locked");
     expect(rendered).toContain("  Project-local skill.");
     expect(rendered).toContain("  [ ] global-skill  global");
-    expect(rendered).toContain(
-      "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
-    );
+    expect(rendered).toContain("↑/↓ move · ←/→ page · Enter apply · Esc cancel");
     expect(rawRendered[0]).toBe(bold(color("Skills", tuiTheme.heading)));
+
+    manager.handleInput("\x1b[B");
+    expect(manager.render(80).map(stripAnsi)).toContain(
+      "↑/↓ move · ←/→ page · Space toggle · Enter apply · Esc cancel",
+    );
   });
 
   test("renders multiline descriptions as a single logical line", () => {
@@ -80,7 +83,7 @@ describe("skill manager", () => {
     expect(rendered).toContain("  A long descriptio…");
   });
 
-  test("keeps mutable global skill toggles as a draft until escape applies once", () => {
+  test("keeps mutable global skill toggles as a draft until enter applies or escape cancels", () => {
     const decisions: SkillManagerDecision[] = [];
     const manager = new SkillManager(
       [
@@ -104,19 +107,23 @@ describe("skill manager", () => {
       },
     );
 
-    manager.handleInput("\r");
+    manager.handleInput(" ");
     manager.handleInput("\x1b[B");
-    manager.handleInput("\r");
+    manager.handleInput(" ");
 
     expect(decisions).toEqual([]);
     expect(manager.render(80).map(stripAnsi)).toContain("› [x] global-skill  global");
 
+    manager.handleInput("\r");
     manager.handleInput("\x1b");
     expect(decisions).toEqual([
       {
         type: "apply",
         enabledGlobalSkillNames: ["global-skill"],
         changed: true,
+      },
+      {
+        type: "cancel",
       },
     ]);
   });
@@ -133,7 +140,7 @@ describe("skill manager", () => {
       "  [ ] skill-2  global",
       "  [ ] skill-3  global",
       "… 2 more skills",
-      "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
+      "↑/↓ move · ←/→ page · Space toggle · Enter apply · Esc cancel",
     ]);
 
     manager.handleInput("\x1b[B");
@@ -149,7 +156,7 @@ describe("skill manager", () => {
       "› [ ] skill-4  global",
       "  Skill 4.",
       "… 1 more skills",
-      "Enter toggle automatic use · ↑/↓ select · ←/→ page · Esc apply and close",
+      "↑/↓ move · ←/→ page · Space toggle · Enter apply · Esc cancel",
     ]);
   });
 
@@ -176,18 +183,19 @@ describe("skill manager", () => {
     expect(selectedSkill(manager)).toBe("› [ ] skill-1  global");
   });
 
-  test("applies an unchanged empty draft with escape", () => {
+  test("closes an empty list with escape without applying", () => {
     let decision: SkillManagerDecision | undefined;
     const manager = new SkillManager([], (nextDecision) => {
       decision = nextDecision;
     });
 
+    manager.handleInput("\r");
+    expect(decision).toBeUndefined();
+
     manager.handleInput("\x1b");
 
     expect(decision).toEqual({
-      type: "apply",
-      enabledGlobalSkillNames: [],
-      changed: false,
+      type: "cancel",
     });
   });
 });

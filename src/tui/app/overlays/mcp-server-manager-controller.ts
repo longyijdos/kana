@@ -3,6 +3,7 @@ import type { OAuthTokenStatus } from "@/oauth";
 import type { Editor, Transcript } from "../../components";
 import {
   ActivityBlock,
+  createConfirmationPrompt,
   type McpAuthAction,
   McpAuthActionMenu,
   type McpAuthActionMenuDecision,
@@ -11,7 +12,7 @@ import {
   type McpServerManagerItem,
 } from "../../components";
 import { singleLine } from "../../render";
-import type { Tui } from "../../runtime";
+import type { Component, Tui } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type McpServerManagerControllerOptions = {
@@ -29,19 +30,26 @@ export type McpServerManagerControllerOptions = {
   signOutServer?(serverId: string): Promise<OAuthTokenStatus>;
   onClose: (changed: boolean) => void;
   showError: (error: unknown) => void;
+  showNotice?: (text: string, tone?: "error" | "muted") => void;
 };
 
 export class McpServerManagerController {
   private activeManager?: McpServerManager;
   private activeAuthMenu?: McpAuthActionMenu;
+  private activeConfirmation?: Component;
   private servers: McpServerManagerItem[] = [];
-  private authOperation?: { controller: AbortController; block: ActivityBlock; serverId: string };
+  private persistedEnabledServerIds = new Set<string>();
+  private authOperation?: { controller: AbortController; block?: ActivityBlock; serverId: string };
   private reloadRequired = false;
 
   constructor(private readonly options: McpServerManagerControllerOptions) {}
 
   get active(): boolean {
-    return this.activeManager !== undefined || this.activeAuthMenu !== undefined;
+    return (
+      this.activeManager !== undefined ||
+      this.activeAuthMenu !== undefined ||
+      this.activeConfirmation !== undefined
+    );
   }
 
   open(): void {
@@ -68,6 +76,9 @@ export class McpServerManagerController {
             ...(server.oauth === undefined ? {} : { oauth: { ...server.oauth } }),
           },
     );
+    this.persistedEnabledServerIds = new Set(
+      this.servers.filter((server) => server.enabled).map((server) => server.id),
+    );
     this.reloadRequired = false;
     const manager = new McpServerManager(this.servers, (decision) => this.finish(decision));
     this.activeManager = manager;
@@ -85,6 +96,11 @@ export class McpServerManagerController {
       return;
     }
 
+    if (decision.type === "cancel") {
+      this.closeInternal(this.reloadRequired);
+      return;
+    }
+
     if (!decision.changed && !this.reloadRequired) {
       this.closeInternal(false);
       return;
@@ -93,6 +109,7 @@ export class McpServerManagerController {
     if (decision.changed) {
       try {
         this.options.saveEnabledServerIds(decision.enabledServerIds);
+        this.persistedEnabledServerIds = new Set(decision.enabledServerIds);
       } catch (error) {
         this.options.showError(error);
         return;
@@ -124,7 +141,40 @@ export class McpServerManagerController {
       this.cancelAuthOperation();
       return;
     }
+    if (decision.action === "sign_out") {
+      this.openSignOutConfirmation(serverId);
+      return;
+    }
     void this.runAuthAction(serverId, decision.action);
+  }
+
+  private openSignOutConfirmation(serverId: string): void {
+    const menu = this.activeAuthMenu;
+    if (!menu) {
+      return;
+    }
+    const confirmation = createConfirmationPrompt({
+      title: "Sign out of MCP server?",
+      detail: `${singleLine(serverId)} · removes stored OAuth credentials and disables this server.`,
+      cancelLabel: "No, keep signed in",
+      confirmLabel: "Yes, sign out",
+      escapeLabel: "back",
+      onConfirm: () => {
+        this.activeConfirmation = undefined;
+        if (this.activeAuthMenu === menu) {
+          this.options.bottomArea.show(menu);
+          void this.runAuthAction(serverId, "sign_out");
+        }
+      },
+      onCancel: () => {
+        this.activeConfirmation = undefined;
+        if (this.activeAuthMenu === menu) {
+          this.options.bottomArea.show(menu);
+        }
+      },
+    });
+    this.activeConfirmation = confirmation;
+    this.options.bottomArea.show(confirmation);
   }
 
   private async runAuthAction(serverId: string, action: McpAuthAction): Promise<void> {
@@ -135,10 +185,13 @@ export class McpServerManagerController {
     }
 
     const controller = new AbortController();
-    const block = new ActivityBlock(formatAuthOperationStart(serverId, action));
+    const block =
+      action === "sign_out" ? undefined : new ActivityBlock(formatAuthOperationStart(serverId));
     const operation = { controller, block, serverId };
     this.authOperation = operation;
-    this.options.transcript.addChild(block);
+    if (block) {
+      this.options.transcript.addChild(block);
+    }
     menu.setOperation(formatAuthMenuOperation(action));
     this.options.tui.requestRender();
 
@@ -157,22 +210,31 @@ export class McpServerManagerController {
       server.oauth = { type: "oauth2", ...status };
       if (action === "sign_out") {
         server.enabled = false;
-        this.reloadRequired ||= wasEnabled;
-        block.setSettled(
+        const wasPersistedEnabled = this.persistedEnabledServerIds.has(serverId);
+        if (wasPersistedEnabled) {
+          const nextEnabled = [...this.persistedEnabledServerIds].filter((id) => id !== serverId);
+          this.options.saveEnabledServerIds(nextEnabled);
+          this.persistedEnabledServerIds = new Set(nextEnabled);
+          this.activeManager?.markServerPersistedDisabled(serverId);
+        }
+        this.reloadRequired ||= wasEnabled || wasPersistedEnabled;
+        this.options.showNotice?.(
           `Signed out of MCP OAuth server ${singleLine(serverId)}. The server has been disabled.`,
         );
       } else {
         this.reloadRequired ||= server.enabled;
-        block.setSettled(`MCP OAuth authorized: ${singleLine(serverId)}.`);
+        block?.setSettled(`MCP OAuth authorized: ${singleLine(serverId)}.`);
       }
     } catch (error) {
       if (this.authOperation !== operation) {
         return;
       }
       if (controller.signal.aborted) {
-        block.setSettled(`MCP OAuth authorization cancelled: ${singleLine(serverId)}.`);
+        block?.setSettled(`MCP OAuth authorization cancelled: ${singleLine(serverId)}.`);
       } else {
-        this.options.transcript.removeChild(block);
+        if (block) {
+          this.options.transcript.removeChild(block);
+        }
         this.options.showError(error);
       }
     } finally {
@@ -187,7 +249,7 @@ export class McpServerManagerController {
   private runConfiguredAuthAction(
     serverId: string,
     action: McpAuthAction,
-    operation: { controller: AbortController; block: ActivityBlock; serverId: string },
+    operation: { controller: AbortController; block?: ActivityBlock; serverId: string },
     signal: AbortSignal,
   ): Promise<OAuthTokenStatus> {
     if (action === "sign_out") {
@@ -205,7 +267,7 @@ export class McpServerManagerController {
         if (this.authOperation !== operation) {
           return;
         }
-        operation.block.setActive(
+        operation.block?.setActive(
           `Authorizing MCP server ${singleLine(serverId)} in your browser.`,
           {
             bodyLines: ["If the browser did not open, use this temporary URL:", url],
@@ -222,7 +284,7 @@ export class McpServerManagerController {
     if (!operation) {
       return;
     }
-    operation.block.setSettled(
+    operation.block?.setSettled(
       `MCP OAuth authorization cancelled: ${singleLine(operation.serverId)}.`,
     );
     operation.controller.abort(new Error("MCP OAuth authorization was cancelled."));
@@ -235,21 +297,30 @@ export class McpServerManagerController {
       return;
     }
     this.activeAuthMenu = undefined;
+    this.activeConfirmation = undefined;
     this.options.bottomArea.show(manager);
   }
 
   private closeInternal(changed: boolean): void {
     const manager = this.activeManager;
     const authMenu = this.activeAuthMenu;
-    if (!manager && !authMenu) {
+    const confirmation = this.activeConfirmation;
+    if (!manager && !authMenu && !confirmation) {
       return;
     }
 
-    const visible = authMenu && this.options.bottomArea.isShowing(authMenu) ? authMenu : manager;
+    const visible =
+      confirmation && this.options.bottomArea.isShowing(confirmation)
+        ? confirmation
+        : authMenu && this.options.bottomArea.isShowing(authMenu)
+          ? authMenu
+          : manager;
     this.activeManager = undefined;
     this.activeAuthMenu = undefined;
+    this.activeConfirmation = undefined;
     this.authOperation = undefined;
     this.servers = [];
+    this.persistedEnabledServerIds.clear();
 
     if (visible) {
       this.options.bottomArea.restore(visible);
@@ -258,11 +329,8 @@ export class McpServerManagerController {
   }
 }
 
-function formatAuthOperationStart(serverId: string, action: McpAuthAction): string {
-  const label = singleLine(serverId);
-  return action === "sign_out"
-    ? `Signing out of MCP OAuth server ${label}...`
-    : `Preparing OAuth authorization for MCP server ${label}...`;
+function formatAuthOperationStart(serverId: string): string {
+  return `Preparing OAuth authorization for MCP server ${singleLine(serverId)}...`;
 }
 
 function formatAuthMenuOperation(action: McpAuthAction): string {

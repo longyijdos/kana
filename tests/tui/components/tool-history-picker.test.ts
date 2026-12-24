@@ -22,7 +22,7 @@ describe("tool history picker", () => {
     expect(lines[1]).toBe("› Shell  bun test tests/tui/...");
     expect(lines[2]).toBe("  Edit  src/tui/tools/format.ts");
     expect(lines[3]).toBe("  custom_lookup");
-    expect(lines[4]).toBe("Enter inspect · ↑/↓ select · ←/→ page · Esc close");
+    expect(lines[4]).toBe("↑/↓ move · ←/→ page · Enter inspect · Esc close");
     expect(lines).toHaveLength(5);
   });
 
@@ -77,7 +77,7 @@ describe("tool history picker", () => {
       "  Tool 3",
       "› Tool 4",
       "… 1 more tools",
-      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+      "↑/↓ move · ←/→ page · Enter inspect · Esc close",
     ]);
 
     picker.handleInput("\r");

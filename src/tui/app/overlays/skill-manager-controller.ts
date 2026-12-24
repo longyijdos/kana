@@ -55,7 +55,7 @@ export class SkillManagerController {
   }
 
   private finish(decision: SkillManagerDecision): void {
-    if (!decision.changed) {
+    if (decision.type === "cancel" || !decision.changed) {
       this.close();
       return;
     }

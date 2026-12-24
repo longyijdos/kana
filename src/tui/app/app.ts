@@ -16,8 +16,8 @@ import { ConversationRuntime, type ConversationRuntimeEvent } from "@/kana";
 import { createNoopLogger, type Logger } from "@/logging";
 import type { McpOAuthHttpDiagnosticEvent } from "@/mcp";
 import { formatError } from "@/utils";
-import { ChoicePrompt, Editor, TextBlock, Transcript } from "../components";
-import type { Terminal } from "../runtime";
+import { createConfirmationPrompt, Editor, TextBlock, Transcript } from "../components";
+import type { Component, Terminal } from "../runtime";
 import { isCtrlC, isCtrlO, isEscape, Tui } from "../runtime";
 import { applyTuiTheme } from "../theme";
 import { loadTuiTheme } from "../themes";
@@ -95,7 +95,7 @@ export class KanaTuiApp {
   private readonly getLogger: () => Logger;
   private readonly unsubscribeConversationEvents: () => void;
   private stopping = false;
-  private quitConfirmation?: ChoicePrompt<"quit" | "cancel">;
+  private quitConfirmation?: Component;
   private stopPromise?: Promise<void>;
   private resolveStopped!: () => void;
   private readonly stoppedPromise = new Promise<void>((resolve) => {
@@ -187,6 +187,8 @@ export class KanaTuiApp {
       tui: this.tui,
     });
     const showError = (error: unknown): void => this.errors.showInteractionError(error);
+    const showNotice = (text: string, tone: "error" | "muted" = "muted"): void =>
+      this.errors.showNotice(text, tone);
     const ui: TuiSharedContext = {
       editor: this.editor,
       bottomArea: this.bottomArea,
@@ -194,6 +196,7 @@ export class KanaTuiApp {
       tui: this.tui,
       richText,
       showError,
+      showNotice,
       getLogger: this.getLogger,
     };
     this.mcpLifecycle = new McpLifecycleController({
@@ -307,6 +310,7 @@ export class KanaTuiApp {
         clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
         updateContextUsage: () => this.status.updateContextUsage(),
         showError,
+        showNotice,
         stop: () => {
           this.requestExit();
         },
@@ -451,20 +455,14 @@ export class KanaTuiApp {
     }
 
     this.editor.clear();
-    const prompt = new ChoicePrompt<"quit" | "cancel">({
+    const prompt = createConfirmationPrompt({
       title: "Memory is still being organized.",
       detail: "Quit now will cancel it. Daily entries are saved.",
-      options: [
-        { value: "cancel", label: "Cancel" },
-        { value: "quit", label: "Quit now" },
-      ],
-      defaultValue: "cancel",
-      onSelect: (decision) => {
-        if (decision === "quit") {
-          void this.stop();
-        } else {
-          this.cancelExit();
-        }
+      cancelLabel: "No, stay",
+      confirmLabel: "Yes, quit now",
+      tone: "warning",
+      onConfirm: () => {
+        void this.stop();
       },
       onCancel: () => this.cancelExit(),
     });

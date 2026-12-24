@@ -33,6 +33,7 @@ export class ToolApproval implements Component {
       options: createOptions(options),
       defaultValue: "yes",
       titleColor: tuiTheme.warning,
+      cancelLabel: "deny",
       highlight: highlightOverwriteMarker,
       onSelect: onDecision,
       onCancel: () => onDecision("no"),

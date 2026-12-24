@@ -60,25 +60,26 @@ export class ToolHistoryController {
       return;
     }
 
-    // The picker relinquishes the bottom directly to the inspector: no editor
-    // restore in between, so the explicit /tools transition never flashes the
-    // editor. The inspector only gets the stable id; it re-resolves the block.
+    // Keep the picker instance alive so Esc from the inspector returns to the
+    // same snapshot and selection without flashing the editor in between.
     const picker = this.activePicker;
-    const wasVisible = picker !== undefined && this.options.bottomArea.isShowing(picker);
-    const hadFocus = picker !== undefined && this.options.bottomArea.hasFocus(picker);
-    this.relinquish();
+    if (!picker) {
+      return;
+    }
 
-    if (!this.options.contentViewer.openTool(decision.toolCallId) && wasVisible && picker) {
-      this.options.bottomArea.restore(picker, hadFocus);
+    if (
+      !this.options.contentViewer.openTool(decision.toolCallId, () => this.returnToPicker(picker))
+    ) {
+      this.close();
     }
   }
 
-  // Clears picker ownership without restoring the bottom or touching focus.
-  // Used when the inspector replaces the picker directly via Enter, so the
-  // controller never tracks a bottom view it no longer owns. The caller keeps
-  // the bottom and focus.
-  relinquish(): void {
-    this.activePicker = undefined;
+  private returnToPicker(picker: ToolHistoryPicker): void {
+    if (this.activePicker !== picker) {
+      return;
+    }
+
+    this.options.bottomArea.show(picker);
   }
 
   // Newest first mirrors Ctrl+O. Include every ToolCallBlock regardless of state,

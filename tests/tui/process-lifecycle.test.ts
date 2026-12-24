@@ -489,7 +489,7 @@ describe("Kana TUI shutdown", () => {
   });
 
   for (const trigger of ["/quit", "Ctrl+C"] as const) {
-    test(`${trigger} confirms active memory, defaults to Cancel, and supports Quit now`, async () => {
+    test(`${trigger} confirms active memory, defaults to No, stay, and supports Yes, quit now`, async () => {
       let handleInput!: (data: string) => void;
       let terminalStopCount = 0;
       const options = createOptions();
@@ -525,7 +525,8 @@ describe("Kana TUI shutdown", () => {
       app.start();
       requestExit();
       expect(render()).toContain("Memory is still being organized.");
-      expect(render()).toContain("› Cancel");
+      expect(render()).toContain("› No, stay");
+      expect(render()).toContain("Yes, quit now");
       expect(render()).not.toContain("Wait and quit");
       expect(terminalStopCount).toBe(0);
 

@@ -8,15 +8,15 @@ import { waitFor } from "../../../helpers/async-control";
 import { createTuiStub } from "../app-fixture";
 
 describe("MCP server manager controller", () => {
-  test("saves and reloads once when an edited draft closes", () => {
+  test("saves and reloads once when an edited draft is applied with enter", () => {
     const harness = createHarness();
 
     harness.controller.open();
-    harness.tui.getFocus()?.handleInput?.("\r");
+    harness.tui.getFocus()?.handleInput?.(" ");
     expect(harness.saved).toEqual([]);
     expect(harness.closed).toEqual([]);
 
-    harness.tui.getFocus()?.handleInput?.("\x1b");
+    harness.tui.getFocus()?.handleInput?.("\r");
 
     expect(harness.saved).toEqual([["filesystem", "github"]]);
     expect(harness.closed).toEqual([true]);
@@ -24,11 +24,22 @@ describe("MCP server manager controller", () => {
     expect(harness.layout.isBottom(harness.editor)).toBe(true);
   });
 
-  test("closes an unchanged draft without saving or reloading", () => {
+  test("discards an edited draft without saving or reloading on escape", () => {
     const harness = createHarness();
 
     harness.controller.open();
+    harness.tui.getFocus()?.handleInput?.(" ");
     harness.tui.getFocus()?.handleInput?.("\x1b");
+
+    expect(harness.saved).toEqual([]);
+    expect(harness.closed).toEqual([false]);
+  });
+
+  test("closes an unchanged draft without saving or reloading on enter", () => {
+    const harness = createHarness();
+
+    harness.controller.open();
+    harness.tui.getFocus()?.handleInput?.("\r");
 
     expect(harness.saved).toEqual([]);
     expect(harness.closed).toEqual([false]);
@@ -40,8 +51,8 @@ describe("MCP server manager controller", () => {
     });
 
     harness.controller.open();
+    harness.tui.getFocus()?.handleInput?.(" ");
     harness.tui.getFocus()?.handleInput?.("\r");
-    harness.tui.getFocus()?.handleInput?.("\x1b");
 
     expect(harness.controller.active).toBe(true);
     expect(harness.closed).toEqual([]);
@@ -148,6 +159,73 @@ describe("MCP server manager controller", () => {
     );
 
     expect(stripAnsi(transcript.render(100).join("\n"))).toContain("authorization failed");
+  });
+
+  test("confirms MCP OAuth sign-out and persists disablement even when draft toggles are cancelled", async () => {
+    const editor = new Editor({ model: "test-model" });
+    const transcript = new Transcript();
+    const layout = new AppLayout({ main: transcript, bottom: editor });
+    const tui = createTuiStub();
+    const saved: string[][] = [];
+    const closed: boolean[] = [];
+    const notices: string[] = [];
+    let signOutCalls = 0;
+    const controller = new McpServerManagerController({
+      editor,
+      bottomArea: new BottomAreaController({ layout, tui, fallback: editor }),
+      transcript,
+      tui,
+      loadServers: () => [
+        { id: "filesystem", type: "stdio", command: "npx", args: [], enabled: false },
+        {
+          id: "github",
+          type: "http",
+          url: "https://example.com/mcp",
+          enabled: true,
+          oauth: { type: "oauth2", state: "authorized", refreshable: true },
+        },
+      ],
+      saveEnabledServerIds: (ids) => saved.push(ids),
+      signOutServer: async () => {
+        signOutCalls += 1;
+        return { state: "unauthorized", refreshable: false };
+      },
+      showError: (error) => {
+        transcript.addChild(new TextBlock(error instanceof Error ? error.message : String(error)));
+      },
+      showNotice: (text) => notices.push(text),
+      onClose: (changed) => closed.push(changed),
+    });
+
+    controller.open();
+    // Toggle filesystem in draft, then open OAuth actions on github.
+    tui.getFocus()?.handleInput?.(" ");
+    tui.getFocus()?.handleInput?.("\x1b[B");
+    tui.getFocus()?.handleInput?.("A");
+    tui.getFocus()?.handleInput?.("\x1b[B");
+    tui.getFocus()?.handleInput?.("\r");
+
+    // Sign-out shows confirmation defaulting to No.
+    expect(stripAnsi(layout.render(80).join("\n"))).toContain("Sign out of MCP server?");
+    tui.getFocus()?.handleInput?.("\x1b");
+    expect(signOutCalls).toBe(0);
+    expect(stripAnsi(layout.render(80).join("\n"))).toContain("Sign out and disable");
+
+    // Confirm sign-out.
+    tui.getFocus()?.handleInput?.("\r");
+    tui.getFocus()?.handleInput?.("\x1b[B");
+    tui.getFocus()?.handleInput?.("\r");
+    await waitFor(() =>
+      notices.includes("Signed out of MCP OAuth server github. The server has been disabled."),
+    );
+    expect(stripAnsi(transcript.render(100).join("\n"))).not.toContain("Signed out of MCP");
+    expect(signOutCalls).toBe(1);
+    expect(saved).toEqual([[]]);
+
+    // Cancelling the manager discards the filesystem toggle but still reloads for the sign-out.
+    tui.getFocus()?.handleInput?.("\x1b");
+    expect(saved).toEqual([[]]);
+    expect(closed).toEqual([true]);
   });
 });
 

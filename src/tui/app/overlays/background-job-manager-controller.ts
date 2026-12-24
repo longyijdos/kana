@@ -3,9 +3,11 @@ import { shortId } from "@/utils";
 import {
   BackgroundJobManager,
   type BackgroundJobManagerAction,
+  createConfirmationPrompt,
   type Editor,
 } from "../../components";
-import type { Tui } from "../../runtime";
+import { singleLine } from "../../render";
+import type { Component, Tui } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type BackgroundJobManagerControllerOptions = {
@@ -14,11 +16,13 @@ export type BackgroundJobManagerControllerOptions = {
   tui: Tui;
   getJobs: () => BackgroundJobClient | undefined;
   showError: (error: unknown) => void;
+  showNotice?: (text: string, tone?: "error" | "muted") => void;
   onClose: () => void;
 };
 
 export class BackgroundJobManagerController {
   private manager?: BackgroundJobManager;
+  private activeBottom?: Component;
   private jobs?: BackgroundJobClient;
   private unsubscribe?: () => void;
   private killing = false;
@@ -38,19 +42,22 @@ export class BackgroundJobManagerController {
     this.manager = new BackgroundJobManager((action) => this.handleAction(action));
     this.unsubscribe = this.jobs?.subscribe(() => this.refresh());
     this.refresh();
-    this.options.bottomArea.show(this.manager);
+    this.show(this.manager);
   }
 
   close(): void {
-    const manager = this.manager;
-    if (!manager) {
+    if (!this.manager) {
       return;
     }
+    const activeBottom = this.activeBottom;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.manager = undefined;
+    this.activeBottom = undefined;
     this.jobs = undefined;
-    this.options.bottomArea.restore(manager);
+    if (activeBottom) {
+      this.options.bottomArea.restore(activeBottom);
+    }
     this.options.onClose();
   }
 
@@ -60,7 +67,7 @@ export class BackgroundJobManagerController {
         this.close();
         break;
       case "kill":
-        void this.kill(action.job);
+        this.showKillConfirmation(action.job);
         break;
       case "refresh":
         this.refresh();
@@ -71,18 +78,48 @@ export class BackgroundJobManagerController {
     }
   }
 
-  private refresh(notice?: string): void {
+  private showKillConfirmation(job: BackgroundJobSummary): void {
+    const prompt = createConfirmationPrompt({
+      title: "Stop background job?",
+      detail: `${shortId(job.id)} · ${singleLine(job.label)}`,
+      cancelLabel: "No, keep running",
+      confirmLabel: "Yes, stop",
+      escapeLabel: "back",
+      onConfirm: () => {
+        this.returnToManager();
+        void this.kill(job);
+      },
+      onCancel: () => this.returnToManager(),
+    });
+    this.show(prompt);
+  }
+
+  private show(component: Component): void {
+    if (!this.manager) {
+      return;
+    }
+    this.activeBottom = component;
+    this.options.bottomArea.show(component);
+  }
+
+  private returnToManager(): void {
+    if (this.manager) {
+      this.show(this.manager);
+    }
+  }
+
+  private refresh(): void {
     const manager = this.manager;
     if (!manager) {
       return;
     }
     try {
       const jobs = this.jobs?.list() ?? [];
-      manager.replaceJobs(jobs, notice ?? (this.jobs ? undefined : "No active session."));
+      manager.replaceJobs(jobs, this.jobs ? undefined : "No active session.");
       this.refreshPreview(manager.selectedJob?.id);
     } catch (error) {
       this.options.showError(error);
-      manager.replaceJobs([], "Unable to load Background Jobs.");
+      manager.replaceJobs([]);
     }
     this.options.tui.requestRender();
   }
@@ -111,14 +148,17 @@ export class BackgroundJobManagerController {
         source: "tui",
         reason: "Stopped from the /jobs manager.",
       });
-      this.refresh(`Stopping ${shortId(job.id)}...`);
+      this.refresh();
+      this.options.showNotice?.(`Stopping ${shortId(job.id)}...`);
       const result = await settlement;
-      this.refresh(
+      this.refresh();
+      this.options.showNotice?.(
         result ? `${shortId(result.id)} ${result.status}.` : "Background Job no longer available.",
+        result ? "muted" : "error",
       );
     } catch (error) {
       this.options.showError(error);
-      this.refresh("Unable to stop Background Job.");
+      this.refresh();
     } finally {
       this.killing = false;
     }

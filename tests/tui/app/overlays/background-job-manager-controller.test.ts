@@ -95,6 +95,7 @@ describe("background Job manager controller", () => {
     const layout = new AppLayout({ main: new Transcript(), bottom: editor });
     const tui = createTuiStub();
     const errors: unknown[] = [];
+    const notices: Array<{ text: string; tone?: "error" | "muted" }> = [];
     let closes = 0;
     const controller = new BackgroundJobManagerController({
       editor,
@@ -102,6 +103,7 @@ describe("background Job manager controller", () => {
       tui,
       getJobs: () => jobs,
       showError: (error) => errors.push(error),
+      showNotice: (text, tone) => notices.push({ text, tone }),
       onClose: () => {
         closes += 1;
       },
@@ -114,8 +116,18 @@ describe("background Job manager controller", () => {
     ]);
 
     tui.getFocus()?.handleInput?.("K");
+    expect(stripAnsi(tui.getFocus()?.render(100).join("\n") ?? "")).toContain(
+      "Stop background job?",
+    );
+    tui.getFocus()?.handleInput?.("\x1b");
+    expect(jobs.list()[0]?.status).toBe("running");
+
+    tui.getFocus()?.handleInput?.("K");
+    tui.getFocus()?.handleInput?.("\x1b[B");
+    tui.getFocus()?.handleInput?.("\r");
     await waitFor(() => jobs.list()[0]?.status === "cancelled");
     expect(stripAnsi(tui.getFocus()?.render(100).join("\n") ?? "")).toContain("cancelled");
+    expect(notices.at(-1)?.text).toContain("cancelled.");
     expect(jobs.context()).toEqual([]);
     expect(jobs.list()).toMatchObject([{ id: job.id, status: "cancelled" }]);
     expect(errors).toEqual([]);

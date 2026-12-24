@@ -44,6 +44,7 @@ export type TuiSharedContext = {
   readonly tui: Tui;
   readonly richText: TuiRichTextOptions;
   readonly showError: (error: unknown) => void;
+  readonly showNotice: (text: string, tone?: "error" | "muted") => void;
   readonly getLogger: () => Logger;
 };
 
@@ -103,7 +104,7 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
     toolApproval,
     forActiveSession,
   } = params;
-  const { editor, bottomArea, transcript, tui, richText, showError, getLogger } = ui;
+  const { editor, bottomArea, transcript, tui, richText, showError, showNotice, getLogger } = ui;
   const notifyCanStartQueuedRun = (): void => conversation.notifyCanStartQueuedRun();
 
   const skillManager = overlays.register(
@@ -130,6 +131,7 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
             authorizeServer: options.mcp.management.authorizeServer,
             signOutServer: options.mcp.management.signOutServer,
             showError,
+            showNotice,
             onClose: (changed) => {
               if (changed) {
                 void mcpLifecycle.reload();
@@ -167,6 +169,7 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
         conversation.scheduleInput(afterMinutes, message, scheduleOptions),
       cancel: (id) => conversation.cancelScheduledInput(id),
       showError,
+      showNotice,
       collapseLongPastes: options.ui.config.collapseLongPastes,
       onClose: notifyCanStartQueuedRun,
     }),
@@ -180,6 +183,7 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
       tui,
       getJobs: forActiveSession(options.conversation.getBackgroundJobs),
       showError,
+      showNotice,
       onClose: notifyCanStartQueuedRun,
     }),
     { blocksQueuedRuns: true, closeOnStop: true },
@@ -201,6 +205,7 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
       },
       renderOptions: richText,
       showError,
+      showNotice,
       onClose: notifyCanStartQueuedRun,
     }),
     { blocksQueuedRuns: true, closeOnStop: true },
@@ -209,10 +214,10 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
   const modelSelection = new ModelSelectionController({
     conversation,
     editor,
-    transcript,
     tui,
     bottomArea,
     status,
+    showNotice,
     showError,
     getLogger,
   });

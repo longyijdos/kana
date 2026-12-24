@@ -18,9 +18,8 @@ export {
   UserMessageBlock,
   WelcomeBlock,
 } from "./chat-blocks";
-export { ChoicePrompt } from "./choice-prompt";
+export { ChoicePrompt, createConfirmationPrompt } from "./choice-prompt";
 export { type ContentView, ContentViewer } from "./content-viewer";
-export { DeleteSessionConfirmation } from "./delete-session-confirmation";
 export {
   Editor,
   type EditorBackgroundActivityItem,

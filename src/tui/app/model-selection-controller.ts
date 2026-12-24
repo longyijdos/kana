@@ -1,7 +1,7 @@
 import type { ModelMetadata } from "@/core";
 import type { ConversationRuntime } from "@/kana";
 import type { Logger } from "@/logging";
-import { type Editor, TextBlock, type Transcript } from "../components";
+import type { Editor } from "../components";
 import type { Tui } from "../runtime";
 import type { BottomAreaController } from "./bottom-area-controller";
 import {
@@ -14,10 +14,10 @@ import type { StatusProjectionController } from "./status-projection-controller"
 export type ModelSelectionControllerOptions = {
   conversation: ConversationRuntime<TuiModelSelection>;
   editor: Editor;
-  transcript: Transcript;
   tui: Tui;
   bottomArea: BottomAreaController;
   status: StatusProjectionController;
+  showNotice: (text: string, tone?: "error" | "muted") => void;
   showError: (error: unknown) => void;
   getLogger: () => Logger;
 };
@@ -41,16 +41,13 @@ export class ModelSelectionController {
         formatModelSelection(this.options.conversation.state.model.metadata, reasoning),
       );
       this.options.status.updateContextUsage();
-      this.options.transcript.addChild(
-        new TextBlock(
-          `Switched to ${formatModelSelection(
-            this.options.conversation.state.model.metadata,
-            reasoning,
-            true,
-            true,
-          )}.`,
-          { color: "textMuted" },
-        ),
+      this.options.showNotice(
+        `Switched to ${formatModelSelection(
+          this.options.conversation.state.model.metadata,
+          reasoning,
+          true,
+          true,
+        )}.`,
       );
       this.options.getLogger().info("tui.model_switch_completed", logMetadata);
     } catch (error) {

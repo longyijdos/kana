@@ -19,11 +19,13 @@ describe("slash command options controller", () => {
 
     expect(harness.render()).toContain("Memory scope");
     expect(harness.render()).toContain("› Project");
+    expect(harness.render().some((line) => line.includes("Esc back"))).toBe(true);
 
     harness.input("\x1b[B");
     harness.input("\r");
 
     expect(harness.render()).toContain("Global compaction request (optional)");
+    expect(harness.render().some((line) => line.includes("Esc back"))).toBe(true);
 
     harness.input("Keep completed work");
     harness.input("\r");
@@ -154,6 +156,7 @@ describe("slash command options controller", () => {
 
     expect(harness.render()).toContain("Disable tool approvals?");
     expect(harness.render()).toContain("› No, keep current mode");
+    expect(harness.render().some((line) => line.includes("Esc back"))).toBe(true);
     expect(harness.renderRaw()).toContain(bold(color("Disable tool approvals?", tuiTheme.error)));
     expect(harness.approvalCalls).toEqual([]);
 

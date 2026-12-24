@@ -16,7 +16,7 @@ import {
 
 const SESSION_PICKER_VISIBLE_LIMIT = 10;
 const SESSION_PICKER_RESERVED_ROWS = 4;
-const SESSION_PICKER_FOOTER = ["Enter resume", "↑/↓ select", "←/→ page", "K delete", "Esc close"];
+const SESSION_PICKER_FOOTER = ["↑/↓ move", "←/→ page", "Enter resume", "D delete", "Esc close"];
 const ACTIVITY_COLUMN_WIDTH = 13;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -70,7 +70,7 @@ export class SessionPicker implements Component {
       return;
     }
 
-    if (data === "k" || data === "K") {
+    if (data === "d" || data === "D") {
       const session = this.sessions[this.viewport.selectedIndex];
 
       if (session) {

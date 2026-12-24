@@ -82,7 +82,7 @@ describe("global Ctrl+O", () => {
     const harness = createHarness({ tools: ["bun test"], sessions: [session] });
 
     harness.command("resume");
-    harness.press("K");
+    harness.press("D");
     expect(harness.render()).toContain("Delete session?");
     const confirmation = harness.internal.tui.getFocus();
 
@@ -141,7 +141,7 @@ describe("global Ctrl+O", () => {
     harness.command("tools");
     harness.press("\r");
 
-    expect(harness.internal.toolHistory.active).toBe(false);
+    expect(harness.internal.toolHistory.active).toBe(true);
     expect(harness.internal.contentViewer.active).toBe(true);
     expect(harness.render()).not.toContain("Tool history");
     expect(harness.render()).toContain("bun test");

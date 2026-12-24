@@ -35,6 +35,7 @@ export type ContentViewerOptions = {
   onNext?: () => void;
   visibleLimit?: number;
   followTail?: boolean;
+  cancelLabel?: string;
 };
 
 export class ContentViewer implements Component {
@@ -110,11 +111,13 @@ export class ContentViewer implements Component {
     this.contentLength = content.length;
     const rawTitle = formatViewerTitle(summarizeText(this.view.title));
 
+    const cancelLabel = this.options.cancelLabel ?? "close";
+
     if (content.length === 0) {
       return [
         truncateToWidth(rawTitle, width),
         color("No output yet.", tuiTheme.textMuted),
-        renderFooterHint(["Esc close"], width),
+        renderFooterHint([`Esc ${cancelLabel}`], width),
       ];
     }
 
@@ -156,8 +159,8 @@ export class ContentViewer implements Component {
 
     const footerParts =
       this.options.onPrevious !== undefined || this.options.onNext !== undefined
-        ? ["↑/↓ scroll", "←/→ page", "[/] tool", "Esc close"]
-        : ["↑/↓ scroll", "←/→ page", "Esc close"];
+        ? ["↑/↓ scroll", "←/→ page", "[/] tool", `Esc ${cancelLabel}`]
+        : ["↑/↓ scroll", "←/→ page", `Esc ${cancelLabel}`];
 
     lines.push(renderFooterHint(footerParts, width));
 

@@ -41,7 +41,7 @@ describe("MCP server manager", () => {
       "  command: npx -y @modelcontextprotocol/server-filesystem spoofed /workspace",
     );
     expect(rendered).toContain("  [ ] github  stdio");
-    expect(rendered).toContain("Enter toggle · ↑/↓ select · ←/→ page · Esc apply and close");
+    expect(rendered).toContain("↑/↓ move · ←/→ page · Space toggle · Enter apply · Esc cancel");
     expect(rendered.every((line) => !line.includes("\n") && !line.includes("\r"))).toBe(true);
 
     manager.handleInput("\x1b[B");
@@ -50,7 +50,7 @@ describe("MCP server manager", () => {
     expect(httpRendered).toContain("› [ ] remote  http");
     expect(httpRendered).toContain("  url: https://example.com/mcp spoofed · OAuth: unauthorized");
     expect(httpRendered).toContain(
-      "Enter toggle · ↑/↓ select · ←/→ page · A auth actions · Esc apply and close",
+      "↑/↓ move · ←/→ page · Space toggle · A auth · Enter apply · Esc cancel",
     );
   });
 
@@ -76,7 +76,7 @@ describe("MCP server manager", () => {
     expect(decisions).toEqual([{ type: "manage_auth", serverId: "github" }]);
   });
 
-  test("keeps toggles as a draft until escape applies once", () => {
+  test("keeps toggles as a draft until enter applies or escape cancels", () => {
     const decisions: McpServerManagerDecision[] = [];
     const manager = new McpServerManager(
       [
@@ -86,17 +86,21 @@ describe("MCP server manager", () => {
       (decision) => decisions.push(decision),
     );
 
-    manager.handleInput("\r");
+    manager.handleInput(" ");
     manager.handleInput("\x1b[B");
-    manager.handleInput("\r");
+    manager.handleInput(" ");
     expect(decisions).toEqual([]);
 
+    manager.handleInput("\r");
     manager.handleInput("\x1b");
     expect(decisions).toEqual([
       {
         type: "apply",
         enabledServerIds: ["filesystem"],
         changed: true,
+      },
+      {
+        type: "cancel",
       },
     ]);
   });
@@ -130,7 +134,7 @@ describe("MCP server manager", () => {
     expect(selectedServer(manager)).toBe("› [ ] server-1  stdio");
   });
 
-  test("reports an unchanged draft and renders an empty configuration", () => {
+  test("cancels an empty configuration with escape", () => {
     let decision: McpServerManagerDecision | undefined;
     const manager = new McpServerManager([], (nextDecision) => {
       decision = nextDecision;
@@ -142,8 +146,11 @@ describe("MCP server manager", () => {
       "Esc close",
     ]);
 
+    manager.handleInput("\r");
+    expect(decision).toBeUndefined();
+
     manager.handleInput("\x1b");
-    expect(decision).toEqual({ type: "apply", enabledServerIds: [], changed: false });
+    expect(decision).toEqual({ type: "cancel" });
   });
 });
 

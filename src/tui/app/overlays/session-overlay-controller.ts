@@ -1,29 +1,28 @@
 import type { KanaSessionMetadata } from "@/kana";
 import {
-  DeleteSessionConfirmation,
+  createConfirmationPrompt,
   type Editor,
   SessionPicker,
   type SessionPickerDecision,
-  TextBlock,
-  type Transcript,
 } from "../../components";
+import type { Component } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type SessionOverlayControllerOptions = {
   editor: Editor;
   bottomArea: BottomAreaController;
-  transcript: Transcript;
   listSessions: () => KanaSessionMetadata[];
   deleteSession: (sessionId: string) => Promise<boolean> | boolean;
   hasCurrentSession: () => boolean;
   onResume: (sessionId: string) => void;
   onStop: () => void;
+  onNotice: (text: string, tone?: "error" | "muted") => void;
   onError: (error: unknown) => void;
 };
 
 export class SessionOverlayController {
   private activePicker?: SessionPicker;
-  private activeDeleteConfirmation?: DeleteSessionConfirmation;
+  private activeDeleteConfirmation?: Component;
   private deletingSession = false;
 
   constructor(private readonly options: SessionOverlayControllerOptions) {}
@@ -74,8 +73,19 @@ export class SessionOverlayController {
   }
 
   private openDeleteConfirmation(session: KanaSessionMetadata): void {
-    const confirmation = new DeleteSessionConfirmation(session, (confirmed) => {
-      void this.finishDeleteConfirmation(session, confirmed);
+    const title = session.title || session.id;
+    const confirmation = createConfirmationPrompt({
+      title: "Delete session?",
+      detail: `${title}  ${session.id}`,
+      cancelLabel: "No, keep it",
+      confirmLabel: "Yes, delete",
+      escapeLabel: "back",
+      onConfirm: () => {
+        void this.finishDeleteConfirmation(session, true);
+      },
+      onCancel: () => {
+        void this.finishDeleteConfirmation(session, false);
+      },
     });
 
     this.activeDeleteConfirmation = confirmation;
@@ -110,18 +120,14 @@ export class SessionOverlayController {
       this.deletingSession = false;
     }
 
-    this.options.transcript.addChild(
-      new TextBlock(
-        deleted
-          ? `Deleted session ${session.title || session.id}.`
-          : `Session not found: ${session.id}`,
-        {
-          color: deleted ? "textMuted" : "error",
-        },
-      ),
-    );
     picker?.replaceSessions(this.options.listSessions());
     this.restorePicker(picker);
+    this.options.onNotice(
+      deleted
+        ? `Deleted session ${session.title || session.id}.`
+        : `Session not found: ${session.id}`,
+      deleted ? "muted" : "error",
+    );
   }
 
   private restorePicker(picker: SessionPicker | undefined): void {

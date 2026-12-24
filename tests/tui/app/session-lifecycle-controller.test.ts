@@ -37,6 +37,7 @@ describe("session lifecycle controller", () => {
       clearMcpOAuthBlocks: () => events.push("oauth:clear"),
       updateContextUsage: () => events.push("context:update"),
       showError: () => events.push("error"),
+      showNotice: () => events.push("notice"),
       stop: () => events.push("stop"),
       submitPrompt: async (prompt) => {
         events.push(`submit:${prompt}`);
