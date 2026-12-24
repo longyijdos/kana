@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ChoicePrompt } from "../../../src/tui/components";
+import { ChoicePrompt, createConfirmationPrompt } from "../../../src/tui/components";
 import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 
@@ -23,7 +23,7 @@ describe("choice prompt", () => {
       "Example session",
       "› No, keep it",
       "  Yes, delete",
-      "Enter select · ↑/↓ select",
+      "↑/↓ move · Enter select",
     ]);
     expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.heading)));
     expect(rendered[2]).toBe(color("› No, keep it", tuiTheme.accent));
@@ -69,7 +69,7 @@ describe("choice prompt", () => {
       " world'",
       "› Allow once",
       "  Deny",
-      "Enter select · …",
+      "↑/↓ move · Ente…",
     ]);
   });
 
@@ -111,7 +111,7 @@ describe("choice prompt", () => {
     expect(prompt.render(40, 10).map(stripAnsi)).toContain("detail line 5");
   });
 
-  test("selects with up and down without using left and right", () => {
+  test("clamps at boundaries and supports Home/End without using left and right", () => {
     let selected: string | undefined;
     const prompt = new ChoicePrompt({
       title: "Delete session?",
@@ -125,11 +125,19 @@ describe("choice prompt", () => {
       },
     });
 
+    // Pressing Up at the first option stays on the safe default rather than wrapping.
+    prompt.handleInput("\x1b[A");
     prompt.handleInput("\x1b[C");
-    prompt.handleInput("\x1b[B");
     prompt.handleInput("\r");
+    expect(selected).toBe("no");
 
+    prompt.handleInput("\x1b[F");
+    prompt.handleInput("\r");
     expect(selected).toBe("yes");
+
+    prompt.handleInput("\x1b[H");
+    prompt.handleInput("\r");
+    expect(selected).toBe("no");
   });
 
   test("cancels with escape when a cancel handler is provided", () => {
@@ -175,5 +183,33 @@ describe("choice prompt", () => {
     expect(nextPage.length).toBeLessThanOrEqual(6);
     expect(nextPage.some((line) => line.startsWith("› "))).toBe(true);
     expect(nextPage).not.toContain("› theme-1");
+  });
+
+  test("createConfirmationPrompt defaults safely to cancel and exposes the escape label", () => {
+    const events: string[] = [];
+    const prompt = createConfirmationPrompt({
+      title: "Delete item?",
+      detail: "Item details",
+      cancelLabel: "No, keep it",
+      confirmLabel: "Yes, delete",
+      escapeLabel: "back",
+      onConfirm: () => events.push("confirm"),
+      onCancel: () => events.push("cancel"),
+    });
+
+    const rendered = prompt.render(80);
+    expect(rendered[0]).toBe(bold(color("Delete item?", tuiTheme.error)));
+    expect(rendered.map(stripAnsi)).toEqual([
+      "Delete item?",
+      "Item details",
+      "› No, keep it",
+      "  Yes, delete",
+      "↑/↓ move · Enter select · Esc back",
+    ]);
+
+    prompt.handleInput("\x1b");
+    prompt.handleInput("\x1b[B");
+    prompt.handleInput("\r");
+    expect(events).toEqual(["cancel", "confirm"]);
   });
 });

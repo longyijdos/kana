@@ -19,6 +19,7 @@ describe("text prompt", () => {
     expect(visible[0]).toBe("Compaction request (optional)");
     expect(rendered[0]).toBe(bold(color("Compaction request (optional)", tuiTheme.heading)));
     expect(visible.some((line) => line.includes("❯ No additional request"))).toBe(true);
+    expect(visible.some((line) => line.includes("╭"))).toBe(false);
     expect(rendered.filter((line) => line.includes(CURSOR_MARKER))).toHaveLength(1);
     expect(visible.some((line) => line.includes("idle"))).toBe(false);
   });

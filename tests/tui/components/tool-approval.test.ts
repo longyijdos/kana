@@ -205,7 +205,7 @@ describe("tool approval", () => {
       },
     );
 
-    approval.handleInput("\x1b[A");
+    approval.handleInput("\x1b[B");
     approval.handleInput("\r");
 
     expect(decision).toBe("no");
