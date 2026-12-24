@@ -126,9 +126,19 @@ export class SubagentManager implements Component {
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
     }
     if (this.notice) lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
+    const selected = this.selectedSubagent;
     lines.push(
       renderFooterHint(
-        ["Enter transcript", "↑/↓ select", "←/→ page", "K cancel", "R refresh", "Esc close"],
+        this.subagents.length === 0
+          ? ["R refresh", "Esc close"]
+          : [
+              "↑/↓ move",
+              "←/→ page",
+              "Enter transcript",
+              ...(selected?.status === "running" ? ["K stop"] : []),
+              "R refresh",
+              "Esc close",
+            ],
         width,
       ),
     );

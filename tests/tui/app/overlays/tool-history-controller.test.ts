@@ -55,7 +55,7 @@ describe("tool history controller", () => {
       "  Shell  boom",
       "  Read  src/read.ts",
       "  Shell  echo short",
-      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+      "↑/↓ move · ←/→ page · Enter inspect · Esc close",
     ]);
   });
 
@@ -75,7 +75,7 @@ describe("tool history controller", () => {
     expect(lines).toEqual([
       "Tool history",
       "› Shell  echo only",
-      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+      "↑/↓ move · ←/→ page · Enter inspect · Esc close",
     ]);
     expect(lines.join("\n")).not.toContain("must stay hidden");
   });
@@ -96,7 +96,7 @@ describe("tool history controller", () => {
       "› Shell  cmd-c",
       "  Shell  cmd-b",
       "  Shell  cmd-a",
-      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+      "↑/↓ move · ←/→ page · Enter inspect · Esc close",
     ]);
   });
 
@@ -130,7 +130,7 @@ describe("tool history controller", () => {
       "› custom_lookup",
       "  Glob  src/**/*.ts",
       "  Edit  src/app.ts",
-      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+      "↑/↓ move · ←/→ page · Enter inspect · Esc close",
     ]);
     expect(lines.join("\n")).not.toContain("/etc/passwd");
     expect(lines.join("\n")).not.toContain("rm -rf");
@@ -145,7 +145,7 @@ describe("tool history controller", () => {
     controller.open();
     pressEnter(tui);
 
-    expect(controller.active).toBe(false);
+    expect(controller.active).toBe(true);
     expect(contentViewer.active).toBe(true);
     expect(restoreCalls).toEqual([]);
 
@@ -153,6 +153,7 @@ describe("tool history controller", () => {
     expect(rendered[0]).toStartWith("Shell");
     expect(rendered.join("\n")).toContain("cmd-b");
     expect(rendered.join("\n")).not.toContain("cmd-a");
+    expect(rendered.at(-1)).toContain("Esc back");
   });
 
   test("selecting a non-latest entry keeps bracket navigation in transcript order", () => {
@@ -186,12 +187,15 @@ describe("tool history controller", () => {
     expect(viewerTitle(tui)).toBe("custom_lookup");
   });
 
-  test("picker to inspector never restores the editor in between", () => {
+  test("picker to inspector returns to the picker on escape without flashing the editor", () => {
     const transcript = new Transcript();
     transcript.addChild(createShellBlock("a", "a", "cmd-a"));
-    const { controller, tui, layout, editor, restoreCalls } = createHarness(transcript);
+    transcript.addChild(createShellBlock("b", "b", "cmd-b"));
+    const { controller, tui, contentViewer, layout, editor, restoreCalls } =
+      createHarness(transcript);
 
     controller.open();
+    picker(tui).handleInput("\x1b[B");
     pressEnter(tui);
 
     expect(restoreCalls).toEqual([]);
@@ -199,8 +203,16 @@ describe("tool history controller", () => {
     expect(layout.render(80, 24).join("\n")).not.toContain("editor");
     expect(layout.render(80, 24).join("\n")).toContain("cmd-a");
 
-    // The inspector's own close path restores the editor exactly once.
+    // Esc from the inspector returns to the same picker snapshot and selection.
     viewer(tui).handleInput("\x1b");
+    expect(contentViewer.active).toBe(false);
+    expect(controller.active).toBe(true);
+    expect(restoreCalls).toEqual([]);
+    expect(pickerLines(tui)).toContain("› Shell  cmd-a");
+
+    // A second Esc closes the picker and restores the editor once.
+    picker(tui).handleInput("\x1b");
+    expect(controller.active).toBe(false);
     expect(restoreCalls).toEqual([true]);
     expect(layout.isBottom(editor as Component)).toBe(true);
     expect(tui.getFocus()).toBe(editor);
@@ -335,7 +347,7 @@ describe("tool history controller", () => {
       "› Glob  **/*",
       "  Read  src/x line.ts",
       "  Shell  echo saferedtail",
-      "Enter inspect · ↑/↓ select · ←/→ page · Esc close",
+      "↑/↓ move · ←/→ page · Enter inspect · Esc close",
     ]);
 
     // The inspector keeps its own full-detail sanitization for the same data.
@@ -349,31 +361,23 @@ describe("tool history controller", () => {
     expect(body.join("\n")).toContain("echo safe");
   });
 
-  test("relinquish clears picker ownership without restoring the bottom", () => {
+  test("closing both overlays externally clears ownership cleanly without returning to the picker", () => {
     const transcript = new Transcript();
     transcript.addChild(createShellBlock("only", "short output", "echo short"));
-    const { controller, tui, contentViewer, layout, restoreCalls } = createHarness(transcript);
+    const { controller, tui, contentViewer, layout, editor } = createHarness(transcript);
 
     controller.open();
+    pressEnter(tui);
     expect(controller.active).toBe(true);
-
-    controller.relinquish();
-
-    expect(controller.active).toBe(false);
-    expect(restoreCalls).toEqual([]);
-    // The picker is still the bottom view; the caller decides the replacement.
-    expect(layout.isBottom(tui.getFocusedComponent() as Component)).toBe(true);
-
-    // The explicit /tools transition then opens the latest tool directly, still
-    // without any editor restore in between.
-    expect(contentViewer.openLatest()).toBe(true);
-    expect(restoreCalls).toEqual([]);
     expect(contentViewer.active).toBe(true);
-    expect(viewerLines(tui).join("\n")).toContain("echo short");
 
-    viewer(tui).handleInput("\x1b");
-    expect(restoreCalls).toEqual([true]);
+    controller.close();
+    contentViewer.close();
+
     expect(controller.active).toBe(false);
+    expect(contentViewer.active).toBe(false);
+    expect(layout.isBottom(editor as Component)).toBe(true);
+    expect(tui.getFocus()).toBe(editor);
   });
 });
 

@@ -124,6 +124,15 @@ describe("subagent manager controller", () => {
     expect((focused as SubagentManager).selectedSubagent?.id).toBe(started.id);
     expect(render()).toContain("Progress while inspecting");
     expect(reads).toBe(4);
+
+    // K opens a stop confirmation defaulting to keeping the subagent running.
+    focused?.handleInput?.("K");
+    expect(render()).toContain("Stop subagent?");
+    expect(render()).toContain("Esc back");
+    focused?.handleInput?.("\x1b");
+    expect(focused).toBe(list);
+    expect(client.list().find((item) => item.id === started.id)?.status).toBe("running");
+
     focused?.handleInput?.("\x1b");
     expect(controller.active).toBe(false);
     expect(focused).toBe(editor);

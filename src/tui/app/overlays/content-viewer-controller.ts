@@ -17,6 +17,7 @@ export class ContentViewerController {
   // Stable identity of the inspected tool; indexes into the live transcript
   // are re-resolved on every navigation instead of being cached.
   private activeToolId?: string;
+  private activeToolOnBack?: () => void;
 
   constructor(private readonly options: ContentViewerControllerOptions) {}
 
@@ -34,6 +35,7 @@ export class ContentViewerController {
       return false;
     }
 
+    this.activeToolOnBack = undefined;
     this.showTool(block);
     return true;
   }
@@ -42,13 +44,14 @@ export class ContentViewerController {
   // /tools history. Returns false when the transcript no longer contains it.
   // The same id drives [ / ] navigation, so a picker selection lines up with
   // transcript chronology without any index bookkeeping here.
-  openTool(toolCallId: string): boolean {
+  openTool(toolCallId: string, onBack?: () => void): boolean {
     const block = this.collectToolBlocks().find((candidate) => candidate.toolCallId === toolCallId);
 
     if (!block) {
       return false;
     }
 
+    this.activeToolOnBack = onBack;
     this.showTool(block);
     return true;
   }
@@ -61,14 +64,13 @@ export class ContentViewerController {
     return this.navigateTool(1);
   }
 
-  open(view: ContentView, onClose?: () => void): void {
+  open(view: ContentView, onBack?: () => void): void {
     this.close();
     this.activeToolId = undefined;
+    this.activeToolOnBack = undefined;
     this.showViewer(view, {
-      onClose: () => {
-        this.close();
-        onClose?.();
-      },
+      ...(onBack ? { cancelLabel: "back" } : {}),
+      onClose: () => this.handleViewerClose(onBack),
     });
   }
 
@@ -81,6 +83,7 @@ export class ContentViewerController {
 
     this.activeViewer = undefined;
     this.activeToolId = undefined;
+    this.activeToolOnBack = undefined;
     this.options.bottomArea.restore(viewer);
   }
 
@@ -89,15 +92,38 @@ export class ContentViewerController {
   // own viewport so every tool opens at the top.
   private showTool(block: ToolCallBlock): void {
     this.activeToolId = block.toolCallId;
+    const onBack = this.activeToolOnBack;
     this.showViewer(block.getToolDetailView(), {
+      ...(onBack ? { cancelLabel: "back" } : {}),
+      onClose: () => this.handleViewerClose(onBack),
       onPrevious: () => void this.showPreviousTool(),
       onNext: () => void this.showNextTool(),
     });
   }
 
+  private handleViewerClose(onBack?: () => void): void {
+    const viewer = this.activeViewer;
+    if (!viewer) {
+      return;
+    }
+
+    this.activeViewer = undefined;
+    this.activeToolId = undefined;
+    this.activeToolOnBack = undefined;
+    onBack?.();
+    if (this.options.bottomArea.isShowing(viewer)) {
+      this.options.bottomArea.restore(viewer);
+    }
+  }
+
   private showViewer(
     view: ContentView,
-    options?: { onClose?: () => void; onPrevious?: () => void; onNext?: () => void },
+    options?: {
+      onClose?: () => void;
+      onPrevious?: () => void;
+      onNext?: () => void;
+      cancelLabel?: string;
+    },
   ): void {
     const viewer = new ContentViewer(view, {
       onClose: () => this.close(),

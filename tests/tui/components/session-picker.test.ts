@@ -1,14 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { KanaSessionMetadata } from "@/kana";
-import {
-  DeleteSessionConfirmation,
-  SessionPicker,
-  type SessionPickerDecision,
-} from "../../../src/tui/components";
+import { SessionPicker, type SessionPickerDecision } from "../../../src/tui/components";
 import { bold, color, stripAnsi } from "../../../src/tui/render";
 import { tuiTheme } from "../../../src/tui/theme";
 
-const HELP_LINE = "Enter resume · ↑/↓ select · ←/→ page · K delete · Esc close";
+const HELP_LINE = "↑/↓ move · ←/→ page · Enter resume · D delete · Esc close";
 const NOW = Date.parse("2026-09-23T12:00:00.000Z");
 
 const sessions: KanaSessionMetadata[] = [
@@ -84,17 +80,17 @@ describe("session picker", () => {
     ]);
   });
 
-  test("requests deletion with k or K instead of resuming", () => {
+  test("requests deletion with d or D instead of resuming", () => {
     const decisions: SessionPickerDecision[] = [];
     const picker = createPicker(sessions, (decision) => decisions.push(decision));
 
     picker.handleInput("\x1b[B");
-    picker.handleInput("K");
+    picker.handleInput("D");
 
     expect(decisions).toEqual([{ type: "delete", session: sessions[1]! }]);
 
     picker.handleInput("\x1b[A");
-    picker.handleInput("k");
+    picker.handleInput("d");
 
     expect(decisions).toEqual([
       { type: "delete", session: sessions[1]! },
@@ -106,19 +102,9 @@ describe("session picker", () => {
     const decisions: SessionPickerDecision[] = [];
     const picker = createPicker([], (decision) => decisions.push(decision));
 
-    picker.handleInput("K");
+    picker.handleInput("D");
 
     expect(decisions).toEqual([]);
-  });
-
-  test("uses danger only for the delete confirmation title", () => {
-    const confirmation = new DeleteSessionConfirmation(sessions[0]!, () => {});
-    const rendered = confirmation.render(100);
-
-    expect(rendered[0]).toBe(bold(color("Delete session?", tuiTheme.error)));
-    expect(rendered.find((line) => line.includes("No, keep it"))).toBe(
-      color("› No, keep it", tuiTheme.accent),
-    );
   });
 
   test("cancels with escape", () => {

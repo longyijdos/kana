@@ -3,9 +3,11 @@ import { shortId } from "@/utils";
 import {
   BackgroundJobManager,
   type BackgroundJobManagerAction,
+  createConfirmationPrompt,
   type Editor,
 } from "../../components";
-import type { Tui } from "../../runtime";
+import { singleLine } from "../../render";
+import type { Component, Tui } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type BackgroundJobManagerControllerOptions = {
@@ -19,6 +21,7 @@ export type BackgroundJobManagerControllerOptions = {
 
 export class BackgroundJobManagerController {
   private manager?: BackgroundJobManager;
+  private activeBottom?: Component;
   private jobs?: BackgroundJobClient;
   private unsubscribe?: () => void;
   private killing = false;
@@ -38,19 +41,22 @@ export class BackgroundJobManagerController {
     this.manager = new BackgroundJobManager((action) => this.handleAction(action));
     this.unsubscribe = this.jobs?.subscribe(() => this.refresh());
     this.refresh();
-    this.options.bottomArea.show(this.manager);
+    this.show(this.manager);
   }
 
   close(): void {
-    const manager = this.manager;
-    if (!manager) {
+    if (!this.manager) {
       return;
     }
+    const activeBottom = this.activeBottom;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.manager = undefined;
+    this.activeBottom = undefined;
     this.jobs = undefined;
-    this.options.bottomArea.restore(manager);
+    if (activeBottom) {
+      this.options.bottomArea.restore(activeBottom);
+    }
     this.options.onClose();
   }
 
@@ -60,7 +66,7 @@ export class BackgroundJobManagerController {
         this.close();
         break;
       case "kill":
-        void this.kill(action.job);
+        this.showKillConfirmation(action.job);
         break;
       case "refresh":
         this.refresh();
@@ -68,6 +74,36 @@ export class BackgroundJobManagerController {
       case "select":
         this.refreshPreview(action.job.id);
         break;
+    }
+  }
+
+  private showKillConfirmation(job: BackgroundJobSummary): void {
+    const prompt = createConfirmationPrompt({
+      title: "Stop background job?",
+      detail: `${shortId(job.id)} · ${singleLine(job.label)}`,
+      cancelLabel: "No, keep running",
+      confirmLabel: "Yes, stop",
+      escapeLabel: "back",
+      onConfirm: () => {
+        this.returnToManager();
+        void this.kill(job);
+      },
+      onCancel: () => this.returnToManager(),
+    });
+    this.show(prompt);
+  }
+
+  private show(component: Component): void {
+    if (!this.manager) {
+      return;
+    }
+    this.activeBottom = component;
+    this.options.bottomArea.show(component);
+  }
+
+  private returnToManager(): void {
+    if (this.manager) {
+      this.show(this.manager);
     }
   }
 

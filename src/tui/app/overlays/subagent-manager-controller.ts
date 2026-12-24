@@ -7,12 +7,14 @@ import type {
 } from "@/kana";
 import { shortId } from "@/utils";
 import {
+  createConfirmationPrompt,
   type Editor,
   type SubagentInspectionOptions,
   SubagentManager,
   type SubagentManagerAction,
 } from "../../components";
-import type { Tui } from "../../runtime";
+import { singleLine } from "../../render";
+import type { Component, Tui } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type SubagentManagerControllerOptions = {
@@ -29,6 +31,7 @@ export type SubagentManagerControllerOptions = {
 
 export class SubagentManagerController {
   private manager?: SubagentManager;
+  private activeBottom?: Component;
   private subagents?: KanaSubagentClient;
   private unsubscribe?: () => void;
   private cancelling = false;
@@ -50,17 +53,20 @@ export class SubagentManagerController {
       this.unsubscribe = this.subagents?.subscribe(() => this.refresh());
     }
     this.refresh();
-    this.options.bottomArea.show(this.manager);
+    this.show(this.manager);
   }
 
   close(): void {
-    const manager = this.manager;
-    if (!manager) return;
+    if (!this.manager) return;
+    const activeBottom = this.activeBottom;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.manager = undefined;
+    this.activeBottom = undefined;
     this.subagents = undefined;
-    this.options.bottomArea.restore(manager);
+    if (activeBottom) {
+      this.options.bottomArea.restore(activeBottom);
+    }
     this.options.onClose();
   }
 
@@ -76,7 +82,7 @@ export class SubagentManagerController {
         this.refreshPreview(action.subagent.id);
         break;
       case "cancel":
-        void this.cancel(action.subagent);
+        this.showStopConfirmation(action.subagent);
         break;
       case "inspect": {
         const inspection = this.subagents?.inspect(action.subagent.id);
@@ -85,6 +91,34 @@ export class SubagentManagerController {
         }
         break;
       }
+    }
+  }
+
+  private showStopConfirmation(subagent: KanaSubagentSummary): void {
+    const prompt = createConfirmationPrompt({
+      title: "Stop subagent?",
+      detail: `${shortId(subagent.id)} · ${subagent.profile} · run ${subagent.runNumber} · ${singleLine(subagent.label)}`,
+      cancelLabel: "No, keep running",
+      confirmLabel: "Yes, stop",
+      escapeLabel: "back",
+      onConfirm: () => {
+        this.returnToManager();
+        void this.cancel(subagent);
+      },
+      onCancel: () => this.returnToManager(),
+    });
+    this.show(prompt);
+  }
+
+  private show(component: Component): void {
+    if (!this.manager) return;
+    this.activeBottom = component;
+    this.options.bottomArea.show(component);
+  }
+
+  private returnToManager(): void {
+    if (this.manager) {
+      this.show(this.manager);
     }
   }
 

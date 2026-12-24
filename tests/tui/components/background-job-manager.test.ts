@@ -25,9 +25,11 @@ describe("background Job manager", () => {
     expect(rendered).toContain("output tail (non-consuming)");
     expect(rendered).toContain("line two");
     expect(rendered).not.toContain("\u001b[31m");
+    expect(rendered).not.toContain("K stop");
 
     manager.handleInput("K");
     manager.handleInput("\x1b[B");
+    expect(stripAnsi(manager.render(100).join("\n"))).toContain("K stop");
     manager.handleInput("K");
     manager.handleInput("R");
     manager.handleInput("\x1b");

@@ -1,12 +1,13 @@
 import type { KanaSessionMetadata } from "@/kana";
 import {
-  DeleteSessionConfirmation,
+  createConfirmationPrompt,
   type Editor,
   SessionPicker,
   type SessionPickerDecision,
   TextBlock,
   type Transcript,
 } from "../../components";
+import type { Component } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
 export type SessionOverlayControllerOptions = {
@@ -23,7 +24,7 @@ export type SessionOverlayControllerOptions = {
 
 export class SessionOverlayController {
   private activePicker?: SessionPicker;
-  private activeDeleteConfirmation?: DeleteSessionConfirmation;
+  private activeDeleteConfirmation?: Component;
   private deletingSession = false;
 
   constructor(private readonly options: SessionOverlayControllerOptions) {}
@@ -74,8 +75,19 @@ export class SessionOverlayController {
   }
 
   private openDeleteConfirmation(session: KanaSessionMetadata): void {
-    const confirmation = new DeleteSessionConfirmation(session, (confirmed) => {
-      void this.finishDeleteConfirmation(session, confirmed);
+    const title = session.title || session.id;
+    const confirmation = createConfirmationPrompt({
+      title: "Delete session?",
+      detail: `${title}  ${session.id}`,
+      cancelLabel: "No, keep it",
+      confirmLabel: "Yes, delete",
+      escapeLabel: "back",
+      onConfirm: () => {
+        void this.finishDeleteConfirmation(session, true);
+      },
+      onCancel: () => {
+        void this.finishDeleteConfirmation(session, false);
+      },
     });
 
     this.activeDeleteConfirmation = confirmation;

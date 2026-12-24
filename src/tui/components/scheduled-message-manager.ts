@@ -136,7 +136,7 @@ export class ScheduledMessageManager implements Component {
     }
     lines.push(
       renderFooterHint(
-        ["↑/↓ select", "←/→ page", "A add", "D delete", "R refresh", "Esc close"],
+        ["↑/↓ move", "←/→ page", "A add", "D delete", "R refresh", "Esc close"],
         width,
       ),
     );

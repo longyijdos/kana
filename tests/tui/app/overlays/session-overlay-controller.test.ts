@@ -7,7 +7,7 @@ import { Editor, Transcript } from "../../../../src/tui/components";
 import { stripAnsi } from "../../../../src/tui/render";
 import { createTuiStub } from "../app-fixture";
 
-const HELP_LINE = "Enter resume · ↑/↓ select · ←/→ page · K delete · Esc close";
+const HELP_LINE = "↑/↓ move · ←/→ page · Enter resume · D delete · Esc close";
 
 const session: KanaSessionMetadata = {
   id: "session-1",
@@ -55,13 +55,14 @@ describe("session overlay controller", () => {
     expect(harness.render()).toContain("test-model");
   });
 
-  test("opens the delete confirmation with k instead of resuming", () => {
+  test("opens the delete confirmation with d instead of resuming", () => {
     const harness = createHarness({ sessions: [session], deleteSession: () => true });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
 
     expect(harness.focused()).toContain("Delete session?");
+    expect(harness.focused()).toContain("Esc back");
     expect(harness.render()).not.toContain("Sessions");
     expect(harness.events).toEqual([]);
   });
@@ -74,7 +75,7 @@ describe("session overlay controller", () => {
 
     harness.controller.openResume();
     harness.press("\x1b[B");
-    harness.press("k");
+    harness.press("d");
 
     expect(harness.focused()).toContain("Delete session?");
 
@@ -99,7 +100,7 @@ describe("session overlay controller", () => {
     });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
     await flush();
@@ -130,7 +131,7 @@ describe("session overlay controller", () => {
     });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
     await flush();
@@ -153,7 +154,7 @@ describe("session overlay controller", () => {
     });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
     await flush();
@@ -178,7 +179,7 @@ describe("session overlay controller", () => {
     const harness = createHarness({ sessions, deleteSession: () => deletion });
 
     harness.controller.openResume();
-    harness.press("K");
+    harness.press("D");
     harness.press("\x1b[B");
     harness.press("\r");
 

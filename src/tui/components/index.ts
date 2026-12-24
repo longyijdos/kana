@@ -20,7 +20,6 @@ export {
 } from "./chat-blocks";
 export { ChoicePrompt, createConfirmationPrompt } from "./choice-prompt";
 export { type ContentView, ContentViewer } from "./content-viewer";
-export { DeleteSessionConfirmation } from "./delete-session-confirmation";
 export {
   Editor,
   type EditorBackgroundActivityItem,

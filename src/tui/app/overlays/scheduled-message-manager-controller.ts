@@ -1,6 +1,7 @@
 import type { ConversationScheduledInputCancellation, WakeEvent } from "@/kana";
 import {
   ChoicePrompt,
+  createConfirmationPrompt,
   type Editor,
   ScheduledMessageManager,
   type ScheduledMessageManagerAction,
@@ -92,6 +93,7 @@ export class ScheduledMessageManagerController {
         { value: "repeat", label: "Repeating" },
       ],
       defaultValue: repeat ? "repeat" : "once",
+      cancelLabel: "back",
       onSelect: (choice) => this.showDelayChoices(choice === "repeat"),
       onCancel: () => this.returnToManager(),
     });
@@ -109,6 +111,7 @@ export class ScheduledMessageManagerController {
         { value: "custom", label: "Custom…" },
       ],
       defaultValue,
+      cancelLabel: "back",
       onSelect: (choice) => {
         if (choice === "custom") {
           this.showCustomDelay(repeat);
@@ -127,6 +130,7 @@ export class ScheduledMessageManagerController {
       title: error ? `Custom delay · ${error}` : "Custom delay (1m–24h)",
       initialValue,
       placeholder: "Examples: 3m, 90m, 2h",
+      cancelLabel: "back",
       collapseLongPastes: this.options.collapseLongPastes,
       onSubmit: (value) => {
         const result = parseCustomDelay(value);
@@ -153,6 +157,7 @@ export class ScheduledMessageManagerController {
       title: error ? `Scheduled message · ${error}` : "Scheduled message",
       initialValue,
       placeholder: "Message to send when the timer expires",
+      cancelLabel: "back",
       collapseLongPastes: this.options.collapseLongPastes,
       onSubmit: (value) => {
         const message = value.trim();
@@ -190,7 +195,7 @@ export class ScheduledMessageManagerController {
   }
 
   private showDeleteConfirmation(item: ScheduledMessageManagerItem): void {
-    const prompt = new ChoicePrompt<"no" | "yes">({
+    const prompt = createConfirmationPrompt({
       title: "Delete scheduled message?",
       detail: [
         `${formatLocalTimestamp(item.dueAt)} · ${item.origin === "agent" ? "Kana" : "you"}`,
@@ -198,17 +203,10 @@ export class ScheduledMessageManagerController {
         "Already queued messages are unaffected.",
         singleLine(item.message),
       ].join("\n"),
-      options: [
-        { value: "no", label: "No, keep it" },
-        { value: "yes", label: "Yes, delete" },
-      ],
-      defaultValue: "no",
-      onSelect: (decision) => {
-        if (decision === "no") {
-          this.returnToManager();
-          return;
-        }
-
+      cancelLabel: "No, keep it",
+      confirmLabel: "Yes, delete",
+      escapeLabel: "back",
+      onConfirm: () => {
         let result: ConversationScheduledInputCancellation;
         try {
           result = this.options.cancel(item.id);

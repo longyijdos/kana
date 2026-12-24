@@ -114,6 +114,15 @@ describe("background Job manager controller", () => {
     ]);
 
     tui.getFocus()?.handleInput?.("K");
+    expect(stripAnsi(tui.getFocus()?.render(100).join("\n") ?? "")).toContain(
+      "Stop background job?",
+    );
+    tui.getFocus()?.handleInput?.("\x1b");
+    expect(jobs.list()[0]?.status).toBe("running");
+
+    tui.getFocus()?.handleInput?.("K");
+    tui.getFocus()?.handleInput?.("\x1b[B");
+    tui.getFocus()?.handleInput?.("\r");
     await waitFor(() => jobs.list()[0]?.status === "cancelled");
     expect(stripAnsi(tui.getFocus()?.render(100).join("\n") ?? "")).toContain("cancelled");
     expect(jobs.context()).toEqual([]);

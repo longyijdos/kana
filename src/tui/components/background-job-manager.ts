@@ -119,7 +119,16 @@ export class BackgroundJobManager implements Component {
       lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
     }
     lines.push(
-      renderFooterHint(["↑/↓ select", "←/→ page", "K stop", "R refresh", "Esc close"], width),
+      renderFooterHint(
+        [
+          "↑/↓ move",
+          "←/→ page",
+          ...(selected && isActive(selected) ? ["K stop"] : []),
+          "R refresh",
+          "Esc close",
+        ],
+        width,
+      ),
     );
     return lines;
   }

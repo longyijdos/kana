@@ -108,7 +108,7 @@ export class ToolHistoryPicker implements Component {
       lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "tools"));
     }
 
-    lines.push(renderFooterHint(["Enter inspect", "↑/↓ select", "←/→ page", "Esc close"], width));
+    lines.push(renderFooterHint(["↑/↓ move", "←/→ page", "Enter inspect", "Esc close"], width));
     return lines;
   }
 }
