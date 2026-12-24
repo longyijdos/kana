@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
-import { McpClient, type McpProgress, StdioClientTransport } from "@/mcp";
+import {
+  McpClient,
+  type McpProgress,
+  StdioClientTransport,
+  StreamableHTTPClientTransport,
+} from "@/mcp";
+import { deferred } from "../helpers/async-control";
 
 const clients = new Set<McpClient>();
 
@@ -43,9 +49,63 @@ describe("MCP SDK integration", () => {
     await expect(pending).rejects.toThrow("Cancelled by test");
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(["echo", "slow"]);
   });
+
+  test("aborts a hanging stdio version-negotiation probe without waiting for timeout", async () => {
+    const client = createClient("hang-discover", 10_000);
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const pending = client.connect({ signal: controller.signal });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    controller.abort(new Error("Cancelled during stdio probe"));
+
+    await expect(pending).rejects.toThrow("Cancelled during stdio probe");
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
+  });
+
+  test("aborts a hanging HTTP version-negotiation probe immediately", async () => {
+    const fetchStarted = deferred<void>();
+    const methods: string[] = [];
+    let fetchAborted = false;
+    const transport = new StreamableHTTPClientTransport(new URL("https://mcp.example.test/mcp"), {
+      fetch: (_input, init) => {
+        methods.push(init?.method ?? "GET");
+        fetchStarted.resolve();
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              fetchAborted = true;
+              reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+    const client = new McpClient({
+      transport,
+      clientInfo: { name: "kana-test", version: "1.0.0" },
+      initializeTimeoutMs: 10_000,
+      requestTimeoutMs: 10_000,
+    });
+    clients.add(client);
+
+    const controller = new AbortController();
+    const pending = client.connect({ signal: controller.signal });
+    await fetchStarted.promise;
+
+    const abortedAt = Date.now();
+    controller.abort(new Error("Cancelled during HTTP probe"));
+
+    await expect(pending).rejects.toThrow("Cancelled during HTTP probe");
+    expect(fetchAborted).toBe(true);
+    expect(methods).toEqual(["POST"]);
+    expect(Date.now() - abortedAt).toBeLessThan(1_000);
+  });
 });
 
-function createClient(scenario: string): McpClient {
+function createClient(scenario: string, initializeTimeoutMs = 1_000): McpClient {
   const client = new McpClient({
     transport: new StdioClientTransport({
       command: process.execPath,
@@ -54,7 +114,7 @@ function createClient(scenario: string): McpClient {
       stderr: "ignore",
     }),
     clientInfo: { name: "kana-test", version: "1.0.0" },
-    initializeTimeoutMs: 1_000,
+    initializeTimeoutMs,
     requestTimeoutMs: 1_000,
   });
   clients.add(client);

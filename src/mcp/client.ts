@@ -22,6 +22,8 @@ type McpClientOptions = {
 export class McpClient implements McpManagedClient {
   private readonly client: Client;
   private closePromise?: Promise<void>;
+  private pendingTransportClose?: Promise<void>;
+  private transportAborted = false;
 
   constructor(private readonly options: McpClientOptions) {
     this.client = new Client(options.clientInfo, {
@@ -45,14 +47,36 @@ export class McpClient implements McpManagedClient {
   }
 
   async connect(options: { signal?: AbortSignal } = {}): Promise<void> {
+    const signal = options.signal;
+    if (signal?.aborted) {
+      this.transportAborted = true;
+      await this.close().catch(() => undefined);
+      throw signal.reason ?? new McpRequestCancelledError();
+    }
+
+    // The SDK version-negotiation probe ignores connect options.signal and
+    // only aborts early when the transport itself is closed.
+    const onAbort = () => {
+      this.transportAborted = true;
+      void this.closeTransport().catch(() => undefined);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       await this.client.connect(this.options.transport, {
-        signal: options.signal,
+        signal,
         timeout: this.options.initializeTimeoutMs ?? 30_000,
       });
+      if (signal?.aborted) {
+        throw signal.reason ?? new McpRequestCancelledError();
+      }
     } catch (error) {
-      await this.close();
+      await this.close().catch(() => undefined);
+      if (signal?.aborted) {
+        throw signal.reason ?? new McpRequestCancelledError();
+      }
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -100,11 +124,27 @@ export class McpClient implements McpManagedClient {
 
   private async closeInternal(): Promise<void> {
     try {
-      if (this.options.transport instanceof StreamableHTTPClientTransport) {
+      if (
+        !this.transportAborted &&
+        this.options.transport instanceof StreamableHTTPClientTransport
+      ) {
         await this.options.transport.terminateSession();
       }
     } finally {
-      await this.client.close();
+      try {
+        await this.closeTransport();
+      } finally {
+        await this.client.close();
+      }
     }
+  }
+
+  private closeTransport(): Promise<void> {
+    this.pendingTransportClose ??= Promise.resolve()
+      .then(() => this.options.transport.close())
+      .finally(() => {
+        this.pendingTransportClose = undefined;
+      });
+    return this.pendingTransportClose;
   }
 }

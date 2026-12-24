@@ -35,6 +35,9 @@ for await (const line of lines) {
 
 async function handleMessage(message: RpcMessage): Promise<void> {
   if (message.method === "server/discover" && message.id !== undefined) {
+    if (scenario === "hang-discover") {
+      return;
+    }
     await writeMessage({
       jsonrpc: "2.0",
       id: message.id,
