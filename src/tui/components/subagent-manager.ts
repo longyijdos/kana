@@ -39,7 +39,7 @@ export class SubagentManager implements Component {
   private profiles: readonly KanaSubagentProfile[] = [];
   private subagents: readonly KanaSubagentSummary[] = [];
   private preview?: { id: string; view: ContentView };
-  private notice?: string;
+  private diagnostic?: string;
 
   constructor(
     private readonly onAction: (action: SubagentManagerAction) => void,
@@ -54,13 +54,13 @@ export class SubagentManager implements Component {
   replace(
     profiles: readonly KanaSubagentProfile[],
     subagents: readonly KanaSubagentSummary[],
-    notice?: string,
+    diagnostic?: string,
   ): void {
     const selectedId = this.selectedSubagent?.id;
     const previousIndex = this.viewport.selectedIndex;
     this.profiles = profiles;
     this.subagents = subagents;
-    this.notice = notice;
+    this.diagnostic = diagnostic;
     const selectedIndex = selectedId
       ? this.subagents.findIndex((candidate) => candidate.id === selectedId)
       : -1;
@@ -125,7 +125,9 @@ export class SubagentManager implements Component {
       }
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
     }
-    if (this.notice) lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
+    if (this.diagnostic) {
+      lines.push(truncateToWidth(color(this.diagnostic, tuiTheme.textMuted), width));
+    }
     const selected = this.selectedSubagent;
     lines.push(
       renderFooterHint(
@@ -156,7 +158,7 @@ export class SubagentManager implements Component {
   }
 
   private configureViewport(availableHeight: number | undefined) {
-    const reservedRows = FIXED_ROWS + (this.notice ? 1 : 0);
+    const reservedRows = FIXED_ROWS + (this.diagnostic ? 1 : 0);
     let visibleLimit = visibleLimitForHeight(VISIBLE_LIMIT, availableHeight, reservedRows);
     this.viewport.setVisibleLimit(visibleLimit, this.subagents.length);
 
@@ -185,7 +187,7 @@ export class SubagentManager implements Component {
         ? 3
         : Math.max(
             0,
-            Math.min(3, Math.floor(availableHeight) - usedRows - 1 - (this.notice ? 1 : 0)),
+            Math.min(3, Math.floor(availableHeight) - usedRows - 1 - (this.diagnostic ? 1 : 0)),
           );
     if (maximum === 0) return [];
 

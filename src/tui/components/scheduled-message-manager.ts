@@ -34,7 +34,6 @@ export class ScheduledMessageManager implements Component {
   private readonly maximumVisibleMessages: number;
   private items: ScheduledMessageManagerItem[] = [];
   private snapshotAt = new Date();
-  private notice?: string;
 
   constructor(
     private readonly onAction: (action: ScheduledMessageManagerAction) => void,
@@ -44,13 +43,12 @@ export class ScheduledMessageManager implements Component {
     this.viewport = new ListViewport(this.maximumVisibleMessages);
   }
 
-  replaceItems(items: ScheduledMessageManagerItem[], notice?: string): void {
+  replaceItems(items: ScheduledMessageManagerItem[]): void {
     const selectedId = this.items[this.viewport.selectedIndex]?.id;
     const previousIndex = this.viewport.selectedIndex;
 
     this.items = items.map((item) => ({ ...item, dueAt: new Date(item.dueAt.getTime()) }));
     this.snapshotAt = new Date();
-    this.notice = notice;
 
     const selectedIndex = selectedId ? this.items.findIndex((item) => item.id === selectedId) : -1;
     this.viewport.moveTo(
@@ -95,9 +93,7 @@ export class ScheduledMessageManager implements Component {
     const lines = [truncateToWidth(renderPanelTitle("Scheduled messages", "process only"), width)];
 
     if (this.items.length === 0) {
-      lines.push(
-        color(this.notice ?? "No scheduled messages for this session.", tuiTheme.textMuted),
-      );
+      lines.push(color("No scheduled messages for this session.", tuiTheme.textMuted));
       lines.push(renderFooterHint(["A add", "R refresh", "Esc close"], width));
       return lines;
     }
@@ -130,9 +126,6 @@ export class ScheduledMessageManager implements Component {
 
     if (viewport.hiddenAfter > 0) {
       lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "messages"));
-    }
-    if (this.notice) {
-      lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
     }
     lines.push(
       renderFooterHint(

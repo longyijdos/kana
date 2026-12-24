@@ -16,6 +16,7 @@ export type BackgroundJobManagerControllerOptions = {
   tui: Tui;
   getJobs: () => BackgroundJobClient | undefined;
   showError: (error: unknown) => void;
+  showNotice?: (text: string, tone?: "error" | "muted") => void;
   onClose: () => void;
 };
 
@@ -107,18 +108,18 @@ export class BackgroundJobManagerController {
     }
   }
 
-  private refresh(notice?: string): void {
+  private refresh(): void {
     const manager = this.manager;
     if (!manager) {
       return;
     }
     try {
       const jobs = this.jobs?.list() ?? [];
-      manager.replaceJobs(jobs, notice ?? (this.jobs ? undefined : "No active session."));
+      manager.replaceJobs(jobs, this.jobs ? undefined : "No active session.");
       this.refreshPreview(manager.selectedJob?.id);
     } catch (error) {
       this.options.showError(error);
-      manager.replaceJobs([], "Unable to load Background Jobs.");
+      manager.replaceJobs([]);
     }
     this.options.tui.requestRender();
   }
@@ -147,14 +148,17 @@ export class BackgroundJobManagerController {
         source: "tui",
         reason: "Stopped from the /jobs manager.",
       });
-      this.refresh(`Stopping ${shortId(job.id)}...`);
+      this.refresh();
+      this.options.showNotice?.(`Stopping ${shortId(job.id)}...`);
       const result = await settlement;
-      this.refresh(
+      this.refresh();
+      this.options.showNotice?.(
         result ? `${shortId(result.id)} ${result.status}.` : "Background Job no longer available.",
+        result ? "muted" : "error",
       );
     } catch (error) {
       this.options.showError(error);
-      this.refresh("Unable to stop Background Job.");
+      this.refresh();
     } finally {
       this.killing = false;
     }

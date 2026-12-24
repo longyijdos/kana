@@ -25,6 +25,7 @@ export type SubagentManagerControllerOptions = {
   loadProfiles: () => LoadKanaSubagentProfilesResult;
   inspect: (inspection: KanaSubagentInspection, onBack: () => void) => void;
   showError: (error: unknown) => void;
+  showNotice?: (text: string, tone?: "error" | "muted") => void;
   onClose: () => void;
   renderOptions?: SubagentInspectionOptions;
 };
@@ -122,19 +123,19 @@ export class SubagentManagerController {
     }
   }
 
-  private refresh(notice?: string): void {
+  private refresh(): void {
     if (!this.manager) return;
     try {
       const loaded = this.options.loadProfiles();
       this.manager.replace(
         loaded.profiles,
         this.subagents?.list() ?? [],
-        notice ?? (this.subagents ? formatProfileDiagnostics(loaded) : "No active session."),
+        this.subagents ? formatProfileDiagnostics(loaded) : "No active session.",
       );
       this.refreshPreview(this.manager.selectedSubagent?.id);
     } catch (error) {
       this.options.showError(error);
-      this.manager.replace([], [], "Unable to load subagents.");
+      this.manager.replace([], []);
     }
     this.options.tui.requestRender();
   }
@@ -154,12 +155,14 @@ export class SubagentManagerController {
         source: "tui",
         reason: "Stopped from the /agents manager.",
       });
-      this.refresh(`Cancelling ${shortId(subagent.id)}...`);
+      this.refresh();
+      this.options.showNotice?.(`Stopping ${shortId(subagent.id)}...`);
       const result = await settlement;
-      this.refresh(`${shortId(result.id)} ${result.status}.`);
+      this.refresh();
+      this.options.showNotice?.(`${shortId(result.id)} ${result.status}.`);
     } catch (error) {
       this.options.showError(error);
-      this.refresh("Unable to cancel subagent.");
+      this.refresh();
     } finally {
       this.cancelling = false;
     }

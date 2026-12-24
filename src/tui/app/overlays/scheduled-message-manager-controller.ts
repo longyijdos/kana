@@ -26,6 +26,7 @@ export type ScheduledMessageManagerControllerOptions = {
   ) => WakeEvent;
   cancel: (id: string) => ConversationScheduledInputCancellation;
   showError: (error: unknown) => void;
+  showNotice?: (text: string, tone?: "error" | "muted") => void;
   collapseLongPastes?: boolean;
   onClose: () => void;
 };
@@ -179,7 +180,8 @@ export class ScheduledMessageManagerController {
         try {
           const event = this.options.schedule(afterMinutes, message, { repeat });
           this.returnToManager();
-          this.refresh(
+          this.refresh();
+          this.options.showNotice?.(
             `Scheduled for ${formatLocalTimestamp(event.dueAt)}.${repeat ? ` Repeats every ${afterMinutes} minutes.` : ""}`,
           );
         } catch (scheduleError) {
@@ -218,10 +220,12 @@ export class ScheduledMessageManagerController {
         }
 
         this.returnToManager();
-        this.refresh(
+        this.refresh();
+        this.options.showNotice?.(
           result === "not_found"
             ? "Task already changed or removed."
             : "Scheduled message deleted.",
+          result === "not_found" ? "error" : "muted",
         );
       },
       onCancel: () => this.returnToManager(),
@@ -230,7 +234,7 @@ export class ScheduledMessageManagerController {
     this.show(prompt);
   }
 
-  private refresh(notice?: string): void {
+  private refresh(): void {
     const manager = this.manager;
     if (!manager) {
       return;
@@ -245,11 +249,10 @@ export class ScheduledMessageManagerController {
           message: event.message,
           everyMinutes: event.everyMinutes,
         })),
-        notice,
       );
     } catch (error) {
       this.options.showError(error);
-      manager.replaceItems([], "Unable to load scheduled messages.");
+      manager.replaceItems([]);
     }
     this.options.tui.requestRender();
   }

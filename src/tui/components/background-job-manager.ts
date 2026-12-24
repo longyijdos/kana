@@ -26,7 +26,7 @@ export class BackgroundJobManager implements Component {
   private readonly viewport = new ListViewport(JOB_VISIBLE_LIMIT);
   private jobs: readonly BackgroundJobSummary[] = [];
   private preview?: BackgroundJobPeekSnapshot;
-  private notice?: string;
+  private emptyMessage?: string;
 
   constructor(private readonly onAction: (action: BackgroundJobManagerAction) => void) {}
 
@@ -35,11 +35,11 @@ export class BackgroundJobManager implements Component {
     return job ? job : undefined;
   }
 
-  replaceJobs(jobs: BackgroundJobSummary[], notice?: string): void {
+  replaceJobs(jobs: BackgroundJobSummary[], emptyMessage?: string): void {
     const selectedId = this.selectedJob?.id;
     const previousIndex = this.viewport.selectedIndex;
     this.jobs = jobs;
-    this.notice = notice;
+    this.emptyMessage = emptyMessage;
 
     const selectedIndex = selectedId
       ? this.jobs.findIndex((candidate) => candidate.id === selectedId)
@@ -81,7 +81,9 @@ export class BackgroundJobManager implements Component {
   render(width: number, availableHeight?: number): string[] {
     const lines = [truncateToWidth(renderPanelTitle("Background Jobs", "current session"), width)];
     if (this.jobs.length === 0) {
-      lines.push(color(this.notice ?? "No Background Jobs for this session.", tuiTheme.textMuted));
+      lines.push(
+        color(this.emptyMessage ?? "No Background Jobs for this session.", tuiTheme.textMuted),
+      );
       lines.push(renderFooterHint(["R refresh", "Esc close"], width));
       return lines;
     }
@@ -114,9 +116,6 @@ export class BackgroundJobManager implements Component {
         ),
       );
       lines.push(...this.renderPreview(width, availableHeight, lines.length));
-    }
-    if (this.notice) {
-      lines.push(truncateToWidth(color(this.notice, tuiTheme.textMuted), width));
     }
     lines.push(
       renderFooterHint(

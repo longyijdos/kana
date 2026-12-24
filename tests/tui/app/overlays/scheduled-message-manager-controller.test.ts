@@ -128,7 +128,7 @@ describe("scheduled message manager controller", () => {
     expect(harness.queue.pending).toHaveLength(1);
   });
 
-  test("handles a stale delete by stable ID and clears its warning on manual refresh", () => {
+  test("reports a stale delete through the notice channel by stable ID", () => {
     const harness = createHarness([wake("old", "Old reminder", "agent", 5)], {
       cancel: (id, queue) => {
         expect(id).toBe("old");
@@ -145,10 +145,8 @@ describe("scheduled message manager controller", () => {
 
     expect(harness.cancelled).toEqual(["old"]);
     expect(harness.renderFocus()).toContain("Replacement reminder");
-    expect(harness.renderFocus()).toContain("Task already changed or removed.");
-
-    harness.press("R");
     expect(harness.renderFocus()).not.toContain("Task already changed or removed.");
+    expect(harness.notices).toEqual([{ text: "Task already changed or removed.", tone: "error" }]);
   });
 });
 
@@ -172,6 +170,7 @@ function createHarness(initial: WakeEvent[] = [], options: HarnessOptions = {}) 
   const scheduled: Array<{ afterMinutes: number; message: string; repeat: boolean }> = [];
   const cancelled: string[] = [];
   const errors: unknown[] = [];
+  const notices: Array<{ text: string; tone?: "error" | "muted" }> = [];
   let loads = 0;
   let closes = 0;
   let nextId = 0;
@@ -207,6 +206,7 @@ function createHarness(initial: WakeEvent[] = [], options: HarnessOptions = {}) 
       return "future";
     },
     showError: (error) => errors.push(error),
+    showNotice: (text, tone) => notices.push({ text, tone }),
     collapseLongPastes: options.collapseLongPastes,
     onClose: () => {
       closes += 1;
@@ -222,6 +222,7 @@ function createHarness(initial: WakeEvent[] = [], options: HarnessOptions = {}) 
     scheduled,
     cancelled,
     errors,
+    notices,
     loadCount: () => loads,
     closeCount: () => closes,
     press(data: string) {
