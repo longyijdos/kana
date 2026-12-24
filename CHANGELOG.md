@@ -1,3 +1,12 @@
+## [0.17.1](https://github.com/longyijdos/kana/compare/v0.17.0...v0.17.1) (2026-12-24)
+
+Kana v0.17.1 fixes two bugs affecting oversized tool-result artifacts and resumed/forked sessions with interrupted hosted web searches. No configuration changes or session migrations are required.
+
+### Bug Fixes
+
+- Avoid floating-point rounding overflow in bounded artifact preview budgeting (`1 - 0.7` adding 1 extra byte) so oversized tool outputs keep their saved session artifact and retrievable locator instead of rolling back to plain truncation (#211).
+- Settle in-progress provider-hosted tools to `interrupted` on provider stream errors (preserving already completed items and leaving Session V8 history intact), distinguish interrupted hosted actions in single-row and collapsed TUI summaries, and replay historical hosted tool blocks statically without timers or `Esc to abort` hints to prevent per-second full-screen redraws after resume or fork (#212).
+
 ## [0.17.0](https://github.com/longyijdos/kana/compare/v0.16.0...v0.17.0) (2026-12-23)
 
 Kana v0.17.0 redesigns the TUI around a semantic theme system and height-stable tool grouping, preserves provider prompt caching across compaction, `/btw`, tools, memory, and `/fork`, automatically moves timed-out foreground `shell` commands to background Jobs, and unifies session state persistence and recovery on Session V8. Session V8 is not backward-compatible, `delegate_user_task` and `/task` have been removed, and custom user themes use a new semantic color schema; read the upgrade notes before updating.
