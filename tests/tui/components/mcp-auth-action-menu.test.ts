@@ -15,7 +15,7 @@ describe("MCP OAuth action menu", () => {
       "MCP OAuth · github spoofed",
       "Status: unauthorized",
       "› Authorize",
-      "Enter select · ↑/↓ select · Esc back",
+      "Enter select · Esc back",
     ]);
     menu.handleInput("\r");
     expect(decisions).toEqual([{ type: "action", action: "authorize" }]);

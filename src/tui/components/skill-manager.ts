@@ -22,11 +22,15 @@ export type SkillManagerItem = {
   mutable: boolean;
 };
 
-export type SkillManagerDecision = {
-  type: "apply";
-  enabledGlobalSkillNames: string[];
-  changed: boolean;
-};
+export type SkillManagerDecision =
+  | {
+      type: "apply";
+      enabledGlobalSkillNames: string[];
+      changed: boolean;
+    }
+  | {
+      type: "cancel";
+    };
 
 export class SkillManager implements Component {
   private readonly viewport: ListViewport;
@@ -49,6 +53,14 @@ export class SkillManager implements Component {
 
   handleInput(data: string): void {
     if (isEscape(data)) {
+      this.finish({ type: "cancel" });
+      return;
+    }
+
+    if (isEnter(data)) {
+      if (this.skills.length === 0) {
+        return;
+      }
       const enabledGlobalSkillNames = this.skills
         .filter((skill) => skill.scope === "global" && skill.enabled)
         .map((skill) => skill.name);
@@ -60,7 +72,7 @@ export class SkillManager implements Component {
       return;
     }
 
-    if (isEnter(data)) {
+    if (data === " ") {
       this.toggleSelected();
       return;
     }
@@ -130,9 +142,16 @@ export class SkillManager implements Component {
       lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", "skills"));
     }
 
+    const selected = this.skills[this.viewport.selectedIndex];
     lines.push(
       renderFooterHint(
-        ["Enter toggle automatic use", "↑/↓ select", "←/→ page", "Esc apply and close"],
+        [
+          "↑/↓ move",
+          "←/→ page",
+          ...(selected?.mutable ? ["Space toggle"] : []),
+          "Enter apply",
+          "Esc cancel",
+        ],
         width,
       ),
     );

@@ -46,12 +46,12 @@ describe("TUI MCP management", () => {
     const internal = app as unknown as AppInternals;
 
     internal.handleCommand({ name: "mcp", arguments: "", raw: "/mcp" });
-    internal.tui.getFocus()?.handleInput?.("\r");
+    internal.tui.getFocus()?.handleInput?.(" ");
 
     expect(saved).toEqual([]);
     expect(agentToolStates).toEqual([false]);
 
-    internal.tui.getFocus()?.handleInput?.("\x1b");
+    internal.tui.getFocus()?.handleInput?.("\r");
 
     expect(saved).toEqual([["filesystem"]]);
     expect(internal.tui.getFocus()).toBeUndefined();
@@ -133,8 +133,8 @@ describe("TUI MCP management", () => {
     const internal = app as unknown as AppInternals;
 
     internal.handleCommand({ name: "mcp", arguments: "", raw: "/mcp" });
+    internal.tui.getFocus()?.handleInput?.(" ");
     internal.tui.getFocus()?.handleInput?.("\r");
-    internal.tui.getFocus()?.handleInput?.("\x1b");
     await waitFor(() => agentToolStates.length === 2);
 
     expect(renderTranscript(internal.transcript)).toContain(
@@ -174,8 +174,8 @@ describe("TUI MCP management", () => {
     const internal = app as unknown as AppInternals;
 
     internal.handleCommand({ name: "mcp", arguments: "", raw: "/mcp" });
+    internal.tui.getFocus()?.handleInput?.(" ");
     internal.tui.getFocus()?.handleInput?.("\r");
-    internal.tui.getFocus()?.handleInput?.("\x1b");
     await waitFor(() => renderTranscript(internal.transcript).includes("Reloading MCP servers..."));
     internal.handleGlobalInput("\x03");
     await waitFor(() => renderTranscript(internal.transcript).includes("MCP reload cancelled."));

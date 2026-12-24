@@ -1,6 +1,6 @@
 import { color, singleLine, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
-import { isDown, isEnter, isEscape, isUp } from "../runtime";
+import { isDown, isEnd, isEnter, isEscape, isHome, isUp } from "../runtime";
 import { tuiTheme } from "../theme";
 import { renderFooterHint, renderPanelTitle, SELECT_PREFIX, UNSELECT_PREFIX } from "./chrome";
 import type { McpServerOAuthStatus } from "./mcp-server-manager";
@@ -59,6 +59,14 @@ export class McpAuthActionMenu implements Component {
       this.move(1);
       return;
     }
+    if (isHome(data)) {
+      this.selectedIndex = 0;
+      return;
+    }
+    if (isEnd(data)) {
+      this.selectedIndex = Math.max(0, this.actions.length - 1);
+      return;
+    }
     if (isEnter(data)) {
       const selected = this.actions[this.selectedIndex];
       if (selected !== undefined) {
@@ -83,12 +91,17 @@ export class McpAuthActionMenu implements Component {
       const line = `${selected ? SELECT_PREFIX : UNSELECT_PREFIX}${action.label}`;
       lines.push(color(line, selected ? tuiTheme.accent : tuiTheme.textMuted));
     }
-    lines.push(renderFooterHint(["Enter select", "↑/↓ select", "Esc back"], width));
+    lines.push(
+      renderFooterHint(
+        [...(this.actions.length > 1 ? ["↑/↓ move"] : []), "Enter select", "Esc back"],
+        width,
+      ),
+    );
     return lines.map((line) => truncateToWidth(line, width));
   }
 
   private move(delta: number): void {
-    this.selectedIndex = (this.selectedIndex + delta + this.actions.length) % this.actions.length;
+    this.selectedIndex = Math.max(0, Math.min(this.actions.length - 1, this.selectedIndex + delta));
   }
 }
 

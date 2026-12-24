@@ -47,6 +47,9 @@ export type McpServerManagerDecision =
       changed: boolean;
     }
   | {
+      type: "cancel";
+    }
+  | {
       type: "manage_auth";
       serverId: string;
     };
@@ -68,8 +71,20 @@ export class McpServerManager implements Component {
     );
   }
 
+  markServerPersistedDisabled(serverId: string): void {
+    this.initialEnabledServerIds.delete(serverId);
+  }
+
   handleInput(data: string): void {
     if (isEscape(data)) {
+      this.finish({ type: "cancel" });
+      return;
+    }
+
+    if (isEnter(data)) {
+      if (this.servers.length === 0) {
+        return;
+      }
       const enabledServerIds = this.servers
         .filter((server) => server.enabled)
         .map((server) => server.id);
@@ -81,7 +96,7 @@ export class McpServerManager implements Component {
       return;
     }
 
-    if (isEnter(data)) {
+    if (data === " ") {
       const selected = this.servers[this.viewport.selectedIndex];
       if (selected) {
         selected.enabled = !selected.enabled;
@@ -150,11 +165,12 @@ export class McpServerManager implements Component {
     lines.push(
       renderFooterHint(
         [
-          "Enter toggle",
-          "↑/↓ select",
+          "↑/↓ move",
           "←/→ page",
-          ...(hasOAuth ? ["A auth actions"] : []),
-          "Esc apply and close",
+          "Space toggle",
+          ...(hasOAuth ? ["A auth"] : []),
+          "Enter apply",
+          "Esc cancel",
         ],
         width,
       ),
