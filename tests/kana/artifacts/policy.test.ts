@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Type } from "typebox";
 
-import type { Message } from "@/core";
+import type { Message, ToolResultArtifact } from "@/core";
 import type { Logger, LogMetadata } from "@/logging";
 import { createLogger } from "@/logging";
 import { createGrepTool, createReadTool, createShellTool, type Tool } from "@/tools";
@@ -269,6 +269,47 @@ describe("Kana tool-result artifacts", () => {
 
     expect(saveCount).toBe(0);
     expect(result).toBeUndefined();
+  });
+
+  test("preserves the saved artifact when preview head/tail budgets fall on floating-point rounding boundaries", async () => {
+    const locator = "/tmp/kana-fixed-workspace/blobs/artifact-boundary.txt";
+    const content = "x".repeat(5_000);
+    const contentBytes = Buffer.byteLength(content, "utf8");
+    const contentByteLimit =
+      Buffer.byteLength(formatExpectedNotice(locator, contentBytes), "utf8") + 1_000;
+    const savedArtifact: ToolResultArtifact = {
+      kind: "text",
+      locator,
+      byteLength: contentBytes,
+    };
+    let discardCount = 0;
+    const policy = createKanaToolResultArtifactPolicy({
+      store: {
+        persistent: true,
+        async saveText() {
+          return savedArtifact;
+        },
+        async discard() {
+          discardCount += 1;
+        },
+        async close() {},
+      },
+    });
+
+    const result = await policy.finalize({
+      toolCall: { type: "tool_call", id: "call-boundary", name: "shell", args: {} },
+      content,
+      isError: false,
+      resultByteLength: contentBytes,
+      contentByteLimit,
+    });
+
+    expect(discardCount).toBe(0);
+    expect(result?.artifact).toEqual(savedArtifact);
+    expect(result?.content).toBeDefined();
+    expect(result?.content).toContain(`Full output locator: ${locator}`);
+    expect(Buffer.byteLength(result?.content ?? "", "utf8")).toBeLessThanOrEqual(contentByteLimit);
+    expect(readOmittedByteCount(result?.content ?? "")).toBe(4_000);
   });
 
   test("preserves oversized structured results when artifact storage is disabled", async () => {

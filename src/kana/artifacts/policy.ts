@@ -121,8 +121,9 @@ function createBoundedPreview(
     throw new Error("The inline byte limit cannot contain the artifact retrieval notice.");
   }
 
-  const prefix = sliceUtf8Prefix(content, Math.floor(availableBytes * HEAD_RATIO));
-  const suffix = sliceUtf8Suffix(content, Math.ceil(availableBytes * (1 - HEAD_RATIO)));
+  const prefixBudget = Math.floor(availableBytes * HEAD_RATIO);
+  const prefix = sliceUtf8Prefix(content, prefixBudget);
+  const suffix = sliceUtf8Suffix(content, availableBytes - prefixBudget);
   const retainedBytes = Buffer.byteLength(prefix, "utf8") + Buffer.byteLength(suffix, "utf8");
   const omittedBytes = contentBytes - retainedBytes;
   const notice = createNotice(omittedBytes);
