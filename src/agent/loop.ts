@@ -430,12 +430,12 @@ async function requestAssistantTurn(
           stopReason: event.reason,
         };
         // Provider snapshots describe the last streamed state. The Agent owns
-        // the terminal transition, so publish and persist one canonical
-        // cancelled status for hosted work interrupted by an abort.
-        currentMessage =
-          event.reason === "aborted"
-            ? cancelInProgressHostedTools(terminalMessage)
-            : terminalMessage;
+        // the terminal transition, so publish and persist one canonical status
+        // for hosted work stopped by an abort or interrupted by a stream error.
+        currentMessage = settleInProgressHostedTools(
+          terminalMessage,
+          event.reason === "aborted" ? "cancelled" : "interrupted",
+        );
         if (!addedAssistantMessage) {
           await emit({ type: "message_start", message: currentMessage });
         }
@@ -489,7 +489,10 @@ function assistantMessageForHistory(message: AssistantMessage): AssistantMessage
   };
 }
 
-function cancelInProgressHostedTools(message: AssistantMessage): AssistantMessage {
+function settleInProgressHostedTools(
+  message: AssistantMessage,
+  status: "cancelled" | "interrupted",
+): AssistantMessage {
   let changed = false;
   const content = message.content.map((item): AssistantContent => {
     if (item.type !== "hosted_tool" || item.status !== "in_progress") {
@@ -499,7 +502,7 @@ function cancelInProgressHostedTools(message: AssistantMessage): AssistantMessag
     changed = true;
     return {
       ...item,
-      status: "cancelled",
+      status,
     };
   });
 

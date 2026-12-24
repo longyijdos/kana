@@ -516,12 +516,15 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
   };
   let totalActions = 0;
   let runningCount = 0;
+  let interruptedCount = 0;
   let failedCount = 0;
 
   for (const item of items) {
     if (item instanceof HostedToolBlock) {
       if (item.hostedContent.status === "in_progress") {
         runningCount += 1;
+      } else if (item.hostedContent.status === "interrupted") {
+        interruptedCount += 1;
       }
       counts[classifyHostedTool(item)] += 1;
       totalActions += 1;
@@ -559,11 +562,15 @@ function renderCollapsedSummary(hiddenEntries: readonly GroupEntry[], width: num
   const detail = breakdown.length > 0 ? ` (${breakdown.join(", ")})` : "";
   const runningSuffix =
     runningCount > 0 ? color(`${META_SEPARATOR}${runningCount} running`, tuiTheme.warning) : "";
+  const interruptedSuffix =
+    interruptedCount > 0
+      ? color(`${META_SEPARATOR}${interruptedCount} interrupted`, tuiTheme.warning)
+      : "";
   const failedSuffix =
     failedCount > 0 ? color(`${META_SEPARATOR}${failedCount} failed`, tuiTheme.error) : "";
 
   return truncateToWidth(
-    `${color(`… ${countLabel}${detail}`, tuiTheme.textMuted)}${runningSuffix}${failedSuffix}`,
+    `${color(`… ${countLabel}${detail}`, tuiTheme.textMuted)}${runningSuffix}${interruptedSuffix}${failedSuffix}`,
     width,
   );
 }

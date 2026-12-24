@@ -696,6 +696,52 @@ describe("ToolGroupBlock", () => {
     expect(pageBurst.render(120).map(stripAnsi)).toEqual([
       "◆ Opened 2 web pages (bun.sh/docs/test, docs.rs/tokio)",
     ]);
+
+    const interruptedGroup = new ToolGroupBlock([
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "i-1",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "bun test" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "i-2",
+        name: "web_search",
+        status: "completed",
+        action: { type: "search", query: "vitest" },
+      }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "i-3",
+        name: "web_search",
+        status: "interrupted",
+      }),
+    ]);
+    expect(interruptedGroup.render(120).map(stripAnsi)).toEqual([
+      "◆ Searched the web · 2 searches (bun test, vitest)",
+      "◆ Web search interrupted",
+    ]);
+
+    const collapsedInterrupted = new ToolGroupBlock([
+      completed("read", { path: "src/a.ts" }, { path: "src/a.ts" }),
+      new HostedToolBlock({
+        type: "hosted_tool",
+        id: "ci-1",
+        name: "web_search",
+        status: "interrupted",
+      }),
+      completed("edit", { path: "src/a.ts", edits: [{ oldText: "a", newText: "b" }] }, {}),
+      completed("shell", { command: "bun test" }, { exitCode: 0 }),
+      completed("shell", { command: "bun run check" }, { exitCode: 0 }),
+    ]);
+    expect(collapsedInterrupted.render(120).map(stripAnsi)).toEqual([
+      "◆ Read src/a.ts",
+      "… 2 more actions (1 web search, 1 edit) · 1 interrupted",
+      "◆ Ran bun test",
+      "◆ Ran bun run check",
+    ]);
   });
 });
 

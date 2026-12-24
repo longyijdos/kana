@@ -94,7 +94,7 @@ export class HostedToolBlock implements Component {
     const titleColor =
       this.content.status === "cancelled"
         ? tuiTheme.textMuted
-        : inProgress
+        : inProgress || this.content.status === "interrupted"
           ? tuiTheme.warning
           : tuiTheme.success;
     const elapsedText = elapsedSeconds === undefined ? "" : ` (${elapsedSeconds}s)`;
@@ -137,14 +137,19 @@ function formatHostedToolTitle(content: HostedToolContent): {
       activity:
         content.status === "cancelled"
           ? "Provider tool stopped"
-          : content.status === "in_progress"
-            ? "Using provider tool"
-            : "Used provider tool",
+          : content.status === "interrupted"
+            ? "Provider tool interrupted"
+            : content.status === "in_progress"
+              ? "Using provider tool"
+              : "Used provider tool",
       target: safeText(content.name),
     };
   }
   if (content.status === "cancelled") {
     return { activity: "Web search stopped" };
+  }
+  if (content.status === "interrupted") {
+    return { activity: "Web search interrupted" };
   }
   if (content.status === "in_progress") {
     return { activity: "Searching the web" };

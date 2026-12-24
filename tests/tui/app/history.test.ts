@@ -1,11 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createMessageIdentity, type Message } from "@/core";
 import type { KanaSessionTimelineEntry } from "@/kana";
 import { addHistoryTimelineToTranscript } from "../../../src/tui/app/history";
-import { collectTranscriptToolBlocks, Transcript } from "../../../src/tui/components";
+import {
+  collectTranscriptToolBlocks,
+  Transcript,
+  WorkingIndicator,
+} from "../../../src/tui/components";
 import { color, stripAnsi } from "../../../src/tui/render";
+import { Tui } from "../../../src/tui/runtime";
 import { tuiTheme } from "../../../src/tui/theme";
 import { messageIdentityForTest } from "../../helpers/messages";
+import { VirtualTerminal } from "../runtime/virtual-terminal";
 
 describe("tui history transcript", () => {
   test("renders restored goal continuations without exposing the internal prompt", () => {
@@ -696,6 +702,77 @@ describe("tui history transcript", () => {
       "",
       "Checking result.",
     ]);
+  });
+
+  test("replays off-screen unfinished hosted tools statically without triggering full redraws on timer ticks", async () => {
+    let now = 10_000;
+    const dateNow = spyOn(Date, "now").mockImplementation(() => now);
+    const terminal = new VirtualTerminal({ columns: 100, rows: 20 });
+    const tui = new Tui(terminal);
+    const transcript = new Transcript();
+    const working = new WorkingIndicator(() => now);
+
+    try {
+      const fillerMessages: Message[] = Array.from({ length: 16 }, (_, index) => ({
+        ...messageIdentityForTest("assistant"),
+        role: "assistant",
+        content: [{ type: "text", text: `Follow-up line ${index + 1}` }],
+      }));
+      const messages: Message[] = [
+        {
+          ...messageIdentityForTest("assistant"),
+          role: "assistant",
+          stopReason: "error",
+          content: [
+            {
+              type: "hosted_tool",
+              id: "legacy-in-progress",
+              name: "web_search",
+              status: "in_progress",
+            },
+            {
+              type: "hosted_tool",
+              id: "settled-interrupted",
+              name: "web_search",
+              status: "interrupted",
+            },
+          ],
+        },
+        ...fillerMessages,
+      ];
+
+      addHistoryTimelineToTranscript(transcript, timelineFromMessages(messages));
+
+      const replayedLines = transcript.render(100).map(stripAnsi);
+      expect(replayedLines.slice(0, 2)).toEqual([
+        "◆ Searching the web",
+        "◆ Web search interrupted",
+      ]);
+      expect(replayedLines.join("\n")).not.toContain("Esc to abort");
+
+      working.start();
+      tui.addChild(transcript);
+      tui.addChild(working);
+      tui.start();
+      await Promise.resolve();
+
+      const writesAfterInitialFrame = terminal.writes.length;
+      for (const seconds of [1, 2, 3]) {
+        now = 10_000 + seconds * 1_000;
+        tui.requestRender();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      const tickOutput = terminal.writes.slice(writesAfterInitialFrame).join("");
+      expect(tickOutput).not.toContain("\x1b[2J");
+      expect(tickOutput).not.toContain("\x1b[3J");
+      expect(terminal.screen.join("\n")).toContain("Working · 3s");
+      expect(terminal.scrollback.join("\n")).toContain("◆ Searching the web");
+      expect(terminal.scrollback.join("\n")).toContain("◆ Web search interrupted");
+    } finally {
+      tui.stop();
+      dateNow.mockRestore();
+    }
   });
 });
 

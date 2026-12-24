@@ -179,7 +179,10 @@ function addAssistantMessage(
       block.update({ ...message, content: [content] });
       transcript.addChild(block);
     } else if (content.type === "hosted_tool") {
-      appendToolGroupItem(transcript, new HostedToolBlock(content));
+      appendToolGroupItem(
+        transcript,
+        new HostedToolBlock(content, Date.now, { summaryOnly: true }),
+      );
     } else if (content.type === "tool_call") {
       toolCalls.set(content.id, content);
     }

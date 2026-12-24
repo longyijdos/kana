@@ -214,7 +214,7 @@ export type HostedToolContent = {
   readonly type: "hosted_tool";
   readonly id: string;
   readonly name: string;
-  readonly status: "in_progress" | "completed" | "cancelled";
+  readonly status: "in_progress" | "completed" | "cancelled" | "interrupted";
   readonly action?: HostedToolAction;
   readonly providerState?: ProviderState;
 };

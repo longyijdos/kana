@@ -1108,6 +1108,95 @@ describe("runAgentLoop error recovery", () => {
     expect(messages).toEqual(messageEnd ? [messageEnd.message] : []);
   });
 
+  test("settles in-progress hosted tools to interrupted on provider stream error while preserving completed items", async () => {
+    const events: AgentEvent[] = [];
+    const committed: Message[] = [];
+    const model = new TestModel(
+      (stream) => {
+        const snapshot: AssistantMessage = {
+          ...messageIdentityForTest("assistant"),
+          role: "assistant",
+          content: [
+            {
+              type: "hosted_tool",
+              id: "search-done",
+              name: "web_search",
+              status: "completed",
+              action: { type: "search", query: "bun test" },
+            },
+            {
+              type: "hosted_tool",
+              id: "search-interrupted",
+              name: "web_search",
+              status: "in_progress",
+            },
+          ],
+        };
+        stream.push({
+          type: "start",
+          snapshot: { ...messageIdentityForTest("assistant"), role: "assistant", content: [] },
+        });
+        stream.push({ type: "hosted_tool_start", contentIndex: 1, snapshot });
+        stream.error({
+          type: "error",
+          reason: "error",
+          error: new Error("rate limit exceeded"),
+          snapshot,
+        });
+      },
+      { model: "errored-hosted-tool", supportsHostedWebSearch: true },
+    );
+
+    const messages = await runTestLoop(
+      {
+        messages: [{ ...messageIdentityForTest("user"), role: "user", content: "search the web" }],
+      },
+      {
+        model,
+        onMessageCommitted: (message) => {
+          committed.push(structuredClone(message));
+        },
+      },
+      (event) => {
+        events.push(structuredClone(event));
+      },
+    );
+
+    const messageEnd = events.find(
+      (event): event is Extract<AgentEvent, { type: "message_end" }> =>
+        event.type === "message_end",
+    );
+    expect(messageEnd).toMatchObject({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        content: [
+          {
+            type: "hosted_tool",
+            id: "search-done",
+            name: "web_search",
+            status: "completed",
+            action: { type: "search", query: "bun test" },
+          },
+          {
+            type: "hosted_tool",
+            id: "search-interrupted",
+            name: "web_search",
+            status: "interrupted",
+          },
+        ],
+      },
+    });
+    expect(messages).toEqual(messageEnd ? [messageEnd.message] : []);
+    expect(committed).toEqual(messages);
+    expect(events.at(-1)).toMatchObject({
+      type: "agent_end",
+      reason: "error",
+      errorMessage: "rate limit exceeded",
+    });
+  });
+
   test("forwards provider retry_start and retry_end events to agent listeners", async () => {
     const model = new TestModel(
       (stream) => {
