@@ -1,7 +1,6 @@
 import type { KanaModelProvider, KanaToolApprovalMode, KanaUsageScope } from "@/kana";
-import { ChoicePrompt, type Editor, TextPrompt } from "../components";
+import { ChoicePrompt, createConfirmationPrompt, type Editor, TextPrompt } from "../components";
 import type { Component } from "../runtime";
-import { tuiTheme } from "../theme";
 import type { TuiThemeOption } from "../themes";
 import type { BottomAreaController } from "./bottom-area-controller";
 import type { MemoryScope } from "./memory-compact-controller";
@@ -149,23 +148,13 @@ export class SlashCommandOptionsController {
   }
 
   private showNeverAskConfirmation(): void {
-    const prompt = new ChoicePrompt<"yes" | "no">({
+    const prompt = createConfirmationPrompt({
       title: "Disable tool approvals?",
       detail: "Agent tools will run without approval for this session.",
-      options: [
-        { value: "no", label: "No, keep current mode" },
-        { value: "yes", label: "Yes, never ask" },
-      ],
-      defaultValue: "no",
-      titleColor: tuiTheme.error,
-      onSelect: (decision) => {
-        if (decision === "yes") {
-          this.finish(prompt, () => this.options.onApprovalModeSelect("never"));
-          return;
-        }
-
-        this.replace(prompt, () => this.showApprovalMode());
-      },
+      cancelLabel: "No, keep current mode",
+      confirmLabel: "Yes, never ask",
+      escapeLabel: "back",
+      onConfirm: () => this.finish(prompt, () => this.options.onApprovalModeSelect("never")),
       onCancel: () => this.replace(prompt, () => this.showApprovalMode()),
     });
 
@@ -181,6 +170,7 @@ export class SlashCommandOptionsController {
         { value: "both", label: "Both" },
       ],
       defaultValue,
+      cancelLabel: "back",
       onSelect: (scope) => {
         if (action === "show") {
           this.finish(prompt, () => this.options.onMemoryShow(scope));
@@ -199,6 +189,7 @@ export class SlashCommandOptionsController {
     const prompt = new TextPrompt({
       title: `${formatScope(scope)} compaction request (optional)`,
       placeholder: "No additional request",
+      cancelLabel: "back",
       collapseLongPastes: this.options.collapseLongPastes,
       onSubmit: (request) =>
         this.finish(prompt, () => this.options.onMemoryCompact(scope, request.trim() || undefined)),
@@ -244,6 +235,7 @@ export class SlashCommandOptionsController {
         label: model.name,
       })),
       defaultValue: defaultValue ?? modelSettings.name,
+      cancelLabel: "back",
       onSelect: (model) => this.replace(prompt, () => this.showReasoningEffort(provider, model)),
       onCancel: () => this.replace(prompt, () => this.showModelProvider(provider)),
     });
@@ -277,6 +269,7 @@ export class SlashCommandOptionsController {
         label: formatEffort(effort),
       })),
       defaultValue: currentEffort,
+      cancelLabel: "back",
       onSelect: (effort) =>
         this.finish(prompt, () =>
           this.options.onModelSelect?.({
