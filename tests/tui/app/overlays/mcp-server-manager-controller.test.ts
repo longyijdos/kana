@@ -168,6 +168,7 @@ describe("MCP server manager controller", () => {
     const tui = createTuiStub();
     const saved: string[][] = [];
     const closed: boolean[] = [];
+    const notices: string[] = [];
     let signOutCalls = 0;
     const controller = new McpServerManagerController({
       editor,
@@ -192,6 +193,7 @@ describe("MCP server manager controller", () => {
       showError: (error) => {
         transcript.addChild(new TextBlock(error instanceof Error ? error.message : String(error)));
       },
+      showNotice: (text) => notices.push(text),
       onClose: (changed) => closed.push(changed),
     });
 
@@ -214,10 +216,9 @@ describe("MCP server manager controller", () => {
     tui.getFocus()?.handleInput?.("\x1b[B");
     tui.getFocus()?.handleInput?.("\r");
     await waitFor(() =>
-      stripAnsi(transcript.render(100).join("\n")).includes(
-        "Signed out of MCP OAuth server github. The server has been disabled.",
-      ),
+      notices.includes("Signed out of MCP OAuth server github. The server has been disabled."),
     );
+    expect(stripAnsi(transcript.render(100).join("\n"))).not.toContain("Signed out of MCP");
     expect(signOutCalls).toBe(1);
     expect(saved).toEqual([[]]);
 

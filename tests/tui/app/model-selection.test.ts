@@ -151,9 +151,10 @@ describe("TUI model selection", () => {
     expect(agents[0]?.abortCount).toBe(1);
     expect(internal.slashCommandOptions.active).toBe(false);
     expect(renderLayout(internal)).toContain("gpt-5.6-luna · high");
-    expect(renderTranscript(internal)).toContain(
+    expect(renderLayout(internal)).toContain(
       "Switched to openai-codex/gpt-5.6-luna · reasoning high.",
     );
+    expect(renderTranscript(internal)).not.toContain("Switched to");
     expect(logEvents).toEqual([
       "tui.model_switch_started",
       "conversation.agent_reconfigured",

@@ -30,6 +30,7 @@ export type McpServerManagerControllerOptions = {
   signOutServer?(serverId: string): Promise<OAuthTokenStatus>;
   onClose: (changed: boolean) => void;
   showError: (error: unknown) => void;
+  showNotice?: (text: string, tone?: "error" | "muted") => void;
 };
 
 export class McpServerManagerController {
@@ -38,7 +39,7 @@ export class McpServerManagerController {
   private activeConfirmation?: Component;
   private servers: McpServerManagerItem[] = [];
   private persistedEnabledServerIds = new Set<string>();
-  private authOperation?: { controller: AbortController; block: ActivityBlock; serverId: string };
+  private authOperation?: { controller: AbortController; block?: ActivityBlock; serverId: string };
   private reloadRequired = false;
 
   constructor(private readonly options: McpServerManagerControllerOptions) {}
@@ -184,10 +185,13 @@ export class McpServerManagerController {
     }
 
     const controller = new AbortController();
-    const block = new ActivityBlock(formatAuthOperationStart(serverId, action));
+    const block =
+      action === "sign_out" ? undefined : new ActivityBlock(formatAuthOperationStart(serverId));
     const operation = { controller, block, serverId };
     this.authOperation = operation;
-    this.options.transcript.addChild(block);
+    if (block) {
+      this.options.transcript.addChild(block);
+    }
     menu.setOperation(formatAuthMenuOperation(action));
     this.options.tui.requestRender();
 
@@ -214,21 +218,23 @@ export class McpServerManagerController {
           this.activeManager?.markServerPersistedDisabled(serverId);
         }
         this.reloadRequired ||= wasEnabled || wasPersistedEnabled;
-        block.setSettled(
+        this.options.showNotice?.(
           `Signed out of MCP OAuth server ${singleLine(serverId)}. The server has been disabled.`,
         );
       } else {
         this.reloadRequired ||= server.enabled;
-        block.setSettled(`MCP OAuth authorized: ${singleLine(serverId)}.`);
+        block?.setSettled(`MCP OAuth authorized: ${singleLine(serverId)}.`);
       }
     } catch (error) {
       if (this.authOperation !== operation) {
         return;
       }
       if (controller.signal.aborted) {
-        block.setSettled(`MCP OAuth authorization cancelled: ${singleLine(serverId)}.`);
+        block?.setSettled(`MCP OAuth authorization cancelled: ${singleLine(serverId)}.`);
       } else {
-        this.options.transcript.removeChild(block);
+        if (block) {
+          this.options.transcript.removeChild(block);
+        }
         this.options.showError(error);
       }
     } finally {
@@ -243,7 +249,7 @@ export class McpServerManagerController {
   private runConfiguredAuthAction(
     serverId: string,
     action: McpAuthAction,
-    operation: { controller: AbortController; block: ActivityBlock; serverId: string },
+    operation: { controller: AbortController; block?: ActivityBlock; serverId: string },
     signal: AbortSignal,
   ): Promise<OAuthTokenStatus> {
     if (action === "sign_out") {
@@ -261,7 +267,7 @@ export class McpServerManagerController {
         if (this.authOperation !== operation) {
           return;
         }
-        operation.block.setActive(
+        operation.block?.setActive(
           `Authorizing MCP server ${singleLine(serverId)} in your browser.`,
           {
             bodyLines: ["If the browser did not open, use this temporary URL:", url],
@@ -278,7 +284,7 @@ export class McpServerManagerController {
     if (!operation) {
       return;
     }
-    operation.block.setSettled(
+    operation.block?.setSettled(
       `MCP OAuth authorization cancelled: ${singleLine(operation.serverId)}.`,
     );
     operation.controller.abort(new Error("MCP OAuth authorization was cancelled."));
@@ -323,11 +329,8 @@ export class McpServerManagerController {
   }
 }
 
-function formatAuthOperationStart(serverId: string, action: McpAuthAction): string {
-  const label = singleLine(serverId);
-  return action === "sign_out"
-    ? `Signing out of MCP OAuth server ${label}...`
-    : `Preparing OAuth authorization for MCP server ${label}...`;
+function formatAuthOperationStart(serverId: string): string {
+  return `Preparing OAuth authorization for MCP server ${singleLine(serverId)}...`;
 }
 
 function formatAuthMenuOperation(action: McpAuthAction): string {

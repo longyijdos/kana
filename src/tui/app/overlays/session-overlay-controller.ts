@@ -4,8 +4,6 @@ import {
   type Editor,
   SessionPicker,
   type SessionPickerDecision,
-  TextBlock,
-  type Transcript,
 } from "../../components";
 import type { Component } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
@@ -13,12 +11,12 @@ import type { BottomAreaController } from "../bottom-area-controller";
 export type SessionOverlayControllerOptions = {
   editor: Editor;
   bottomArea: BottomAreaController;
-  transcript: Transcript;
   listSessions: () => KanaSessionMetadata[];
   deleteSession: (sessionId: string) => Promise<boolean> | boolean;
   hasCurrentSession: () => boolean;
   onResume: (sessionId: string) => void;
   onStop: () => void;
+  onNotice: (text: string, tone?: "error" | "muted") => void;
   onError: (error: unknown) => void;
 };
 
@@ -122,18 +120,14 @@ export class SessionOverlayController {
       this.deletingSession = false;
     }
 
-    this.options.transcript.addChild(
-      new TextBlock(
-        deleted
-          ? `Deleted session ${session.title || session.id}.`
-          : `Session not found: ${session.id}`,
-        {
-          color: deleted ? "textMuted" : "error",
-        },
-      ),
-    );
     picker?.replaceSessions(this.options.listSessions());
     this.restorePicker(picker);
+    this.options.onNotice(
+      deleted
+        ? `Deleted session ${session.title || session.id}.`
+        : `Session not found: ${session.id}`,
+      deleted ? "muted" : "error",
+    );
   }
 
   private restorePicker(picker: SessionPicker | undefined): void {

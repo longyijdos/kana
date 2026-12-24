@@ -187,6 +187,8 @@ export class KanaTuiApp {
       tui: this.tui,
     });
     const showError = (error: unknown): void => this.errors.showInteractionError(error);
+    const showNotice = (text: string, tone: "error" | "muted" = "muted"): void =>
+      this.errors.showNotice(text, tone);
     const ui: TuiSharedContext = {
       editor: this.editor,
       bottomArea: this.bottomArea,
@@ -194,6 +196,7 @@ export class KanaTuiApp {
       tui: this.tui,
       richText,
       showError,
+      showNotice,
       getLogger: this.getLogger,
     };
     this.mcpLifecycle = new McpLifecycleController({
@@ -307,6 +310,7 @@ export class KanaTuiApp {
         clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
         updateContextUsage: () => this.status.updateContextUsage(),
         showError,
+        showNotice,
         stop: () => {
           this.requestExit();
         },

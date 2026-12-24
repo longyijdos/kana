@@ -27,6 +27,7 @@ export type SessionLifecycleControllerOptions = {
   clearMcpOAuthBlocks: () => void;
   updateContextUsage: () => void;
   showError: (error: unknown) => void;
+  showNotice: (text: string, tone?: "error" | "muted") => void;
   stop: () => void;
   submitPrompt: (prompt: string) => Promise<void>;
   activateSession: () => void;
@@ -40,7 +41,6 @@ export class SessionLifecycleController {
     this.overlay = new SessionOverlayController({
       editor: options.editor,
       bottomArea: options.bottomArea,
-      transcript: options.transcript,
       listSessions: () => options.conversation.listSessions(),
       deleteSession: (sessionId) => options.conversation.deleteSession(sessionId),
       hasCurrentSession: () => options.conversation.sessionId !== undefined,
@@ -48,6 +48,7 @@ export class SessionLifecycleController {
         void this.resume(sessionId);
       },
       onStop: options.stop,
+      onNotice: options.showNotice,
       onError: options.showError,
     });
   }
