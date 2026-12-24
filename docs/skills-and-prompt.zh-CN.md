@@ -44,7 +44,7 @@ frontmatter 仅识别 `name` 和 `description`；未知字段被忽略。支持�
 enabled = ["release-check", "database-migrations"]
 ```
 
-文件不存在或 `enabled` 缺失时，全局 Skills 均不注入模型提示词供 Agent 自动发现。产品 Host 会在普通启动时发现一次 Skills 并加载一次启用列表；直接修改文件需要重启才会生效。`/skills` 从该快照打开管理界面：project 项显示为 locked，`Enter` 只在本地草稿中切换 global 项的自动发现状态。无论该状态如何，每个已发现的 Skill 都仍可通过显式 `@` 调用。`Esc` 应用并关闭草稿；最终集合有变化时，Kana 会持久化启用差量并更新快照，让下一个 model step 通过 `skills` runtime-context 消息发送更新后的列表，而不改写系统提示词；未变化时两项操作都不执行，持久化失败时管理界面保持打开。管理界面显示的 scope 根据 Skill 文件是否位于全局 Skills 目录内决定。
+文件不存在或 `enabled` 缺失时，全局 Skills 均不注入模型提示词供 Agent 自动发现。产品 Host 会在普通启动时发现一次 Skills 并加载一次启用列表；直接修改文件需要重启才会生效。`/skills` 从该快照打开管理界面：project 项显示为 locked，`Space` 只在本地草稿中切换 global 项的自动发现状态。无论该状态如何，每个已发现的 Skill 都仍可通过显式 `@` 调用。`Enter` 应用并关闭草稿（`Esc` 放弃未提交修改并关闭）；最终集合有变化时，Kana 会持久化启用差量并更新快照，让下一个 model step 通过 `skills` runtime-context 消息发送更新后的列表，而不改写系统提示词；未变化时两项操作都不执行，持久化失败时管理界面保持打开。管理界面显示的 scope 根据 Skill 文件是否位于全局 Skills 目录内决定。
 
 ## 提示词的组成
 

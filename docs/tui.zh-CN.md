@@ -15,7 +15,7 @@ Kana 的 TUI 把共享对话行为映射为命令、焦点、controller、状态
 
 使用 `kana --clean` 时，App 不安装 MCP 生命周期或管理 controller。Transcript 与状态栏会显示临时模式，不持久化 session，退出时也不打印恢复命令。
 
-通过 `/quit` 或空闲时的 `Ctrl+C` 发起交互退出，会在关闭前检查自动记忆活动。存在排队或整理中的任务时，显示 `Cancel` / `Quit now` 确认，默认选中 `Cancel`。按 `Esc` 或选择 `Cancel` 返回 TUI；确认框中按 `Ctrl+C` 会立即强制退出。`Quit now` 沿用现有取消并等待收尾的关闭流程，保留 daily 条目，不等待合并成功。进程信号和直接调用 `stop()` 不经过交互确认。
+通过 `/quit` 或空闲时的 `Ctrl+C` 发起交互退出，会在关闭前检查自动记忆活动。存在排队或整理中的任务时，显示 `No, stay` / `Yes, quit now` 确认，默认选中 `No, stay`。按 `Esc` 或选择 `No, stay` 返回 TUI；确认框中按 `Ctrl+C` 会立即强制退出。`Yes, quit now` 沿用现有取消并等待收尾的关闭流程，保留 daily 条目，不等待合并成功。进程信号和直接调用 `stop()` 不经过交互确认。
 
 ## App 与 Agent 事件
 
@@ -58,7 +58,7 @@ Responses provider 的 `web_search_call`（当前来自 OpenAI Codex 与 DeepSee
 | `Ctrl+O` | 在普通编辑器状态下打开最近一项工具调用的详情查看器；其它底部视图会消耗该输入并保持原样。`/tools` 从当前会话全部工具调用的可浏览历史中打开同一个查看器。打开期间按 `[` / `]` 切换到上/下一个工具调用，`Esc` 关闭。 |
 | `!<command>` | 不经过 Agent 或工具审批，在独立的内联本地 shell 块（`$ <command>`）中直接运行并显示有界尾部输出；本地 shell 不写入 session 历史，也不进入 `Ctrl+O` 或 `/tools`。 |
 
-可选列表共用一套导航约定：`Up` / `Down` 移动一项，`Left` / `Right` 与 `PageUp` / `PageDown` 把可见窗口移动一屏并让选中项保持在同一行，`Home` / `End` 跳到首项或末项；适用于 session 选择器、`/skills`、`/mcp`、`/tools`、`/schedule`、`/jobs` 与 `/agents`。窗口已经停在端点时无法继续移动，此时翻页会把选中项落到末项或首项。只读查看器翻动的是内容：`Up` / `Down` 滚动，`Left` / `Right` 移动一屏详情。
+可选列表、选择框与动作菜单共用一套导航约定：`Up` / `Down` 移动一项并在端点停住（不首尾循环），`Home` / `End` 跳到首项或末项，`Left` / `Right` 与 `PageUp` / `PageDown` 翻动一屏（列表保持选中项相对行位，选择框优先翻动溢出详情再翻动溢出选项）。复选框面板（`/skills` 与 `/mcp`）用 `Space` 切换本地草稿、`Enter` 应用保存、`Esc` 放弃未提交修改并关闭。破坏性或高影响操作统一使用默认否定的二次确认（默认选中 `No, ...`）：`/resume` 与 `/schedule` 用 `D` 删除条目，`/jobs` 与 `/agents` 用 `K` 停止运行中任务，MCP OAuth 退出登录先确认再清除凭据并禁用 server，`/approval` 禁用审批前同样先确认。多步向导、子菜单、确认框和从列表进入的详情视图将返回提示标为 `Esc back` 并回到上级视图；顶层列表与独立查看器按 `Esc` 关闭回编辑器。只读查看器使用 `Up` / `Down` 滚动，并用 `Left` / `Right` 或 `PageUp` / `PageDown` 翻页。
 
 主编辑器跟在 Layout 分隔线后，和聊天记录里的用户消息采用同样的样式，不设置输入区域背景色。输入为空时，它会从 `/help` 的 slash 命令、显式 Skill 调用、prompt template 调用和已记录的输入快捷键中随机选择一项作为 placeholder；启动和每次按普通 `Enter` 后都会选择一个不同于当前条目的提示，其他重绘不会改变它。`/help` 把 Skill、prompt template 与 slash 命令显示为独立小节，面板、placeholder 和 usage 错误则复用相应的语法与描述目录。快捷键区涵盖编辑器提交与排队、多行输入、Readline 风格编辑、图片粘贴、中止、工具输出切换和本地 Shell 输入。
 
@@ -138,20 +138,20 @@ BTW 用流式 `ContentViewer` 替换编辑器，上方主 transcript 继续更�
 - `McpLifecycleController` 统一处理会话可见后的首次 MCP startup和后续 MCP reload，持有活动操作的取消 signal、追加式生命周期输出以及输入禁用与恢复状态；工具集合变化时只通过回调请求 App 重建 Agent。
 - `QueuedInputController` 保存当前 run 输入的 optimistic preview，并用既有 `MessageId` 与权威 runtime snapshot 对齐。它只持有显示标签和 preview 状态；queue lane、投递顺序、scheduled metadata 与取消语义见[对话运行时](conversation-runtime.zh-CN.md)。
 - `ScheduledMessageManagerController` 展示 `/schedule` 当前 session 的定时器快照，不包含 pending 输入。创建时先选择一次性或周期，再选择预设或自定义间隔并输入消息；周期行在下次时间旁显示 `every Nm`，删除定时器不撤回排队消息。Controller 负责多步添加、刷新与删除流程。它持有列表排序、标签、快捷键和焦点恢复；timer 身份、取消、到期投递与 queue gate 见[对话运行时](conversation-runtime.zh-CN.md)。
-- `BackgroundJobManagerController` 用 `/jobs` 打开面板，并在 Job 状态变化或按 `R` 时刷新。它会保持选中项稳定、显示不消耗游标的输出尾部、用 `K` 停止活动 Job（通过下次 turn 的 `runtime_notice` 告知用户取消，而不确认已处于终态的 Job），并在面板通过 `Esc` 关闭前阻止 pending run 启动。
-- `SubagentManagerController` 用 `/agents` 打开面板，重新加载 profile 诊断、保持 run 选中项稳定、预览当前进展、用 `Enter` 按需打开 child 快照，并用 `K` 取消活动 child。详情与预览共用 Markdown 回复和工具状态/目标行，省略 thinking 与工具输出；快照生命周期见[子代理](subagents.zh-CN.md)。Child 状态变化会刷新视图，但不消费结果。
+- `BackgroundJobManagerController` 用 `/jobs` 打开面板，并在 Job 状态变化或按 `R` 时刷新。它会保持选中项稳定、显示不消耗游标的输出尾部、按 `K` 经确认后停止活动 Job（通过下次 turn 的 `runtime_notice` 告知用户取消，而不确认已处于终态的 Job），并在面板通过 `Esc` 关闭前阻止 pending run 启动。
+- `SubagentManagerController` 用 `/agents` 打开面板，重新加载 profile 诊断、保持 run 选中项稳定、预览当前进展、用 `Enter` 按需打开 child 快照（`Esc back` 返回列表），并按 `K` 经确认后停止活动 child。详情与预览共用 Markdown 回复和工具状态/目标行，省略 thinking 与工具输出；快照生命周期见[子代理](subagents.zh-CN.md)。Child 状态变化会刷新视图，但不消费结果。
 - `BackgroundActivityController` 绑定当前 session 的 Background Job 与 Subagent 管理器，把运行中或停止中的 Job 与 Subagent 投影为 `Background`，并在任务开始或结束时刷新。它在 session 切换时重新绑定，无活动任务时不渲染任何行，也绝不确认、取消或改变所显示的任务。
 - `MemoryActivityController` 只订阅一次 host 范围的自动记忆活动源，把排队和整理中的批次投影到编辑器，并通过交互错误通路显示失败；它不随 session 切换重新绑定，也不改变 scheduler 行为。
 - `SlashCommandController` 统一完成 slash command 路由和参数校验；需要多步输入的命令再交给 `SlashCommandOptionsController`，App 不维护命令分发表。
 - `ToolApprovalController` 调用 Agent 的 `beforeToolExecution` 钩子，并在每次调用前及每个排队请求显示前读取当前有效审批模式。`/approval` 或审批界面 `Shift+Tab` 设置的临时覆盖只作用于当前选中的 session；new、fork、resume 或进程退出会恢复 `config.toml`，且不会写入 session journal 或审批文件。在审批中按 `Shift+Tab` 会设置 Never ask 并允许当前调用，队列中的调用随后自动通过。同时到达的 main 与 child 请求会带准确 Agent 身份进入一条 FIFO 队列；child 审批标题使用对应的 profile 名，取消时只移除对应请求。编辑器可见时，审批选择框会替换它；如果另一个底部视图正在显示，审批会保持等待并仍触发配置的审批通知，关闭该视图后再显示审批。审批提示复用全保真工具详情，因此 write 内容、edit 的替换前后文本、shell 命令和 MCP/自定义工具参数都会完整保留，并通过详情分页恢复，而不是在渲染前被摘要化。`mcp_call` 审批从入口 envelope 读取 server ID 与远端工具原名，并显示格式化完整嵌套参数，长参数沿用详情分页；它们不提供持久信任选项。选择“拒绝”或按 `Esc` 会中止发起请求的 run，选择 always 仅把 shell 命令加入精确白名单。
-- `SessionLifecycleController` 统一协调 new、fork、resume 后的 transcript、焦点、context 状态和 MCP 能力刷新；其内部的 `SessionOverlayController` 持有会话列表，删除通过 `DeleteSessionConfirmation` 完成。picker 按活动时间由新到旧列出当前工作区的其他会话，每行显示最近活动时间，而不再显示创建时间或模型。当前没有 session 时（例如 `kana resume` 启动时的选择器），恢复失败会报告错误并重新打开选择器，而不是落入一个不会保存的对话；此时取消选择器会退出。
-- `SkillManagerController` 用 global Skill 列表替换编辑器。`Enter` 只修改本地草稿，`Esc` 才应用；有变化的草稿只持久化一次，并用原消息历史重建一次 Agent，未变化则直接关闭。持久化失败时视图保持打开。
-- `McpServerManagerController` 用已配置 MCP server 的 checkbox 替换 editor。`Enter` 只修改本地草稿；选中 OAuth HTTP server 时，`A` 打开认证子菜单，可授权、重新授权或退出登录，进行中的浏览器授权可用 `Esc` 中止。授权 URL、成功、失败或取消状态写入 transcript；退出登录会禁用该 server。返回列表后，主 `Esc` 才应用草稿；选择或已启用 server 的凭据发生变化时只触发一次完整 runtime reload。持久化失败时视图保持打开。组件显示 server ID、transport、OAuth 状态，以及 stdio 的完整命令行（`command` 加 `args`）或 HTTP URL，但不会接收环境变量、HTTP headers 或 token。
+- `SessionLifecycleController` 统一协调 new、fork、resume 后的 transcript、焦点、context 状态和 MCP 能力刷新；其内部的 `SessionOverlayController` 持有会话列表，删除由 `D` 触发并经过共用的默认否定确认框完成。picker 按活动时间由新到旧列出当前工作区的其他会话，每行显示最近活动时间，而不再显示创建时间或模型。当前没有 session 时（例如 `kana resume` 启动时的选择器），恢复失败会报告错误并重新打开选择器，而不是落入一个不会保存的对话；此时取消选择器会退出。
+- `SkillManagerController` 用 global Skill 列表替换编辑器。`Space` 只修改本地草稿，`Enter` 应用保存，`Esc` 放弃未提交修改并关闭；有变化的草稿只持久化一次，并用原消息历史重建一次 Agent，未变化则直接关闭。持久化失败时视图保持打开。
+- `McpServerManagerController` 用已配置 MCP server 的 checkbox 替换 editor。`Space` 只修改本地草稿；选中 OAuth HTTP server 时，`A` 打开认证子菜单，可授权、重新授权或退出登录，进行中的浏览器授权可用 `Esc` 中止。授权 URL、成功、失败或取消状态写入 transcript；退出登录需先确认，确认后会清除凭据并立即持久化禁用该 server。返回列表后，`Enter` 应用草稿切换，`Esc` 放弃未提交的勾选修改；已持久化的选择变化或已启用 server 的凭据变化会触发一次完整 runtime reload。持久化失败时视图保持打开。组件显示 server ID、transport、OAuth 状态，以及 stdio 的完整命令行（`command` 加 `args`）或 HTTP URL，但不会接收环境变量、HTTP headers 或 token。
 - `SlashCommandOptionsController` 用可取消的多步提示收集 slash command 选项。`/usage` 可选择 session、project 或 global；`/memory` 依次选择操作和 scope，Compact 再使用独立 `TextPrompt` 接收可选 request；`/approval` 可选择 Always ask、Ask unless trusted 或 Never ask，最后一项使用与删除会话相同的默认否定二次确认；`/model` 先选择 provider 与 model，再显示该模型 metadata 声明的 reasoning efforts。没有 reasoning metadata 的模型会跳过最后一步，`none` 显示为 `Off`。选项不通过 editor 参数传入，嵌套步骤中的 `Esc` 返回上一步。
 - `/model` 只在空闲时完成切换。Kana 保留当前消息和 context checkpoint，先根据新的 `[agent.model]` 选择构造候选对话 Agent；普通模式再只原子保存有变化的 provider、name 和可选推理强度，已有 `max_output_tokens` 与 `context_limit` 保持不变。Clean 模式只更新当前 Host 的已校验进程内配置。全部成功后才替换当前 Agent，并同步状态栏中的模型和推理强度。构造或持久化失败会保留旧 Agent 和旧配置并显示交互错误提示。`/model` 永远不会修改 `[memory.agent]` 配置或其 scheduler，因此记忆压缩在自身未覆盖的模型字段上会跟随该切换。普通模式的选择会成为后续新建、分叉和恢复对话会话的配置；Clean 模式只覆盖当前进程中的后续对话 Agent，且不产生逐次 accounting 记录。
 - `/compact` 不接受参数；它只在空闲时强制压缩当前对话上下文，不发送用户消息。
 - `ContentViewerController` 用可滚动的只读内容替换底部组件，包括帮助、用量、记忆和工具详情；transcript 仍保持渲染。工具查看器在编辑器状态下打开最近一次工具调用，且任意 ToolCallBlock 都可以打开——输出很短、没有 result、正在运行/已取消、read，以及 custom/unknown 工具一律可查看，不依赖 expandability 或宽度。`[` 和 `]` 在上一个/下一个工具调用之间切换；导航直接在底部原位替换查看器，保持焦点、不触碰编辑器，每个工具都获得一个从顶部开始的新视口。关闭时优先恢复正在等待的审批，否则恢复编辑器。
-- `ToolHistoryController` 支撑 `/tools`：把当前 transcript 中的每个 ToolCallBlock 快照成一个小型选择器，最新在前（每个工具一行：标题加 schema 已知的摘要）。成员资格不依赖 expandability、终端宽度、紧凑渲染状态或 resize——列表在打开时固定，选择始终落在同一个稳定 `toolCall.id` 上。`Enter` 直接把底部交给 `Ctrl+O` 快路径使用的同一个工具详情查看器，中间不恢复编辑器；`[` / `]` 导航保持 transcript 时间线顺序，从选中哪个工具开始都成立。`Esc` 关闭选择器回到编辑器。只浏览当前会话，不存在跨会话历史。
+- `ToolHistoryController` 支撑 `/tools`：把当前 transcript 中的每个 ToolCallBlock 快照成一个小型选择器，最新在前（每个工具一行：标题加 schema 已知的摘要）。成员资格不依赖 expandability、终端宽度、紧凑渲染状态或 resize——列表在打开时固定，选择始终落在同一个稳定 `toolCall.id` 上。`Enter` 直接打开与 `Ctrl+O` 快路径相同的工具详情查看器，中间不恢复编辑器；`[` / `]` 导航保持 transcript 时间线顺序，从选中哪个工具开始都成立。在详情中按 `Esc` 返回原选择器快照并保留选中项（`Esc back`）；在选择器中按 `Esc` 才关闭回编辑器。只浏览当前会话，不存在跨会话历史。
 - `LocalShellController` 使用独立的 `LocalShellBlock` 渲染用户发起的本地 shell 运行，不触发审批，也不纳入 session 工具历史。
 - `MemoryCompactController` 运行可中止的全量记忆合并并在 transcript 中写摘要。
 
