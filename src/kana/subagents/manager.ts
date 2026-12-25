@@ -296,7 +296,10 @@ export class KanaSubagentManager {
     const waitMs = options.waitMs ?? 0;
     const settled = () => subagent.summary.status !== "running";
     const waitTimedOut =
-      waitMs > 0 && !(await this.registry.waitUntil(subagent, settled, waitMs, options.signal));
+      waitMs > 0 &&
+      !(await this.registry.waitUntil(subagent, settled, waitMs, options.signal, {
+        observeOnSettle: true,
+      }));
     const snapshot = snapshotOf(subagent, waitTimedOut);
     if (snapshot.status !== "running") this.observe(owner, agentId, snapshot.runNumber);
     return snapshot;
@@ -356,8 +359,8 @@ export class KanaSubagentManager {
             ? result.userCancellation
             : undefined;
     const suppressCompletion =
-      status === "cancelled" &&
-      (subagent.state.cancelSource === "tool" || userCancellation !== undefined);
+      subagent.state.cancelSource === "tool" ||
+      (status === "cancelled" && userCancellation !== undefined);
     subagent.state = {
       ...subagent.state,
       output: result.output,

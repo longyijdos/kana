@@ -248,7 +248,10 @@ export class BackgroundJobManager {
     const waitMs = options.waitMs ?? 0;
     const ready = () => hasUnreadOutput(job.state) || !isActive(job.summary.status);
     const waitTimedOut =
-      waitMs > 0 && !(await this.registry.waitUntil(job, ready, waitMs, options.signal));
+      waitMs > 0 &&
+      !(await this.registry.waitUntil(job, ready, waitMs, options.signal, {
+        observeOnSettle: true,
+      }));
     const snapshot = consumeOutput(job, waitTimedOut);
     if (!isActive(snapshot.status)) {
       this.registry.observe(owner, jobId);
@@ -353,8 +356,8 @@ export class BackgroundJobManager {
       return;
     }
     const suppressCompletion =
-      result.status === "cancelled" &&
-      (job.state.cancelSource === "tool" || job.state.cancelSource === "tui");
+      job.state.cancelSource === "tool" ||
+      (result.status === "cancelled" && job.state.cancelSource === "tui");
     this.registry.settle(
       job,
       {
