@@ -97,7 +97,6 @@ describe("MCP server manager", () => {
       {
         type: "apply",
         enabledServerIds: ["filesystem"],
-        changed: true,
       },
       {
         type: "cancel",

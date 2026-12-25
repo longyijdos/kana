@@ -1,4 +1,4 @@
-import { color, setsEqual, singleLine, truncateToWidth } from "../render";
+import { color, singleLine, truncateToWidth } from "../render";
 import type { Component } from "../runtime";
 import { isEnter, isEscape } from "../runtime";
 import { tuiTheme } from "../theme";
@@ -44,7 +44,6 @@ export type McpServerManagerDecision =
   | {
       type: "apply";
       enabledServerIds: string[];
-      changed: boolean;
     }
   | {
       type: "cancel";
@@ -57,7 +56,6 @@ export type McpServerManagerDecision =
 export class McpServerManager implements Component {
   private readonly viewport: ListViewport;
   private readonly maximumVisibleServers: number;
-  private readonly initialEnabledServerIds: Set<string>;
 
   constructor(
     private readonly servers: McpServerManagerItem[],
@@ -66,13 +64,6 @@ export class McpServerManager implements Component {
   ) {
     this.maximumVisibleServers = visibleLimit;
     this.viewport = new ListViewport(this.maximumVisibleServers);
-    this.initialEnabledServerIds = new Set(
-      servers.filter((server) => server.enabled).map((server) => server.id),
-    );
-  }
-
-  markServerPersistedDisabled(serverId: string): void {
-    this.initialEnabledServerIds.delete(serverId);
   }
 
   handleInput(data: string): void {
@@ -91,7 +82,6 @@ export class McpServerManager implements Component {
       this.finish({
         type: "apply",
         enabledServerIds,
-        changed: !setsEqual(this.initialEnabledServerIds, new Set(enabledServerIds)),
       });
       return;
     }

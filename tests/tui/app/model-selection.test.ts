@@ -149,7 +149,7 @@ describe("TUI model selection", () => {
       reasoningEffort: "high",
     });
     expect(agents[0]?.abortCount).toBe(1);
-    expect(internal.slashCommandOptions.active).toBe(false);
+    expect(internal.tui.getFocus()).toBe(internal.editor);
     expect(renderLayout(internal)).toContain("gpt-5.6-luna · high");
     expect(renderLayout(internal)).toContain(
       "Switched to openai-codex/gpt-5.6-luna · reasoning high.",
@@ -292,7 +292,7 @@ describe("TUI model selection", () => {
     press(internal, "\r");
 
     expect(selections).toEqual([{ provider: "custom:custom", model: "local-model" }]);
-    expect(internal.slashCommandOptions.active).toBe(false);
+    expect(internal.tui.getFocus()).toBe(internal.editor);
     expect(renderLayout(internal)).toContain("local-model");
   });
 
@@ -354,7 +354,7 @@ describe("TUI model selection", () => {
     expect(renderLayout(internal)).toContain("Provider");
     press(internal, "\x1b");
 
-    expect(internal.slashCommandOptions.active).toBe(false);
+    expect(internal.tui.getFocus()).toBe(internal.editor);
     expect(renderLayout(internal)).toContain("deepseek-flash · high");
   });
 });
@@ -378,7 +378,7 @@ type AgentStub = {
 
 type AppInternals = {
   handleCommand(command: { name: "model"; arguments: string; raw: string }): void;
-  slashCommandOptions: { active: boolean };
+  editor: Component;
   transcript: { render(width: number): string[] };
   layout: { render(width: number, availableHeight?: number): string[] };
   tui: { getFocus(): Component | undefined };

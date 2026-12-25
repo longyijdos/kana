@@ -41,20 +41,12 @@ import type { TuiModelSelection } from "./model-selection";
 import { formatStatusModel } from "./model-selection-controller";
 import { NotificationController } from "./notification-controller";
 import { OverlayRegistry } from "./overlay-registry";
-import type { BackgroundJobManagerController } from "./overlays/background-job-manager-controller";
 import { ContentViewerController } from "./overlays/content-viewer-controller";
-import type { McpServerManagerController } from "./overlays/mcp-server-manager-controller";
-import type { ScheduledMessageManagerController } from "./overlays/scheduled-message-manager-controller";
-import type { SubagentManagerController } from "./overlays/subagent-manager-controller";
-import type { ToolHistoryController } from "./overlays/tool-history-controller";
 import { QueuedInputController } from "./queued-input-controller";
 import { createRunInputView } from "./run-input-view";
 import { SessionLifecycleController } from "./session-lifecycle-controller";
 import type { SlashCommand, SlashCommandController } from "./slash-command-controller";
-import {
-  formatToolApprovalMode,
-  type SlashCommandOptionsController,
-} from "./slash-command-options-controller";
+import { formatToolApprovalMode } from "./slash-command-options-controller";
 import { StatusProjectionController } from "./status-projection-controller";
 import { ToolApprovalController } from "./tool-approval-controller";
 
@@ -81,12 +73,6 @@ export class KanaTuiApp {
   private readonly contentViewer: ContentViewerController;
   private readonly btw: BtwController;
   private readonly slashCommands: SlashCommandController;
-  private readonly mcpServerManager?: McpServerManagerController;
-  private readonly scheduledMessageManager: ScheduledMessageManagerController;
-  private readonly backgroundJobManager: BackgroundJobManagerController;
-  private readonly subagentManager: SubagentManagerController;
-  private readonly toolHistory: ToolHistoryController;
-  private readonly slashCommandOptions: SlashCommandOptionsController;
   private readonly notifications: NotificationController;
   private readonly memoryCompact: MemoryCompactController;
   private readonly imageAttachments: ImageAttachmentController;
@@ -222,14 +208,16 @@ export class KanaTuiApp {
         transcript: this.transcript,
       }),
     );
-    this.btw = new BtwController({
-      bottomArea: this.bottomArea,
-      getContext: () => this.conversation.getStableContext(),
-      requestRender: () => this.tui.requestRender(),
-      showError,
-      getLogger: this.getLogger,
-      ...richText,
-    });
+    this.btw = this.overlays.register(
+      new BtwController({
+        bottomArea: this.bottomArea,
+        getContext: () => this.conversation.getStableContext(),
+        requestRender: () => this.tui.requestRender(),
+        showError,
+        getLogger: this.getLogger,
+        ...richText,
+      }),
+    );
     this.backgroundActivity = new BackgroundActivityController({
       editor: this.editor,
       tui: this.tui,
@@ -305,7 +293,6 @@ export class KanaTuiApp {
         ...richText,
         isRunning: () => this.status.running,
         closeOtherOverlays: () => this.overlays.closeOthers(this.sessions),
-        closeContentViewer: () => this.contentViewer.close(),
         resetAgentEvents: () => this.agentEvents.resetRun(),
         clearMcpOAuthBlocks: () => this.mcpOAuthStatus.clear(),
         updateContextUsage: () => this.status.updateContextUsage(),
@@ -321,7 +308,7 @@ export class KanaTuiApp {
         savedSessionsAvailable: !cleanMode,
       }),
     );
-    const wiring = createSlashCommandWiring({
+    this.slashCommands = createSlashCommandWiring({
       ui,
       options: this.options,
       cleanMode,
@@ -345,13 +332,6 @@ export class KanaTuiApp {
       setToolApprovalMode: (mode) => this.setToolApprovalMode(mode),
       switchTheme: (themeName) => this.switchTheme(themeName),
     });
-    this.slashCommands = wiring.slashCommands;
-    this.mcpServerManager = wiring.mcpServerManager;
-    this.scheduledMessageManager = wiring.scheduledMessageManager;
-    this.backgroundJobManager = wiring.backgroundJobManager;
-    this.subagentManager = wiring.subagentManager;
-    this.toolHistory = wiring.toolHistory;
-    this.slashCommandOptions = wiring.slashCommandOptions;
     this.unsubscribeConversationEvents = this.conversation.subscribe((event) =>
       this.handleConversationEvent(event),
     );

@@ -116,6 +116,10 @@ export class BtwController {
     }
   }
 
+  close(): void {
+    this.hide();
+  }
+
   async dispose(): Promise<void> {
     const slot = this.slot;
     this.hide();

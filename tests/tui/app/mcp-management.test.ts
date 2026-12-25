@@ -124,7 +124,6 @@ describe("TUI MCP management", () => {
     await waitFor(() => agentToolStates.length === 3);
 
     expect(agentToolStates).toEqual([false, false, true]);
-    expect(internal.mcpServerManager.active).toBe(false);
     expect(renderTranscript(internal.transcript)).toContain(
       "MCP reload complete: 1/1 servers ready · 2 tools",
     );
@@ -132,7 +131,7 @@ describe("TUI MCP management", () => {
     expect(internal.editor.render(80).join("\n")).not.toContain("(Loading...)");
   });
 
-  test("closes the MCP manager when the resume picker opens", () => {
+  test("closes the MCP manager when another overlay opens", () => {
     const app = new KanaTuiApp(() => createAgentStub() as never, createTerminal(), {
       ...createOptions(),
       mcp: {
@@ -146,10 +145,15 @@ describe("TUI MCP management", () => {
     const internal = app as unknown as AppInternals;
 
     internal.handleCommand({ name: "mcp", arguments: "", raw: "/mcp" });
-    expect(internal.mcpServerManager.active).toBe(true);
+    expect(stripAnsi(internal.layout.render(80).join("\n"))).toContain("MCP servers");
+
+    internal.handleCommand({ name: "usage", arguments: "", raw: "/usage" });
+    expect(stripAnsi(internal.layout.render(80).join("\n"))).toContain("Usage scope");
+    expect(stripAnsi(internal.layout.render(80).join("\n"))).not.toContain("MCP servers");
 
     internal.handleCommand({ name: "resume", arguments: "", raw: "/resume" });
-    expect(internal.mcpServerManager.active).toBe(false);
+    expect(stripAnsi(internal.layout.render(80).join("\n"))).toContain("Sessions");
+    expect(stripAnsi(internal.layout.render(80).join("\n"))).not.toContain("Usage scope");
   });
 
   test("recovers the editor with a rebuilt Agent after reload fails", async () => {
@@ -301,8 +305,11 @@ describe("TUI MCP management", () => {
 });
 
 type AppInternals = {
-  handleCommand(command: { name: "mcp" | "resume"; arguments: string; raw: string }): void;
-  mcpServerManager: { active: boolean };
+  handleCommand(command: {
+    name: "mcp" | "resume" | "usage";
+    arguments: string;
+    raw: string;
+  }): void;
   handleGlobalInput(data: string): void;
   transcript: { render(width: number): string[] };
   editor: Component;
