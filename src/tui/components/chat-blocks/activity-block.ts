@@ -1,5 +1,5 @@
 import { color, truncateToWidth, wrapPlainText } from "../../render";
-import { type Component, useAnimationPhase } from "../../runtime";
+import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import { renderActivityLine } from "../chrome";
 
@@ -61,8 +61,7 @@ export class ActivityBlock implements Component {
   }
 
   render(width: number, _availableHeight?: number): string[] {
-    const phaseMs = this.state.kind === "active" ? useAnimationPhase() : undefined;
-    if (phaseMs === undefined && this.cachedLines && this.cachedWidth === width) {
+    if (this.state.kind === "settled" && this.cachedLines && this.cachedWidth === width) {
       return this.cachedLines;
     }
 
@@ -73,7 +72,7 @@ export class ActivityBlock implements Component {
           renderActivityLine(this.state.label, {
             detail: this.state.detail,
             hint: this.state.hint,
-            phaseMs,
+            animated: true,
           }),
           width,
         ),
@@ -91,7 +90,7 @@ export class ActivityBlock implements Component {
     }
 
     const rendered = lines.length > 0 ? lines : [""];
-    if (phaseMs === undefined) {
+    if (this.state.kind === "settled") {
       this.cachedWidth = width;
       this.cachedLines = rendered;
     }
