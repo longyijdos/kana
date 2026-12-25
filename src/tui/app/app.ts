@@ -169,7 +169,6 @@ export class KanaTuiApp {
     this.errors = new InteractionErrorReporter({
       transcript: this.transcript,
       editor: this.editor,
-      layout: this.layout,
       tui: this.tui,
     });
     const showError = (error: unknown): void => this.errors.showInteractionError(error);
@@ -536,8 +535,13 @@ export class KanaTuiApp {
   }
 
   private handleGlobalInput(data: string): { consume?: boolean } | undefined {
-    this.errors.clearNotice();
+    // Let unconsumed editor input clear notices itself so Editor preserves its
+    // dismissed-palette state across the keystroke.
+    if (!this.bottomArea.hasFocus(this.editor)) {
+      this.errors.clearNotice();
+    }
     if (this.stopping) {
+      this.errors.clearNotice();
       if (isCtrlC(data)) {
         this.getLogger().warn("tui.force_stop_requested");
         this.options.lifecycle?.forceStop?.();
@@ -562,6 +566,7 @@ export class KanaTuiApp {
     }
 
     if (isCtrlO(data)) {
+      this.errors.clearNotice();
       // Ctrl+O only opens the newest tool detail from the normal editor state. It is
       // never a toggle, and any other bottom view keeps the key untouched.
       if (this.bottomArea.isShowing(this.editor)) {
@@ -571,6 +576,7 @@ export class KanaTuiApp {
     }
 
     if (isCtrlC(data)) {
+      this.errors.clearNotice();
       if (
         this.bottomArea.isShowing(this.editor) &&
         this.bottomArea.hasFocus(this.editor) &&

@@ -185,7 +185,6 @@ describe("interaction error reporting", () => {
     const reporter = new InteractionErrorReporter({
       transcript,
       editor,
-      layout,
       tui: { requestRender() {} } as unknown as Tui,
       noticeDurationMs: 0,
     });

@@ -9,10 +9,14 @@ const BOTTOM_HEIGHT_TIERS = [
   { minimumTerminalHeight: 7, bottomHeight: 7 },
 ] as const;
 
+type NoticeSourceComponent = Component & {
+  getNotice?: () => EditorNotice | undefined;
+};
+
 export type AppLayoutOptions = {
   main: Component;
   bottom: Component;
-  editor?: Component;
+  editor?: NoticeSourceComponent;
   activity?: Component;
 };
 
@@ -20,9 +24,8 @@ export class AppLayout implements Component {
   private readonly defaultMain: Component;
   private main: Component;
   private bottom: Component;
-  private readonly editor?: Component;
+  private readonly editor?: NoticeSourceComponent;
   private readonly activity?: Component;
-  private overlayNotice?: EditorNotice;
 
   constructor(options: AppLayoutOptions) {
     this.defaultMain = options.main;
@@ -30,10 +33,6 @@ export class AppLayout implements Component {
     this.bottom = options.bottom;
     this.editor = options.editor;
     this.activity = options.activity;
-  }
-
-  setOverlayNotice(notice: EditorNotice | undefined): void {
-    this.overlayNotice = notice;
   }
 
   showMain(component: Component): void {
@@ -68,15 +67,15 @@ export class AppLayout implements Component {
         : mainLines.length > 0
           ? [...mainLines, "", ...activityLines]
           : activityLines;
-    const showOverlayNotice =
-      this.overlayNotice !== undefined &&
-      this.editor !== undefined &&
-      !this.isBottom(this.editor) &&
-      bottomContentHeight >= 2;
+    const overlayNotice =
+      this.editor !== undefined && !this.isBottom(this.editor)
+        ? this.editor.getNotice?.()
+        : undefined;
+    const showOverlayNotice = overlayNotice !== undefined && bottomContentHeight >= 2;
     const effectiveBottomHeight = showOverlayNotice ? bottomContentHeight - 1 : bottomContentHeight;
     const bottomLines = this.bottom.render(width, effectiveBottomHeight);
     const renderedBottom = showOverlayNotice
-      ? [...bottomLines, renderEditorNotice(this.overlayNotice!, width)]
+      ? [...bottomLines, renderEditorNotice(overlayNotice, width)]
       : bottomLines;
 
     // Layout owns the divider and padding so swapping bottom components cannot move the boundary.
