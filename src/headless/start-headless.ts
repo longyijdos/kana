@@ -21,41 +21,24 @@ export type StartHeadlessOptions = {
 };
 
 export async function startHeadless(options: StartHeadlessOptions = {}): Promise<number> {
-  try {
-    assertValidHeadlessTimeoutMs(options.timeoutMs);
-  } catch (error) {
-    writeHeadlessStartupError(error, options.json ?? false);
-    return 1;
-  }
-
-  if (options.launchMode === "clean" && options.resumeSessionId !== undefined) {
-    writeHeadlessStartupError(
-      new Error("Clean mode cannot resume saved sessions because its session is temporary."),
-      options.json ?? false,
-    );
-    return 1;
-  }
-
-  let prompt: string;
-  try {
-    prompt = await resolveHeadlessPrompt(options.prompt);
-  } catch (error) {
-    writeHeadlessStartupError(error, options.json ?? false);
-    return 1;
-  }
-
   const controller = new AbortController();
   const onInterrupt = (): void => {
     if (!controller.signal.aborted) {
       controller.abort(createHeadlessSignalReason({ reason: "sigint" }));
     }
   };
-  process.once("SIGINT", onInterrupt);
 
   let runtime: ConversationRuntime | undefined;
   let host: ReturnType<typeof createKanaConversationHost> | undefined;
-  let startingMcp = false;
+  let phase: "initialization" | "mcp_startup" = "initialization";
   try {
+    assertValidHeadlessTimeoutMs(options.timeoutMs);
+    if (options.launchMode === "clean" && options.resumeSessionId !== undefined) {
+      throw new Error("Clean mode cannot resume saved sessions because its session is temporary.");
+    }
+    const prompt = await resolveHeadlessPrompt(options.prompt);
+    process.once("SIGINT", onInterrupt);
+
     host = createKanaConversationHost({
       session: options.resumeSessionId
         ? { type: "resume", sessionId: options.resumeSessionId }
@@ -73,9 +56,9 @@ export async function startHeadless(options: StartHeadlessOptions = {}): Promise
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
 
-    startingMcp = true;
+    phase = "mcp_startup";
     const mcpSnapshot = await host.startMcp();
-    startingMcp = false;
+    phase = "initialization";
     if (controller.signal.aborted) {
       host.getLogger().info("headless.interrupted", { phase: "mcp_startup" });
       return SIGINT_EXIT_CODE;
@@ -103,10 +86,7 @@ export async function startHeadless(options: StartHeadlessOptions = {}): Promise
     });
     return result.exitCode;
   } catch (error) {
-    host?.getLogger().error("headless.failed", {
-      phase: startingMcp ? "mcp_startup" : "initialization",
-      error,
-    });
+    host?.getLogger().error("headless.failed", { phase, error });
     writeHeadlessStartupError(error, options.json ?? false);
     return readHeadlessSignalReason(controller.signal)?.reason === "sigint" ? SIGINT_EXIT_CODE : 1;
   } finally {

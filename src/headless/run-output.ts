@@ -36,6 +36,8 @@ type HeadlessRunOutputOptions = {
   stdout: HeadlessOutputStream;
   stderr: HeadlessOutputStream;
   getTermination(): HeadlessRunTermination | undefined;
+  isRunning?: () => boolean;
+  onWriteFailure?: (error: unknown) => void;
 };
 
 export class HeadlessRunOutputProjector {
@@ -49,8 +51,16 @@ export class HeadlessRunOutputProjector {
   private runStarted = false;
   private runCompleted = false;
   private goal?: KanaGoalSnapshot;
+  private activeGoalId?: string;
+  private terminalGoal?: KanaGoalSnapshot;
+  private resolveGoalCompletion?: (goal: KanaGoalSnapshot) => void;
+  private readonly goalCompletionPromise: Promise<KanaGoalSnapshot>;
 
-  constructor(private readonly options: HeadlessRunOutputOptions) {}
+  constructor(private readonly options: HeadlessRunOutputOptions) {
+    this.goalCompletionPromise = new Promise<KanaGoalSnapshot>((resolve) => {
+      this.resolveGoalCompletion = resolve;
+    });
+  }
 
   startSession(sessionId: string | undefined): void {
     if (!sessionId) {
@@ -97,18 +107,17 @@ export class HeadlessRunOutputProjector {
         this.startRun();
         return;
       case "run_end":
-        if (!event.event) {
-          return;
+        if (event.event) {
+          this.outcome = event.event.reason;
+          if (!this.options.goal) {
+            this.complete();
+          }
         }
-        this.termination = this.options.getTermination();
-        // Frontend cancellation wins a race with the Agent terminal event.
-        this.outcome = this.termination === undefined ? event.event.reason : "aborted";
-        if (!this.options.goal) {
-          this.complete();
-        }
+        this.settleGoalIfReady();
         return;
       case "run_error":
         this.fail(event.error);
+        this.settleGoalIfReady();
         return;
       case "agent_event":
         this.handleAgentEvent(event.event);
@@ -119,11 +128,26 @@ export class HeadlessRunOutputProjector {
         return;
       case "goal_state_changed":
         this.goal = event.goal;
+        if (this.options.goal) {
+          if (event.change === "started") {
+            this.activeGoalId = event.goal.id;
+          }
+          if (event.goal.id === this.activeGoalId && event.goal.status !== "active") {
+            this.terminalGoal = event.goal;
+            if (!this.options.isRunning?.()) {
+              this.settleGoalIfReady();
+            }
+          }
+        }
         return;
     }
   }
 
-  // Takes ownership of the terminal snapshot from the goal-completion listener.
+  waitForGoalCompletion(): Promise<KanaGoalSnapshot> {
+    return this.goalCompletionPromise;
+  }
+
+  // Takes ownership of the terminal snapshot once the goal settles.
   completeGoal(goal: KanaGoalSnapshot): void {
     this.goal = goal;
     this.complete();
@@ -305,15 +329,27 @@ export class HeadlessRunOutputProjector {
     }
   }
 
+  private settleGoalIfReady(): void {
+    if (this.terminalGoal !== undefined && this.resolveGoalCompletion !== undefined) {
+      const resolve = this.resolveGoalCompletion;
+      this.resolveGoalCompletion = undefined;
+      resolve(this.terminalGoal);
+    }
+  }
+
   private complete(): void {
-    if (this.runFailed || this.runCompleted || this.outcome === undefined) {
+    if (this.runFailed || this.runCompleted) {
       return;
     }
-    this.runCompleted = true;
     this.termination = this.options.getTermination();
+    // Frontend cancellation wins a race with the Agent terminal event.
     if (this.termination !== undefined) {
       this.outcome = "aborted";
     }
+    if (this.outcome === undefined) {
+      return;
+    }
+    this.runCompleted = true;
     this.emit(
       createKanaExecEvent({
         type: "run.completed",
@@ -367,14 +403,15 @@ export class HeadlessRunOutputProjector {
   }
 
   private write(stream: HeadlessOutputStream, chunk: string): void {
+    if (this.hasWriteFailure) {
+      return;
+    }
     try {
       stream.write(chunk);
     } catch (error) {
-      if (!this.hasWriteFailure) {
-        this.writeFailure = error;
-      }
       this.hasWriteFailure = true;
-      throw error;
+      this.writeFailure = error;
+      this.options.onWriteFailure?.(error);
     }
   }
 }
