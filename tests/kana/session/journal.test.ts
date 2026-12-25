@@ -33,6 +33,33 @@ describe("Kana session journal", () => {
     expect(existsSync(session.path)).toBe(false);
   });
 
+  test("rejects duplicate turn IDs before writing to disk or poisoning the journal", () => {
+    const env = createTempEnv();
+    const cwd = path.join(env.HOME ?? "", "repo");
+    const session = createKanaSession({ cwd, env, id: "duplicate-turn-id" });
+    const journal = createKanaSessionJournal(session);
+
+    journal.startTurn("turn-1", [
+      { ...messageIdentityForTest("user"), role: "user", content: "First turn" },
+    ]);
+    journal.endTurn("turn-1", "stop");
+    const before = readFileSync(session.path, "utf8");
+
+    expect(() =>
+      journal.startTurn("turn-1", [
+        { ...messageIdentityForTest("user"), role: "user", content: "Duplicate turn" },
+      ]),
+    ).toThrow("Duplicate Kana session turn id: turn-1");
+    expect(readFileSync(session.path, "utf8")).toBe(before);
+
+    // The journal stays usable after rejecting an invalid write before disk I/O.
+    journal.startTurn("turn-2", [
+      { ...messageIdentityForTest("user"), role: "user", content: "Second turn" },
+    ]);
+    journal.endTurn("turn-2", "stop");
+    expect(loadKanaSession(session.id, { env, cwd }).messages).toHaveLength(2);
+  });
+
   test("journals an agent turn incrementally and reloads the closed turn", () => {
     const env = createTempEnv();
     const cwd = path.join(env.HOME ?? "", "repo");
