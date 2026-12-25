@@ -633,7 +633,7 @@ export class KanaTuiApp {
     switch (event.type) {
       case "run_start": {
         this.status.startRun();
-        this.agentEvents.resetRun();
+        this.agentEvents.resetRun(event.source);
         const inputView = createRunInputView(event.source, event.input);
         if (inputView) this.transcript.addChild(inputView);
         this.tui.requestRender();
@@ -668,7 +668,12 @@ export class KanaTuiApp {
         break;
 
       case "run_error":
-        if (!this.agentEvents.failManualCompaction(formatError(event.error))) {
+        if (
+          !(
+            event.source === "compaction" &&
+            this.agentEvents.failCompaction(formatError(event.error))
+          )
+        ) {
           this.errors.showRunError(event.error);
         }
         this.finishConversationRun(true);

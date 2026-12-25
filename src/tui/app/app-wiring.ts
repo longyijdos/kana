@@ -252,8 +252,6 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
   const contextCompact = new ContextCompactController({
     tui,
     canCompact: () => !params.isStopping() && !mcpLifecycle.loading,
-    onStart: () => agentEvents.beginManualCompaction(),
-    onFinally: () => agentEvents.finishManualCompaction(),
     compact: () => conversation.compact(),
   });
 
