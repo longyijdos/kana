@@ -354,8 +354,6 @@ export class ContextManager {
     });
     await options.onCompactionStart?.(start);
 
-    const previousCheckpoint = this.checkpointData;
-    const previousMeasurement = this.usageMeasurement;
     const prefixSource: ModelContext = {
       ...context,
       messages: context.messages.slice(0, coveredMessageCount),
@@ -364,12 +362,7 @@ export class ContextManager {
     const prefixRemainingBudget =
       this.promptBudget - this.estimateNextPrompt(prefixSource, rawPrefix);
     const prefix: PrefixedTextTurnPrefix | undefined =
-      prefixRemainingBudget >= this.maxSummaryTokens
-        ? {
-            ...rawPrefix,
-            maxOutputTokens: Math.min(this.maxOutputTokens, prefixRemainingBudget),
-          }
-        : undefined;
+      prefixRemainingBudget >= this.maxSummaryTokens ? rawPrefix : undefined;
     try {
       const result = await this.compactPolicy({
         previousSummary: this.checkpointData?.summary,
@@ -412,27 +405,23 @@ export class ContextManager {
         ...draft,
         estimatedAfterTokens: estimateContextTokens(this.createModelContext(context, draft)),
       };
-      this.checkpointData = checkpoint;
-      this.usageMeasurement = undefined;
-
       if (checkpoint.estimatedAfterTokens >= this.promptBudget) {
         throw new Error(
           `Compacted context is still estimated at ${checkpoint.estimatedAfterTokens} tokens, leaving no output capacity within the ${this.promptBudget}-token prompt budget.`,
         );
       }
 
+      this.checkpointData = checkpoint;
+      this.usageMeasurement = undefined;
+      this.compactionData.push(checkpoint);
       this.logger.info("context.compaction_ended", {
         reason,
         beforeTokens,
         estimatedAfterTokens: checkpoint.estimatedAfterTokens,
         compactedMessageCount,
       });
-      this.compactionData.push(checkpoint);
       return checkpoint;
     } catch (error) {
-      // A failed summary must leave the last usable projection intact.
-      this.checkpointData = previousCheckpoint;
-      this.usageMeasurement = previousMeasurement;
       this.logger.error("context.compaction_failed", {
         reason,
         estimatedTokens: beforeTokens,
@@ -501,12 +490,8 @@ export class ContextManager {
     const previousCoveredCount = this.checkpointData?.coveredMessageCount ?? 0;
     const messages = context.messages;
     let lastValidBoundary = previousCoveredCount;
-    const summaryTokens = estimateMessageTokens(
-      createUserMessage({
-        content: formatSummaryForModel("x".repeat(this.maxSummaryTokens * 3)),
-        provenance: { kind: "context_summary" },
-      }),
-    );
+    // Matches estimateMessageTokens(user summary message) without allocating a dummy string.
+    const summaryTokens = 6 + estimateTextTokens(formatSummaryForModel("")) + this.maxSummaryTokens;
     const suffixTokens = new Array<number>(messages.length + 1).fill(0);
     for (let index = messages.length - 1; index >= previousCoveredCount; index -= 1) {
       const message = messages[index]!;
