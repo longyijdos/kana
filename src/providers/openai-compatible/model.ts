@@ -55,16 +55,16 @@ export class OpenAICompatibleModel extends BaseModel {
           config.maxOutputTokens,
           context.maxOutputTokens,
         );
+        setPhase("request_build");
+        const body = JSON.stringify(buildOpenAICompatibleRequest(context, config));
+        const requestInit = createCustomProviderRequestInit(config, body, undefined);
+        const replayFields = config.metadata.assistantReplayFields;
         const requestSignal = createProviderRequestSignal({
           timeoutMs: config.timeoutMs,
           signal: context.signal,
           timeoutMessage: `${LABEL} ${config.provider}/${config.model} timed out after ${config.timeoutMs}ms of inactivity.`,
         });
         try {
-          setPhase("request_build");
-          const body = JSON.stringify(buildOpenAICompatibleRequest(context, config));
-          const requestInit = createCustomProviderRequestInit(config, body, requestSignal.signal);
-          const replayFields = config.metadata.assistantReplayFields;
           return await streamWithRetries({
             stream,
             message,

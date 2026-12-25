@@ -22,7 +22,7 @@ export type ResponsesStreamRetryOptions = {
   sendRequest: (
     retryOptions: Pick<
       FetchWithRetriesOptions,
-      "maxRetries" | "requestSignal" | "onRetry" | "onRetryEnd"
+      "maxRetries" | "initialAttempt" | "requestSignal" | "onRetry" | "onRetryEnd"
     >,
   ) => Promise<Response>;
 };

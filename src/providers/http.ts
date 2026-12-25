@@ -90,6 +90,8 @@ export type FetchWithRetriesOptions = {
   // Prefix of HTTP error messages, such as "DeepSeek API".
   label: string;
   maxRetries: number;
+  // Number of retries already spent by an outer loop sharing `maxRetries`.
+  initialAttempt?: number;
   requestSignal?: ProviderRequestSignal;
   fetch?: typeof globalThis.fetch;
   onRetry?: (details: ProviderRetryDetails) => void;
@@ -112,7 +114,7 @@ export async function fetchWithRetries(
   let request = init;
   let refreshed = false;
 
-  for (let attempt = 0; ; attempt += 1) {
+  for (let attempt = options.initialAttempt ?? 0; ; attempt += 1) {
     const attemptSignal = options.requestSignal ? options.requestSignal.reset() : request.signal;
     const attemptRequest = options.requestSignal ? { ...request, signal: attemptSignal } : request;
     const cancelSignal = options.requestSignal

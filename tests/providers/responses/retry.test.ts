@@ -361,4 +361,34 @@ describe("streamResponsesWithRetries", () => {
       errorCode: "PROVIDER_INACTIVITY_TIMEOUT",
     });
   });
+
+  test("continues exponential backoff across stream recovery into subsequent HTTP retries", async () => {
+    let requestCount = 0;
+    const controller = new AbortController();
+    const retryEvents: Array<{ attempt: number; delayMs: number }> = [];
+
+    for await (const event of streamTestResponses({
+      maxRetries: 2,
+      signal: controller.signal,
+      fetch() {
+        requestCount += 1;
+        if (requestCount === 1) {
+          return responsesSse([rateLimitEvent()], { "retry-after": "0" });
+        }
+        return new Response("temporarily unavailable", { status: 503 });
+      },
+    })) {
+      if (event.type === "retry_start") {
+        retryEvents.push({ attempt: event.retry.attempt, delayMs: event.retry.delayMs });
+        if (event.retry.attempt === 2) {
+          controller.abort(new DOMException("Cancelled", "AbortError"));
+        }
+      }
+    }
+
+    expect(retryEvents).toEqual([
+      { attempt: 1, delayMs: 0 },
+      { attempt: 2, delayMs: 2_000 },
+    ]);
+  });
 });

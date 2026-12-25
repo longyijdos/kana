@@ -136,7 +136,7 @@ export type ProviderStreamRetryOptions = {
   sendRequest: (
     retryOptions: Pick<
       FetchWithRetriesOptions,
-      "maxRetries" | "requestSignal" | "onRetry" | "onRetryEnd"
+      "maxRetries" | "initialAttempt" | "requestSignal" | "onRetry" | "onRetryEnd"
     >,
   ) => Promise<Response>;
   consumeResponse: (
@@ -166,10 +166,23 @@ export async function streamWithRetries(
   let retriesUsed = 0;
   let started = false;
   let pendingRecoveryAttempt: number | undefined;
-  const retryHooks = createProviderRetryHooks(stream, diagnostics, maxRetries, () => {
-    retriesUsed += 1;
-    return retriesUsed;
-  });
+  const retryHooks: Pick<FetchWithRetriesOptions, "onRetry" | "onRetryEnd"> = {
+    onRetry: (details) => {
+      retriesUsed = details.attempt;
+      diagnostics.retrying(details);
+      emitProviderRetryStart(stream, {
+        attempt: details.attempt,
+        maxRetries,
+        delayMs: details.delayMs,
+        errorCode: details.errorCode,
+        httpStatus: details.httpStatus,
+        error: details.error,
+      });
+    },
+    onRetryEnd: (attempt) => {
+      stream.push({ type: "retry_end", attempt });
+    },
+  };
   const markStreamStarted = (): void => {
     if (pendingRecoveryAttempt !== undefined) {
       diagnostics.streamRecoveryEnded(pendingRecoveryAttempt);
@@ -184,11 +197,11 @@ export async function streamWithRetries(
   for (;;) {
     setPhase("http_request");
     const response = await sendRequest({
-      maxRetries: maxRetries - retriesUsed,
+      maxRetries,
+      initialAttempt: retriesUsed,
       requestSignal,
       ...retryHooks,
     });
-    requestSignal.refresh();
 
     setPhase("response_stream");
     let attemptStartedOutput = false;
@@ -296,19 +309,33 @@ export function streamProviderRequest(
       diagnostics.requestCompleted(stopReason);
     } catch (error) {
       const normalized = options.normalizeError?.(error) ?? error;
+      const httpError =
+        normalized instanceof ProviderHttpError
+          ? normalized
+          : error instanceof ProviderHttpError
+            ? error
+            : undefined;
+      const streamError =
+        normalized instanceof ProviderStreamError
+          ? normalized
+          : error instanceof ProviderStreamError
+            ? error
+            : undefined;
       diagnostics.requestFailed(
         formatProviderFailure(normalized, {
           phase,
           signal: context.signal,
-          timedOut: isProviderInactivityTimeout(error),
+          timedOut: isProviderInactivityTimeout(normalized) || isProviderInactivityTimeout(error),
           errorCode: classifyProviderError(error, normalized),
-          ...(error instanceof ProviderHttpError
-            ? { httpStatus: error.status, providerCode: error.providerCode }
+          ...(httpError
+            ? { httpStatus: httpError.status, providerCode: httpError.providerCode }
             : {}),
-          ...(error instanceof ProviderStreamError
+          ...(streamError
             ? {
-                eventType: error.eventType,
-                ...(error.providerCode === undefined ? {} : { providerCode: error.providerCode }),
+                eventType: streamError.eventType,
+                ...(streamError.providerCode === undefined
+                  ? {}
+                  : { providerCode: streamError.providerCode }),
               }
             : {}),
         }),
@@ -346,33 +373,6 @@ export function assertOutputLimit(
   if (requested.some((tokens) => tokens !== undefined && tokens > supported)) {
     throw new Error(`${modelLabel} supports at most ${supported} output tokens.`);
   }
-}
-
-function createProviderRetryHooks(
-  stream: AssistantEventStream,
-  diagnostics: ProviderDiagnostics,
-  maxRetries: number,
-  nextAttempt?: () => number,
-): Pick<FetchWithRetriesOptions, "onRetry" | "onRetryEnd"> {
-  let lastAttempt = 0;
-  return {
-    onRetry: (details) => {
-      const attempt = nextAttempt ? nextAttempt() : details.attempt;
-      lastAttempt = attempt;
-      diagnostics.retrying({ ...details, attempt });
-      emitProviderRetryStart(stream, {
-        attempt,
-        maxRetries,
-        delayMs: details.delayMs,
-        errorCode: details.errorCode,
-        httpStatus: details.httpStatus,
-        error: details.error,
-      });
-    },
-    onRetryEnd: (attempt) => {
-      stream.push({ type: "retry_end", attempt: nextAttempt ? lastAttempt : attempt });
-    },
-  };
 }
 
 function emitProviderRetryStart(
