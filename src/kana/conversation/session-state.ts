@@ -163,46 +163,14 @@ const GOAL_STATE_SCHEMA = Type.Union([
 
 const INACTIVE_GOAL_STATE: PersistedGoalState = { status: "inactive" };
 
-type SessionStateSlicePolicy = {
-  readonly key: KanaSessionStateKey;
-  readonly durability: "durable" | "ephemeral";
-  readonly fork: "inherit" | "invalidate";
-  readonly emptyValue: unknown;
+const SESSION_STATE_EMPTY_VALUES: Readonly<Record<KanaSessionStateKey, unknown>> = {
+  [KANA_SESSION_STATE_KEYS.todo]: [],
+  [KANA_SESSION_STATE_KEYS.notices]: [],
+  [KANA_SESSION_STATE_KEYS.backgroundJobs]: [],
+  [KANA_SESSION_STATE_KEYS.subagents]: [],
+  [KANA_SESSION_STATE_KEYS.wakes]: [],
+  [KANA_SESSION_STATE_KEYS.goal]: INACTIVE_GOAL_STATE,
 };
-
-const SESSION_STATE_POLICIES: readonly SessionStateSlicePolicy[] = [
-  { key: KANA_SESSION_STATE_KEYS.todo, durability: "durable", fork: "inherit", emptyValue: [] },
-  {
-    key: KANA_SESSION_STATE_KEYS.notices,
-    durability: "durable",
-    fork: "invalidate",
-    emptyValue: [],
-  },
-  {
-    key: KANA_SESSION_STATE_KEYS.backgroundJobs,
-    durability: "ephemeral",
-    fork: "invalidate",
-    emptyValue: [],
-  },
-  {
-    key: KANA_SESSION_STATE_KEYS.subagents,
-    durability: "ephemeral",
-    fork: "invalidate",
-    emptyValue: [],
-  },
-  {
-    key: KANA_SESSION_STATE_KEYS.wakes,
-    durability: "ephemeral",
-    fork: "invalidate",
-    emptyValue: [],
-  },
-  {
-    key: KANA_SESSION_STATE_KEYS.goal,
-    durability: "ephemeral",
-    fork: "invalidate",
-    emptyValue: INACTIVE_GOAL_STATE,
-  },
-];
 
 export function parseKanaTodoState(value: unknown): readonly KanaTodoItem[] | undefined {
   try {
@@ -331,7 +299,6 @@ type KanaSessionStateControllerOptions = {
   readonly journal?: SessionStateJournalSink;
   readonly logger: Logger;
   readonly initialRecovery?: KanaSessionRecoveryPlan;
-  readonly onStatePersisted?: (entry: KanaSessionTimelineEntry) => void;
 };
 
 export class KanaSessionStateController {
@@ -339,7 +306,6 @@ export class KanaSessionStateController {
   private goalState: PersistedGoalState = INACTIVE_GOAL_STATE;
   private pendingRecoveryMessage?: UserMessage;
   private pendingRuntimeNotices: readonly string[];
-  private inFlightNoticeCount = 0;
   private pendingClearedState?: ReadonlyMap<string, unknown>;
   private readonly dirtyPrePersistState = new Map<KanaSessionStateKey, unknown>();
   private readonly lastPersistedJson = new Map<KanaSessionStateKey, string>();
@@ -352,11 +318,14 @@ export class KanaSessionStateController {
       options.initialPersistedState.get(KANA_SESSION_STATE_KEYS.notices),
     );
 
-    for (const policy of SESSION_STATE_POLICIES) {
-      const value = options.initialPersistedState.has(policy.key)
-        ? options.initialPersistedState.get(policy.key)
-        : policy.emptyValue;
-      this.lastPersistedJson.set(policy.key, JSON.stringify(value));
+    for (const [key, emptyValue] of Object.entries(SESSION_STATE_EMPTY_VALUES) as [
+      KanaSessionStateKey,
+      unknown,
+    ][]) {
+      const value = options.initialPersistedState.has(key)
+        ? options.initialPersistedState.get(key)
+        : emptyValue;
+      this.lastPersistedJson.set(key, JSON.stringify(value));
     }
 
     const recovery = options.initialRecovery;
@@ -385,16 +354,23 @@ export class KanaSessionStateController {
       messages.push(createRuntimeNoticeMessage(this.pendingRuntimeNotices));
     }
     if (messages.length === 0) return undefined;
-    this.inFlightNoticeCount = deliveredNoticeCount;
     return {
       messages,
       commit: () => {
         if (recovery && this.pendingRecoveryMessage?.id === recovery.id) {
           this.pendingRecoveryMessage = undefined;
         }
-        if (this.inFlightNoticeCount > 0) {
-          this.pendingRuntimeNotices = this.pendingRuntimeNotices.slice(this.inFlightNoticeCount);
-          this.inFlightNoticeCount = 0;
+        if (deliveredNoticeCount > 0) {
+          this.pendingRuntimeNotices = this.pendingRuntimeNotices.slice(deliveredNoticeCount);
+          this.dirtyPrePersistState.delete(KANA_SESSION_STATE_KEYS.notices);
+          const journal = this.options.journal;
+          if (journal) {
+            this.writeSliceEntry(
+              KANA_SESSION_STATE_KEYS.notices,
+              this.pendingRuntimeNotices,
+              journal.activeTurnId,
+            );
+          }
         }
       },
     };
@@ -448,7 +424,7 @@ export class KanaSessionStateController {
       if (!turnId) {
         throw new Error("Cannot update todo state outside an active session turn.");
       }
-      const entry = journal.appendState(KANA_SESSION_STATE_KEYS.todo, acceptedItems, {
+      journal.appendState(KANA_SESSION_STATE_KEYS.todo, acceptedItems, {
         turnId,
         toolCallId: change.toolCallId,
         ...(change.parentToolCallId === undefined
@@ -457,7 +433,6 @@ export class KanaSessionStateController {
       });
       this.lastPersistedJson.set(KANA_SESSION_STATE_KEYS.todo, JSON.stringify(acceptedItems));
       this.dirtyPrePersistState.delete(KANA_SESSION_STATE_KEYS.todo);
-      this.options.onStatePersisted?.(entry);
     }
     this.todoItems = acceptedItems;
     try {
@@ -493,14 +468,9 @@ export class KanaSessionStateController {
   // Called inside startRun immediately after startTurn persists the turn.
   flushOnTurnStart(turnId: string): void {
     const journal = this.options.journal;
-    if (this.inFlightNoticeCount > 0) {
-      this.pendingRuntimeNotices = this.pendingRuntimeNotices.slice(this.inFlightNoticeCount);
-      this.inFlightNoticeCount = 0;
-      this.dirtyPrePersistState.delete(KANA_SESSION_STATE_KEYS.notices);
-      if (journal) {
-        this.writeSliceEntry(KANA_SESSION_STATE_KEYS.notices, this.pendingRuntimeNotices, turnId);
-      }
-    }
+    // Pre-turn runtime notices are delivered in this turn's leading messages
+    // and persisted by leading.commit() right after startRun returns.
+    this.dirtyPrePersistState.delete(KANA_SESSION_STATE_KEYS.notices);
 
     if (!journal) {
       this.pendingClearedState = undefined;
@@ -641,9 +611,8 @@ export class KanaSessionStateController {
     if (this.lastPersistedJson.get(key) === encoded) {
       return;
     }
-    const entry = journal.appendState(key, value, turnId === undefined ? {} : { turnId });
+    journal.appendState(key, value, turnId === undefined ? {} : { turnId });
     this.lastPersistedJson.set(key, encoded);
-    this.options.onStatePersisted?.(entry);
   }
 }
 

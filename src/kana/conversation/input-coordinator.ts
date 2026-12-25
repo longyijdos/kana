@@ -140,8 +140,11 @@ export class ConversationInputCoordinator {
   private unsubscribeCompletions: readonly (() => void)[] = [];
   private draining = false;
   private settlingRun = false;
-  private changingSession = false;
-  private stopping = false;
+  private lifecycle: "active" | "changing_session" | "stopping" = "active";
+
+  private get isStopping(): boolean {
+    return this.lifecycle === "stopping";
+  }
 
   constructor(private readonly options: ConversationInputCoordinatorOptions) {
     this.wakeScheduler = options.wakeScheduler;
@@ -200,6 +203,17 @@ export class ConversationInputCoordinator {
     input: UserMessage,
     source: ConversationInputRunSource,
   ): Promise<ConversationInputRunResult> {
+    try {
+      return await this.executeSubmission(input, source);
+    } finally {
+      this.notifyRunSettled();
+    }
+  }
+
+  private async executeSubmission(
+    input: UserMessage,
+    source: ConversationInputRunSource,
+  ): Promise<ConversationInputRunResult> {
     const completionKind = source === "job" || source === "subagent" ? source : undefined;
     const adjacentCompletions = completionKind
       ? this.takePendingCompletionInputs(completionKind)
@@ -211,7 +225,6 @@ export class ConversationInputCoordinator {
       return await this.options.requestRun({ source, input, prompt });
     } finally {
       this.settlingRun = false;
-      this.notifyRunSettled();
     }
   }
 
@@ -291,9 +304,9 @@ export class ConversationInputCoordinator {
   }
 
   queueInput(input: UserMessage): MessageId {
-    if (this.stopping || this.changingSession) {
+    if (this.lifecycle !== "active") {
       this.options.getLogger().warn("conversation.input_discarded", {
-        reason: this.stopping ? "stopping" : "session_changing",
+        reason: this.lifecycle === "stopping" ? "stopping" : "session_changing",
       });
       return input.id;
     }
@@ -310,9 +323,11 @@ export class ConversationInputCoordinator {
     message: string,
     options: { readonly repeat?: boolean } = {},
   ): WakeEvent {
-    if (this.stopping || this.changingSession) {
+    if (this.lifecycle !== "active") {
       throw new Error(
-        this.stopping ? "Conversation runtime is stopping." : "Conversation session is changing.",
+        this.lifecycle === "stopping"
+          ? "Conversation runtime is stopping."
+          : "Conversation session is changing.",
       );
     }
     if (!this.sessionId) {
@@ -359,7 +374,7 @@ export class ConversationInputCoordinator {
   }
 
   async steer(input: UserMessage): Promise<ConversationInputDisposition> {
-    if (this.stopping || this.changingSession) {
+    if (this.lifecycle !== "active") {
       return "discarded";
     }
 
@@ -368,9 +383,9 @@ export class ConversationInputCoordinator {
     if (outcome === "consumed") {
       return "steered";
     }
-    if (this.stopping || sessionId !== this.sessionId) {
+    if (this.isStopping || sessionId !== this.sessionId) {
       this.options.getLogger().warn("conversation.input_discarded", {
-        reason: this.stopping ? "stopping" : "session_changed",
+        reason: this.isStopping ? "stopping" : "session_changed",
       });
       return "discarded";
     }
@@ -405,7 +420,7 @@ export class ConversationInputCoordinator {
   }
 
   beginSessionChange(): void {
-    this.changingSession = true;
+    this.lifecycle = "changing_session";
     this.pauseCompletionObservation();
   }
 
@@ -423,7 +438,7 @@ export class ConversationInputCoordinator {
     this.sessionId = sessionId;
     this.replaceAgent(agent);
     this.observeCompletions();
-    this.changingSession = false;
+    this.lifecycle = "active";
   }
 
   emitCurrentQueue(): void {
@@ -431,7 +446,7 @@ export class ConversationInputCoordinator {
   }
 
   prepareForShutdown(): void {
-    this.stopping = true;
+    this.lifecycle = "stopping";
     this.discardGoal("shutdown");
     this.unsubscribeWakeEvents?.();
     this.unsubscribeWakeState?.();
@@ -446,7 +461,7 @@ export class ConversationInputCoordinator {
 
   private queueWakeEvent(event: WakeEvent): void {
     if (
-      this.stopping ||
+      this.lifecycle === "stopping" ||
       this.options.scheduledRuns === false ||
       event.sessionId !== this.sessionId
     ) {
@@ -547,8 +562,7 @@ export class ConversationInputCoordinator {
 
   private async drain(): Promise<void> {
     if (
-      this.stopping ||
-      this.changingSession ||
+      this.lifecycle !== "active" ||
       this.draining ||
       this.settlingRun ||
       this.options.isRunActive() ||
@@ -560,8 +574,7 @@ export class ConversationInputCoordinator {
     this.draining = true;
     try {
       while (
-        !this.stopping &&
-        !this.changingSession &&
+        this.lifecycle === "active" &&
         !this.options.isRunActive() &&
         this.canStartQueuedRun()
       ) {
@@ -583,7 +596,7 @@ export class ConversationInputCoordinator {
           source,
           pendingInputCount: this.agent.inbox.nextTurn.length,
         });
-        await this.submit(submission.message, source).catch(() => undefined);
+        await this.executeSubmission(submission.message, source).catch(() => undefined);
       }
     } finally {
       this.draining = false;
@@ -628,7 +641,7 @@ export class ConversationInputCoordinator {
   }
 
   private queueCompletion(kind: CompletionKind, completion: Completion): void {
-    if (this.stopping || this.changingSession) return;
+    if (this.lifecycle !== "active") return;
     const lane = this.options.canSteer() ? "next-step" : "next-turn";
     const run = completion.runNumber === undefined ? "" : ` run ${completion.runNumber}`;
     const display = `${COMPLETION_LABELS[kind]} ${shortId(completion.id)}${run} ${completion.outcome}`;
@@ -644,7 +657,7 @@ export class ConversationInputCoordinator {
   // The owner already consumed this completion through a tool, so a queued
   // notification for it would be redundant.
   private discardCompletion(kind: CompletionKind, id: string, runNumber?: number): void {
-    if (this.stopping || this.changingSession) return;
+    if (this.lifecycle !== "active") return;
     for (const item of [...this.agent.inbox.nextStep, ...this.agent.inbox.nextTurn]) {
       const provenance = item.message.provenance;
       if (
@@ -683,7 +696,7 @@ export class ConversationInputCoordinator {
   }
 
   private emitQueueChanged(): void {
-    if (!this.stopping) {
+    if (this.lifecycle !== "stopping") {
       this.options.onQueueChanged(this.queue);
     }
   }
