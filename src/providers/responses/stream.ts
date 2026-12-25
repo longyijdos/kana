@@ -88,7 +88,7 @@ type PendingItem = {
   kind: "reasoning" | "message" | "function_call" | "web_search_call";
   contentIndex: number;
   outputIndex: number;
-  itemId?: string;
+  keys: readonly string[];
   item: Record<string, unknown>;
 };
 
@@ -103,8 +103,8 @@ const START_EVENT = {
 // ownership of request construction, transport, authentication, and replay.
 export class ResponsesStreamProcessor {
   private readonly pendingByIndex = new Map<number, PendingItem>();
-  private readonly pendingById = new Map<string, PendingItem>();
-  private readonly completedItemIds = new Set<string>();
+  private readonly pendingByKey = new Map<string, PendingItem>();
+  private readonly completedKeys = new Set<string>();
   private outputStarted = false;
   // Synthetic indices are negative so they never collide with wire output_index >= 0.
   private nextSyntheticIndex = -1;
@@ -183,11 +183,11 @@ export class ResponsesStreamProcessor {
     explicitOutputIndex?: number,
   ): PendingItem | undefined {
     const outputIndex = explicitOutputIndex ?? this.nextSyntheticIndex--;
-    const itemId = readString(item.id);
-    if (itemId !== undefined && this.completedItemIds.has(itemId)) {
+    const keys = readItemKeys(item);
+    if (this.hasCompletedKey(keys)) {
       return undefined;
     }
-    if (this.pendingByIndex.has(outputIndex)) {
+    if (this.pendingByIndex.has(outputIndex) || this.findPendingByKeys(keys) !== undefined) {
       return undefined;
     }
 
@@ -202,7 +202,7 @@ export class ResponsesStreamProcessor {
     }
     this.markOutputStarted();
     const contentIndex = this.message.add(this.createContent(type, item));
-    const pending: PendingItem = { kind: type, contentIndex, outputIndex, itemId, item };
+    const pending: PendingItem = { kind: type, contentIndex, outputIndex, keys, item };
     this.stream.push({
       type: START_EVENT[type],
       contentIndex,
@@ -210,8 +210,8 @@ export class ResponsesStreamProcessor {
     });
 
     this.pendingByIndex.set(outputIndex, pending);
-    if (itemId !== undefined) {
-      this.pendingById.set(itemId, pending);
+    for (const key of keys) {
+      this.pendingByKey.set(key, pending);
     }
     return pending;
   }
@@ -335,8 +335,8 @@ export class ResponsesStreamProcessor {
   private completeItem(event: Record<string, unknown>): void {
     const item = requireRecord(event.item, `${this.options.providerLabel} completed output item`);
     const outputIndex = readOptionalOutputIndex(event);
-    const itemId = readString(item.id) ?? readString(event.item_id);
-    const pending = this.findPendingByKey(outputIndex, itemId) ?? this.startItem(item, outputIndex);
+    const keys = readItemKeys(item, readString(event.item_id));
+    const pending = this.findPendingByKey(outputIndex, keys) ?? this.startItem(item, outputIndex);
     if (pending === undefined) {
       return;
     }
@@ -380,7 +380,7 @@ export class ResponsesStreamProcessor {
       });
     } else if (pending.kind === "function_call") {
       const toolCall = this.message.update<ToolCallContent>(contentIndex, (call) => {
-        const rawArgs = readString(item.arguments) ?? call.rawArgs ?? "";
+        const rawArgs = readString(item.arguments) || call.rawArgs || "";
         return {
           ...call,
           id: readString(item.call_id) ?? call.id,
@@ -418,11 +418,14 @@ export class ResponsesStreamProcessor {
     if (this.pendingByIndex.get(pending.outputIndex) === pending) {
       this.pendingByIndex.delete(pending.outputIndex);
     }
-    if (pending.itemId !== undefined && this.pendingById.get(pending.itemId) === pending) {
-      this.pendingById.delete(pending.itemId);
+    for (const key of pending.keys) {
+      if (this.pendingByKey.get(key) === pending) {
+        this.pendingByKey.delete(key);
+      }
+      this.completedKeys.add(key);
     }
-    if (itemId !== undefined) {
-      this.completedItemIds.add(itemId);
+    for (const key of readItemKeys(item, itemId)) {
+      this.completedKeys.add(key);
     }
   }
 
@@ -433,11 +436,11 @@ export class ResponsesStreamProcessor {
       if (!isRecord(rawItem)) {
         continue;
       }
-      const itemId = readString(rawItem.id);
-      if (itemId !== undefined && this.completedItemIds.has(itemId)) {
+      const keys = readItemKeys(rawItem);
+      if (this.hasCompletedKey(keys)) {
         continue;
       }
-      const pending = itemId === undefined ? undefined : this.pendingById.get(itemId);
+      const pending = this.findPendingByKeys(keys);
       if (pending !== undefined) {
         this.finishPending(pending, rawItem);
         continue;
@@ -483,12 +486,16 @@ export class ResponsesStreamProcessor {
   }
 
   private findPending(event: Record<string, unknown>): PendingItem | undefined {
-    return this.findPendingByKey(readOptionalOutputIndex(event), readString(event.item_id));
+    const itemId = readString(event.item_id);
+    return this.findPendingByKey(
+      readOptionalOutputIndex(event),
+      itemId === undefined ? [] : [`id:${itemId}`],
+    );
   }
 
   private findPendingByKey(
     outputIndex: number | undefined,
-    itemId: string | undefined,
+    keys: readonly string[],
   ): PendingItem | undefined {
     if (outputIndex !== undefined) {
       const pending = this.pendingByIndex.get(outputIndex);
@@ -496,8 +503,37 @@ export class ResponsesStreamProcessor {
         return pending;
       }
     }
-    return itemId === undefined ? undefined : this.pendingById.get(itemId);
+    return this.findPendingByKeys(keys);
   }
+
+  private findPendingByKeys(keys: readonly string[]): PendingItem | undefined {
+    for (const key of keys) {
+      const pending = this.pendingByKey.get(key);
+      if (pending !== undefined) {
+        return pending;
+      }
+    }
+    return undefined;
+  }
+
+  private hasCompletedKey(keys: readonly string[]): boolean {
+    return keys.some((key) => this.completedKeys.has(key));
+  }
+}
+
+function readItemKeys(item: Record<string, unknown>, fallbackItemId?: string): string[] {
+  const keys: string[] = [];
+  const itemId = readString(item.id) ?? fallbackItemId;
+  if (itemId !== undefined) {
+    keys.push(`id:${itemId}`);
+  }
+  if (readString(item.type) === "function_call") {
+    const callId = readString(item.call_id);
+    if (callId !== undefined) {
+      keys.push(`call:${callId}`);
+    }
+  }
+  return keys;
 }
 
 function readUsage(value: unknown): ModelUsage | undefined {

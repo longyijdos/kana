@@ -451,6 +451,98 @@ describe("OpenAI Codex stream parsing", () => {
     ]);
     expect(state.stopReason).toBe("stop");
   });
+
+  test("correlates and deduplicates function calls by call_id when item.id is omitted", async () => {
+    const stream = new AssistantEventStream();
+    const eventsPromise = collectEvents(stream);
+    const message = new AssistantMessageBuilder();
+    const state: ResponsesStreamState = {};
+    const processor = new ResponsesStreamProcessor(stream, message, state, CODEX_STREAM_OPTIONS);
+
+    processor.apply({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: { type: "function_call", call_id: "call_1", name: "example", arguments: "" },
+    });
+    processor.apply({
+      type: "response.function_call_arguments.delta",
+      output_index: 0,
+      delta: '{"path":"a.ts"}',
+    });
+    processor.apply({
+      type: "response.completed",
+      response: {
+        status: "completed",
+        output: [
+          {
+            type: "function_call",
+            call_id: "call_1",
+            name: "example",
+            arguments: '{"path":"a.ts"}',
+          },
+        ],
+      },
+    });
+    stream.end({
+      type: "done",
+      reason: state.stopReason ?? "stop",
+      message: message.snapshot(),
+    });
+
+    const events = await eventsPromise;
+    expect(message.content).toEqual([
+      expect.objectContaining({
+        type: "tool_call",
+        id: "call_1",
+        name: "example",
+        rawArgs: '{"path":"a.ts"}',
+        args: { path: "a.ts" },
+      }),
+    ]);
+    expect(events.map((event) => event.type)).toEqual([
+      "toolcall_start",
+      "toolcall_delta",
+      "toolcall_end",
+      "done",
+    ]);
+    expect(state.stopReason).toBe("toolUse");
+  });
+
+  test("deduplicates already completed function calls without item.id on response.completed", () => {
+    const stream = new AssistantEventStream();
+    const message = new AssistantMessageBuilder();
+    const state: ResponsesStreamState = {};
+    const processor = new ResponsesStreamProcessor(stream, message, state, CODEX_STREAM_OPTIONS);
+
+    processor.apply({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: { type: "function_call", call_id: "call_1", name: "example", arguments: "" },
+    });
+    processor.apply({
+      type: "response.output_item.done",
+      output_index: 0,
+      item: { type: "function_call", call_id: "call_1", name: "example", arguments: "{}" },
+    });
+    processor.apply({
+      type: "response.completed",
+      response: {
+        status: "completed",
+        output: [{ type: "function_call", call_id: "call_1", name: "example", arguments: "{}" }],
+      },
+    });
+
+    expect(message.content).toEqual([
+      expect.objectContaining({
+        type: "tool_call",
+        id: "call_1",
+        name: "example",
+        rawArgs: "{}",
+        args: {},
+      }),
+    ]);
+    expect(state.stopReason).toBe("toolUse");
+  });
 });
 
 async function collectEvents(stream: AssistantEventStream) {
