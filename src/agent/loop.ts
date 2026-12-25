@@ -24,6 +24,7 @@ import {
   type PromptContextSnapshot,
 } from "./prompt-assembly";
 import type { AgentSettings } from "./settings";
+import type { AgentDoneEvent } from "./stream";
 import type { ToolResultPolicy } from "./tool-result-policy";
 import { type AgentEventSink, type BeforeToolExecutionHook, ToolRuntime } from "./tool-runtime";
 
@@ -38,6 +39,8 @@ export type AgentContext = {
 
 type WorkingContext = Omit<AgentContext, "messages"> & { messages: Message[] };
 
+type CompactionCommitResult = { system?: string } | undefined;
+
 export type AgentLoopConfig = {
   settings: AgentSettings;
   signal?: AbortSignal;
@@ -46,11 +49,12 @@ export type AgentLoopConfig = {
   contextManager?: ContextManager;
   logger?: Logger;
   onMessageCommitted?: (message: Message) => Promise<void> | void;
-  onCompactionCommitted?: (compaction: ContextCheckpoint) => Promise<void> | void;
+  onCompactionCommitted?: (
+    compaction: ContextCheckpoint,
+  ) => Promise<CompactionCommitResult> | CompactionCommitResult;
   onStableContext?: (context: Pick<AgentContext, "system" | "messages" | "tools">) => void;
   consumeTurnInputs?: () => Promise<UserMessage[]>;
   assemblePrompt?: () => Promise<AssembledPrompt>;
-  refreshSystem?: () => string | undefined;
 };
 
 type AssistantTurnResult = {
@@ -66,7 +70,7 @@ export async function runAgentLoop(
   context: AgentContext,
   config: AgentLoopConfig,
   emit: AgentEventSink,
-): Promise<Message[]> {
+): Promise<AgentDoneEvent> {
   const { settings, signal } = config;
   const working: WorkingContext = { ...context, messages: [...context.messages] };
   const newMessages: Message[] = [];
@@ -206,13 +210,12 @@ export async function runAgentLoop(
     }
   }
 
-  await emit({
+  return {
     type: "agent_end",
     reason: endReason,
     messages: newMessages,
     ...(errorMessage === undefined ? {} : { errorMessage }),
-  });
-  return newMessages;
+  };
 }
 
 // Projects the context for the model and, when a compaction happens, lets the
@@ -224,10 +227,12 @@ export async function prepareWithCompaction(
     signal?: AbortSignal;
     forceCompaction?: boolean;
     compactionReason?: ContextCompactionReason;
-    onCommitted?: (compaction: ContextCheckpoint) => Promise<void> | void;
+    onCommitted?: (
+      compaction: ContextCheckpoint,
+    ) => Promise<CompactionCommitResult> | CompactionCommitResult;
   },
   emit: AgentEventSink,
-): Promise<PreparedContext> {
+): Promise<PreparedContext & { refreshedSystem?: { system?: string } }> {
   const prepared = await contextManager.prepareForModel(context, {
     signal: options.signal,
     forceCompaction: options.forceCompaction,
@@ -236,7 +241,7 @@ export async function prepareWithCompaction(
   });
   const { compaction } = prepared;
   if (compaction) {
-    await options.onCommitted?.(compaction);
+    const committed = await options.onCommitted?.(compaction);
     await emit({
       type: "context_compacted",
       reason: compaction.reason,
@@ -246,6 +251,9 @@ export async function prepareWithCompaction(
       contextLimit: contextManager.contextLimit,
       usage: compaction.usage,
     });
+    if (committed) {
+      return { ...prepared, refreshedSystem: committed };
+    }
   }
   return prepared;
 }
@@ -336,10 +344,10 @@ async function requestAssistantTurn(
       )
     : undefined;
   let prepared = preparedResult ? preparedResult.context : modelContext;
-  if (preparedResult?.compaction && config.refreshSystem) {
+  if (preparedResult?.refreshedSystem) {
     // Refresh system right after compaction commits so the first post-compaction
     // turn and all subsequent turns share the same prefix cache.
-    const nextSystem = config.refreshSystem();
+    const nextSystem = preparedResult.refreshedSystem.system;
     if (nextSystem !== context.system) {
       context.system = nextSystem;
       prepared = config.contextManager!.finalizeContext({

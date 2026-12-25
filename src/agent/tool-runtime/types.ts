@@ -1,7 +1,7 @@
 import type { Message, ToolCallContent } from "@/core";
 import type { Logger } from "@/logging";
 import type { Tool, ToolResult } from "@/tools";
-import type { AgentEvent } from "../events";
+import type { AgentStreamEvent } from "../stream";
 import type { ToolResultPolicy } from "../tool-result-policy";
 
 export type BeforeToolExecutionResult =
@@ -50,7 +50,7 @@ export type InvokeOptions = {
   onExecutionEnd?: (durationMs: number) => void;
 };
 
-export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
+export type AgentEventSink = (event: AgentStreamEvent) => Promise<void> | void;
 
 export function findTool(tools: readonly Tool[] | undefined, name: string): Tool | undefined {
   return tools?.find((tool) => tool.name === name);
