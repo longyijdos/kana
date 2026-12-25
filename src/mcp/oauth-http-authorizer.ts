@@ -93,6 +93,14 @@ export type McpOAuthHttpAuthorizerOptions = {
   onDiagnostic?(event: McpOAuthHttpDiagnosticEvent): void;
 };
 
+type AuthorizationAttempt = {
+  callbackServer?: OAuthCallbackServer;
+  callbackPromise?: ReturnType<OAuthCallbackServer["waitForCallback"]>;
+  verifier?: string;
+  authorizationScopes?: string[];
+  interactive: boolean;
+};
+
 // The SDK owns OAuth discovery, registration, PKCE, exchange, and refresh.
 // Kana keeps the callback, credential binding, scope policy, and HTTP boundary
 // so browser authorization finishes before MCP negotiation starts.
@@ -107,16 +115,10 @@ export class McpOAuthHttpAuthorizer {
   private clientInformation?: StoredOAuthClientInformation;
   private registration?: McpOAuthClientRegistration;
   private token?: OAuthStoredToken;
-  private authorizationPromise?: Promise<void>;
+  private authorizationPromise?: Promise<boolean>;
   private preparationPromise?: Promise<void>;
-  private callbackServer?: OAuthCallbackServer;
-  private callbackPromise?: ReturnType<OAuthCallbackServer["waitForCallback"]>;
-  private verifier?: string;
-  private interactiveAuthorization = false;
-  private authorizationScopes?: string[];
   private lastAccessToken?: string;
-  private closing = false;
-  private closed = false;
+  private state: "open" | "closing" | "closed" = "open";
 
   constructor(private readonly options: McpOAuthHttpAuthorizerOptions) {
     this.endpoint = new URL(options.resource);
@@ -134,30 +136,34 @@ export class McpOAuthHttpAuthorizer {
     }
   }
 
-  private readonly provider = this.createProvider();
-
-  private createProvider(): OAuthClientProvider {
+  private createProvider(attempt: AuthorizationAttempt): OAuthClientProvider {
     const authorizer = this;
     return {
       get redirectUrl() {
-        return authorizer.redirectUri;
+        return authorizer.redirectUri(attempt);
       },
       get clientMetadata() {
         return {
           client_name: "Kana",
-          redirect_uris: [authorizer.redirectUri],
+          redirect_uris: [authorizer.redirectUri(attempt)],
           token_endpoint_auth_method: "none",
           scope: authorizer.options.scopes?.join(" "),
         };
       },
       state: async () => {
-        await this.ensureCallbackServer();
+        await this.ensureCallbackServer(attempt);
         return crypto.randomUUID();
       },
       clientInformation: (ctx) =>
         this.clientInformation?.issuer === ctx?.issuer ? this.clientInformation : undefined,
       saveClientInformation: async (information, ctx) => {
         this.assertOpen();
+        const clientStore = this.options.clientStore;
+        if (clientStore === undefined) {
+          throw new McpAuthorizationError(
+            "MCP dynamic OAuth registration requires a client store.",
+          );
+        }
         const method =
           "token_endpoint_auth_method" in information
             ? information.token_endpoint_auth_method
@@ -170,7 +176,7 @@ export class McpOAuthHttpAuthorizer {
         const registration: McpOAuthClientRegistration = {
           issuer: this.requireIssuer(ctx),
           resource: this.resource,
-          redirectUri: this.redirectUri,
+          redirectUri: this.redirectUri(attempt),
           client: {
             clientId: information.client_id,
             ...(information.client_secret === undefined
@@ -179,7 +185,7 @@ export class McpOAuthHttpAuthorizer {
             ...(method === undefined ? {} : { tokenEndpointAuthMethod: method }),
           },
         };
-        await this.options.clientStore!.saveClient(this.options.storageKey, registration);
+        await clientStore.saveClient(this.options.storageKey, registration);
         this.clientInformation = information;
         this.registration = registration;
         this.emit({ event: "mcp.oauth_client_registered", level: "info" });
@@ -201,11 +207,11 @@ export class McpOAuthHttpAuthorizer {
           ...(this.token.scopes === undefined ? {} : { scope: this.token.scopes.join(" ") }),
         };
       },
-      saveTokens: (tokens, ctx) => this.saveTokens(tokens, ctx),
+      saveTokens: (tokens, ctx) => this.saveTokens(tokens, attempt, ctx),
       redirectToAuthorization: async (url) => {
         const scope = url.searchParams.get("scope") ?? "";
         this.assertScopes(scope);
-        this.authorizationScopes = scope.split(/\s+/).filter(Boolean);
+        attempt.authorizationScopes = scope.split(/\s+/).filter(Boolean);
         for (const [key, value] of Object.entries(
           this.options.additionalAuthorizationParameters ?? {},
         )) {
@@ -216,26 +222,29 @@ export class McpOAuthHttpAuthorizer {
           }
           url.searchParams.set(key, value);
         }
-        this.interactiveAuthorization = true;
+        const state = url.searchParams.get("state");
+        if (!state) {
+          throw new McpAuthorizationError("MCP OAuth authorization URL is missing state.");
+        }
+        const callbackServer = await this.ensureCallbackServer(attempt);
+        attempt.interactive = true;
         this.emit({
           event: "oauth.authorization_started",
           level: "info",
-          scopeCount: this.authorizationScopes.length,
+          scopeCount: attempt.authorizationScopes.length,
         });
-        this.callbackPromise = this.callbackServer!.waitForCallback(
-          url.searchParams.get("state")!,
-          { signal: this.signal },
-        );
-        void this.callbackPromise.catch(() => undefined);
+        attempt.callbackPromise = callbackServer.waitForCallback(state, { signal: this.signal });
+        void attempt.callbackPromise.catch(() => undefined);
         await this.options.openAuthorizationUrl(url.href);
       },
       saveCodeVerifier: (verifier) => {
-        this.verifier = verifier;
+        attempt.verifier = verifier;
       },
       codeVerifier: () => {
-        if (this.verifier === undefined)
+        if (attempt.verifier === undefined) {
           throw new McpAuthorizationError("MCP OAuth has no pending PKCE verifier.");
-        return this.verifier;
+        }
+        return attempt.verifier;
       },
       validateResourceURL: async (_url, resource) => {
         if (resource !== undefined && canonicalizeMcpResource(resource) !== this.resource) {
@@ -259,11 +268,13 @@ export class McpOAuthHttpAuthorizer {
           this.clientInformation = undefined;
           this.registration = undefined;
           await this.options.clientStore?.deleteClient(this.options.storageKey);
-          if (this.options.client !== undefined)
+          if (this.options.client !== undefined) {
             this.clientInformation = this.registeredClient(this.options.client);
-          else await this.ensureCallbackServer();
+          } else {
+            await this.ensureCallbackServer(attempt);
+          }
         }
-        if (scope === "all" || scope === "verifier") this.verifier = undefined;
+        if (scope === "all" || scope === "verifier") attempt.verifier = undefined;
         if (scope === "all" || scope === "discovery") this.discovery = undefined;
       },
     };
@@ -276,38 +287,49 @@ export class McpOAuthHttpAuthorizer {
         "MCP OAuth authorizer refused to send credentials to a different endpoint.",
       );
     }
-    const deleting = request.method === "DELETE";
-    if (this.closed) throw new McpAuthorizationError("MCP OAuth authorizer is closed.");
-    if (!deleting) this.assertOpen();
-    let accessToken = this.closing ? this.lastAccessToken : await this.getAccessToken();
+    if (this.state === "closed") {
+      throw new McpAuthorizationError("MCP OAuth authorizer is closed.");
+    }
+    // Streamable HTTP close sends DELETE to terminate the remote session while
+    // `beginClose()` is already blocking new OAuth work.
+    const terminatingSession = this.state === "closing" && request.method === "DELETE";
+    if (!terminatingSession) {
+      this.assertOpen();
+    }
+    let accessToken = terminatingSession ? this.lastAccessToken : await this.getAccessToken();
     if (accessToken !== undefined) this.lastAccessToken = accessToken;
-    const attempt = () => {
+    const buildAttemptRequest = () => {
       const headers = new Headers(request.headers);
       if (accessToken !== undefined) headers.set("Authorization", `Bearer ${accessToken}`);
       return new Request(request.clone(), {
         headers,
-        signal: deleting ? request.signal : AbortSignal.any([request.signal, this.signal]),
+        signal: terminatingSession
+          ? request.signal
+          : AbortSignal.any([request.signal, this.signal]),
       });
     };
-    const response = await this.rawFetch(attempt());
+    const response = await this.rawFetch(buildAttemptRequest());
     const challenge = createMcpAuthorizationChallengeError(response);
-    if (challenge === undefined || deleting) return response;
+    if (challenge === undefined || request.method === "DELETE") return response;
     await response.body?.cancel();
     this.assertScopes(challenge.challenge.scopes?.join(" ") ?? "", challenge);
     const previous = this.token?.accessToken;
-    await this.authenticate(challenge.kind === "insufficient_scope", challenge.challenge);
+    const interactive = await this.authenticate(
+      challenge.kind === "insufficient_scope",
+      challenge.challenge,
+    );
     accessToken = this.token?.accessToken;
     this.lastAccessToken = accessToken;
     this.emit({
       event: "mcp.oauth_request_retried",
       level: "info",
-      recovery: this.interactiveAuthorization
+      recovery: interactive
         ? "interactive_authorization"
         : previous === this.lastAccessToken
           ? "stored_token"
           : "refreshed_token",
     });
-    return this.rawFetch(attempt());
+    return this.rawFetch(buildAttemptRequest());
   };
 
   prepare(): Promise<void> {
@@ -316,29 +338,29 @@ export class McpOAuthHttpAuthorizer {
     return this.preparationPromise;
   }
 
-  authorize(): Promise<void> {
+  async authorize(): Promise<void> {
     this.assertOpen();
-    return this.authenticate(true);
+    await this.authenticate(true);
   }
 
   beginClose(): void {
-    if (this.closing) return;
-    this.closing = true;
+    if (this.state !== "open") return;
+    this.state = "closing";
     this.lifecycle.abort(new McpAuthorizationError("MCP OAuth authorizer is closing."));
   }
 
   close(): void {
     this.beginClose();
-    this.closed = true;
+    this.state = "closed";
     this.lastAccessToken = undefined;
     this.token = undefined;
     this.clientInformation = undefined;
     this.registration = undefined;
   }
 
-  private get redirectUri(): string {
+  private redirectUri(attempt?: AuthorizationAttempt): string {
     return (
-      this.callbackServer?.redirectUri ??
+      attempt?.callbackServer?.redirectUri ??
       this.options.redirectUri ??
       this.registration?.redirectUri ??
       "http://127.0.0.1:0/oauth/callback"
@@ -348,12 +370,13 @@ export class McpOAuthHttpAuthorizer {
   private async prepareInternal(): Promise<void> {
     this.emit({ event: "mcp.oauth_preparation_started", level: "info" });
     try {
-      if ((await this.getAccessToken()) === undefined) await this.authenticate(false);
+      const interactiveAuthorization =
+        (await this.getAccessToken()) === undefined ? await this.authenticate(false) : false;
       this.lastAccessToken = this.token?.accessToken;
       this.emit({
         event: "mcp.oauth_preparation_succeeded",
         level: "info",
-        interactiveAuthorization: this.interactiveAuthorization,
+        interactiveAuthorization,
       });
     } catch (error) {
       if (!this.signal.aborted)
@@ -380,7 +403,7 @@ export class McpOAuthHttpAuthorizer {
     this.assertOpen();
     if (this.discoveryPromise !== undefined) return this.discoveryPromise;
     if (this.discovery !== undefined) return Promise.resolve();
-    this.discoveryPromise ??= this.discover(challenge).finally(() => {
+    this.discoveryPromise = this.discover(challenge).finally(() => {
       this.discoveryPromise = undefined;
     });
     return this.discoveryPromise;
@@ -411,7 +434,12 @@ export class McpOAuthHttpAuthorizer {
         onDiagnostic: (event) => this.emit(event),
       });
     }
-    const issuer = protectedResource.authorizationServers[0]!;
+    const issuer = protectedResource.authorizationServers[0];
+    if (issuer === undefined) {
+      throw new McpAuthorizationError(
+        "MCP protected resource metadata did not declare an authorization server.",
+      );
+    }
     const metadata = await discoverAuthorizationServerMetadata(issuer, { fetchFn: this.sdkFetch });
     if (metadata === undefined)
       throw new McpAuthorizationError("MCP OAuth authorization-server metadata is unavailable.");
@@ -425,7 +453,7 @@ export class McpOAuthHttpAuthorizer {
           this.registration.redirectUri !== this.options.redirectUri))
     ) {
       this.registration = undefined;
-      await this.options.clientStore!.deleteClient(this.options.storageKey);
+      await this.options.clientStore?.deleteClient(this.options.storageKey);
     }
     this.discovery = {
       authorizationServerUrl: issuer,
@@ -461,7 +489,7 @@ export class McpOAuthHttpAuthorizer {
   private registeredClient(client: OAuthClientCredentials): StoredOAuthClientInformation {
     return {
       client_id: client.clientId,
-      issuer: this.discovery!.authorizationServerMetadata!.issuer,
+      issuer: this.requireIssuer(),
       ...(client.clientSecret === undefined ? {} : { client_secret: client.clientSecret }),
       ...(client.tokenEndpointAuthMethod === undefined
         ? {}
@@ -472,7 +500,7 @@ export class McpOAuthHttpAuthorizer {
   private authenticate(
     forceReauthorization: boolean,
     challenge?: McpBearerChallenge,
-  ): Promise<void> {
+  ): Promise<boolean> {
     this.assertOpen();
     this.authorizationPromise ??= this.runAuthorization(forceReauthorization, challenge).finally(
       () => {
@@ -485,22 +513,28 @@ export class McpOAuthHttpAuthorizer {
   private async runAuthorization(
     forceReauthorization: boolean,
     challenge?: McpBearerChallenge,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const attempt: AuthorizationAttempt = { interactive: false };
+    const provider = this.createProvider(attempt);
     try {
       await this.ensureDiscovery(challenge);
-      if (this.clientInformation === undefined) await this.ensureCallbackServer();
-      this.interactiveAuthorization = false;
+      if (this.clientInformation === undefined) {
+        await this.ensureCallbackServer(attempt);
+      }
       const scope = this.options.scopes?.join(" ") ?? challenge?.scopes?.join(" ");
-      const result = await auth(this.provider, {
+      const result = await auth(provider, {
         serverUrl: this.resource,
         scope,
         forceReauthorization,
         fetchFn: this.sdkFetch,
       });
       if (result === "REDIRECT") {
-        const callback = await this.callbackPromise!;
+        if (attempt.callbackPromise === undefined) {
+          throw new McpAuthorizationError("MCP OAuth redirect did not start a callback listener.");
+        }
+        const callback = await attempt.callbackPromise;
         this.emit({ event: "oauth.authorization_callback_received", level: "debug" });
-        await auth(this.provider, {
+        await auth(provider, {
           serverUrl: this.resource,
           authorizationCode: callback.code,
           iss: callback.iss,
@@ -514,6 +548,7 @@ export class McpOAuthHttpAuthorizer {
           refreshTokenAvailable: this.token?.refreshToken !== undefined,
         });
       }
+      return attempt.interactive;
     } catch (error) {
       if (!this.signal.aborted)
         this.emit({
@@ -524,35 +559,40 @@ export class McpOAuthHttpAuthorizer {
       throw error;
     } finally {
       // A close failure must not replace the authorization result or its error.
-      await this.callbackServer?.close().catch(() => undefined);
-      this.callbackServer = undefined;
-      this.callbackPromise = undefined;
-      this.verifier = undefined;
+      await attempt.callbackServer?.close().catch(() => undefined);
     }
   }
 
-  private async ensureCallbackServer(): Promise<void> {
-    if (this.callbackServer !== undefined) return;
-    this.callbackServer = await startOAuthCallbackServer({
+  private async ensureCallbackServer(attempt: AuthorizationAttempt): Promise<OAuthCallbackServer> {
+    if (attempt.callbackServer !== undefined) return attempt.callbackServer;
+    attempt.callbackServer = await startOAuthCallbackServer({
       redirectUri: this.options.redirectUri ?? this.registration?.redirectUri,
       timeoutMs: this.options.callbackTimeoutMs,
     });
     this.assertOpen();
+    return attempt.callbackServer;
   }
 
   private async saveTokens(
     tokens: StoredOAuthTokens,
+    attempt: AuthorizationAttempt,
     ctx?: OAuthClientInformationContext,
   ): Promise<void> {
     this.assertOpen();
+    const clientId = this.clientInformation?.client_id;
+    if (!clientId) {
+      throw new McpAuthorizationError(
+        "MCP OAuth token save requires registered client credentials.",
+      );
+    }
     const scopes =
       tokens.scope?.split(/\s+/).filter(Boolean) ??
-      (this.interactiveAuthorization ? this.authorizationScopes : this.token?.scopes);
+      (attempt.interactive ? attempt.authorizationScopes : this.token?.scopes);
     const token: OAuthStoredToken = {
       accessToken: tokens.access_token,
       tokenType: "Bearer",
       issuer: this.requireIssuer(ctx),
-      clientId: this.clientInformation!.client_id,
+      clientId,
       resource: this.resource,
       ...((tokens.refresh_token ?? this.token?.refreshToken)
         ? { refreshToken: tokens.refresh_token ?? this.token?.refreshToken }
@@ -568,18 +608,23 @@ export class McpOAuthHttpAuthorizer {
   }
 
   private requireIssuer(ctx?: OAuthClientInformationContext): string {
-    return ctx?.issuer ?? this.discovery!.authorizationServerMetadata!.issuer;
+    const issuer = ctx?.issuer ?? this.discovery?.authorizationServerMetadata?.issuer;
+    if (!issuer) {
+      throw new McpAuthorizationError("MCP OAuth authorization server issuer is unavailable.");
+    }
+    return issuer;
   }
 
   private assertScopes(scope: string, challenge?: McpAuthorizationChallengeError): void {
-    if (this.options.scopes === undefined) return;
+    const allowedScopes = this.options.scopes;
+    if (allowedScopes === undefined) return;
     const scopes = scope.split(/\s+/).filter(Boolean);
-    const missing = scopes.filter((value) => !this.options.scopes!.includes(value));
+    const missing = scopes.filter((value) => !allowedScopes.includes(value));
     if (missing.length === 0) return;
     this.emit({
       event: "mcp.oauth_scope_challenge_blocked",
       level: "warn",
-      configuredScopeCount: this.options.scopes.length,
+      configuredScopeCount: allowedScopes.length,
       challengedScopeCount: scopes.length,
       missingScopeCount: missing.length,
     });
