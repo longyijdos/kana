@@ -1,11 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OAuthAuthorizationResponseError, OAuthError, OAuthProtocolError } from "./errors";
-import { assertPositiveInteger } from "./http";
+import {
+  assertPositiveInteger,
+  isLoopbackHostname,
+  isSafeOAuthErrorCode,
+  parseOAuthAbsoluteUrl,
+} from "./http";
 
 const DEFAULT_CALLBACK_TIMEOUT_MS = 5 * 60 * 1_000;
 const DEFAULT_CALLBACK_REDIRECT_URI = "http://127.0.0.1:0/oauth/callback";
-const SAFE_OAUTH_ERROR = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 type OAuthAuthorizationCallback = {
   code: string;
@@ -190,7 +194,7 @@ class LoopbackOAuthCallbackServer implements OAuthCallbackServer {
       respond(response, 400, "OAuth authorization was not completed.");
       this.rejectPending(
         new OAuthAuthorizationResponseError(
-          SAFE_OAUTH_ERROR.test(oauthError) ? oauthError : "authorization_error",
+          isSafeOAuthErrorCode(oauthError) ? oauthError : "authorization_error",
         ),
       );
       return;
@@ -236,17 +240,8 @@ class LoopbackOAuthCallbackServer implements OAuthCallbackServer {
 }
 
 function parseLoopbackRedirectUri(value: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch (error) {
-    throw new OAuthProtocolError("OAuth callback redirect URI must be an absolute URL.", {
-      cause: error,
-    });
-  }
-  const loopback =
-    url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  if (url.protocol !== "http:" || !loopback) {
+  const url = parseOAuthAbsoluteUrl(value, "OAuth callback redirect URI");
+  if (url.protocol !== "http:" || !isLoopbackHostname(url.hostname)) {
     throw new OAuthProtocolError("OAuth callback server requires an HTTP loopback redirect URI.");
   }
   if (!url.port) {
@@ -257,7 +252,7 @@ function parseLoopbackRedirectUri(value: string): URL {
       "OAuth callback redirect URI cannot explicitly use port zero; omit it to select a free port.",
     );
   }
-  if (url.username || url.password || url.search || url.hash) {
+  if (url.search) {
     throw new OAuthProtocolError(
       "OAuth callback redirect URI cannot contain credentials, query, or fragment.",
     );

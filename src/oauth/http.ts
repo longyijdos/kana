@@ -74,8 +74,34 @@ export function assertPositiveInteger(value: number | undefined, name: string): 
   }
 }
 
+const SAFE_OAUTH_ERROR_CODE = /^[a-zA-Z0-9_.-]{1,64}$/;
+
+export function isSafeOAuthErrorCode(value: string): boolean {
+  return SAFE_OAUTH_ERROR_CODE.test(value);
+}
+
+export function isLoopbackHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+export function parseOAuthAbsoluteUrl(value: string, description: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch (error) {
+    throw new OAuthProtocolError(`${description} must be an absolute URL.`, { cause: error });
+  }
+  if (url.username || url.password) {
+    throw new OAuthProtocolError(`${description} cannot contain credentials.`);
+  }
+  if (url.hash) {
+    throw new OAuthProtocolError(`${description} cannot contain a fragment.`);
+  }
+  return url;
+}
+
 function readSafeErrorCode(error: Error): string | undefined {
   const code = (error as Error & { code?: unknown }).code;
   const value = typeof code === "string" || typeof code === "number" ? String(code) : undefined;
-  return value !== undefined && /^[a-zA-Z0-9_.-]{1,64}$/.test(value) ? value : undefined;
+  return value !== undefined && isSafeOAuthErrorCode(value) ? value : undefined;
 }
