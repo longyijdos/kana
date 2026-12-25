@@ -1,6 +1,10 @@
 import type { AssistantEventStream, AssistantMessageBuilder, ToolCallContent } from "@/core";
 import { isRecord } from "@/utils";
-import { isTransientProviderStreamError, ProviderStreamError } from "../run";
+import {
+  isTransientProviderStreamError,
+  ProviderStreamError,
+  readProviderStreamErrorDetails,
+} from "../run";
 import { parseToolArguments } from "../tool-arguments";
 import type {
   OpenAICompatibleFinishReason,
@@ -454,32 +458,22 @@ function createOpenAICompatibleStreamError(error: unknown): ProviderStreamError 
 
   const rawMessage =
     typeof error.message === "string" && error.message.trim() ? error.message.trim() : undefined;
-  const code =
-    typeof error.code === "string" && error.code.trim()
-      ? error.code.trim()
-      : typeof error.code === "number" && Number.isFinite(error.code)
-        ? String(error.code)
-        : undefined;
-  const type = typeof error.type === "string" && error.type.trim() ? error.type.trim() : undefined;
-  const status =
-    typeof error.status === "number" &&
-    Number.isInteger(error.status) &&
-    error.status >= 400 &&
-    error.status <= 599
-      ? error.status
-      : undefined;
-  const providerCode = code ?? type ?? (status === undefined ? undefined : String(status));
-  const providerParam =
-    typeof error.param === "string" && error.param.trim() ? error.param.trim() : undefined;
+  const details = readProviderStreamErrorDetails(error);
   const detail =
-    rawMessage && providerCode && !rawMessage.includes(providerCode)
-      ? `${rawMessage} (${providerCode})`
-      : (rawMessage ?? providerCode);
+    rawMessage && details.providerCode && !rawMessage.includes(details.providerCode)
+      ? `${rawMessage} (${details.providerCode})`
+      : (rawMessage ?? details.providerCode);
   const message = detail
     ? `OpenAI-compatible provider returned an error event: ${detail}`
     : "OpenAI-compatible provider returned an error event in its completion stream.";
-  const retryable = isTransientProviderStreamError(rawMessage ?? "", { code, type, status });
-  return new ProviderStreamError("error", retryable, message, providerCode, providerParam);
+  const retryable = isTransientProviderStreamError(rawMessage ?? "", details);
+  return new ProviderStreamError(
+    "error",
+    retryable,
+    message,
+    details.providerCode,
+    details.providerParam,
+  );
 }
 
 function readTokenCount(value: unknown, name: string): number {

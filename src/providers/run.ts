@@ -71,6 +71,35 @@ const RETRYABLE_STREAM_ERROR_CODES = new Set([
 const TRANSIENT_STREAM_ERROR_MESSAGE =
   /(?:currently\s+)?overloaded|temporarily unavailable|try again later|rate limit(?:ed| exceeded| reached)?|too many requests/i;
 
+export type ProviderStreamErrorDetails = {
+  readonly code?: string;
+  readonly type?: string;
+  readonly status?: number;
+  readonly providerCode?: string;
+  readonly providerParam?: string;
+};
+
+export function readProviderStreamErrorDetails(
+  error: Readonly<Record<string, unknown>>,
+  fallback?: Readonly<Record<string, unknown>>,
+): ProviderStreamErrorDetails {
+  const code =
+    readStreamErrorCode(error.code) ?? (fallback ? readStreamErrorCode(fallback.code) : undefined);
+  const type = readTrimmedString(error.type);
+  const status =
+    readStreamErrorHttpStatus(error.status) ??
+    (fallback ? readStreamErrorHttpStatus(fallback.status) : undefined);
+  const providerCode = code ?? type ?? (status === undefined ? undefined : String(status));
+  const providerParam = readTrimmedString(error.param);
+  return {
+    ...(code === undefined ? {} : { code }),
+    ...(type === undefined ? {} : { type }),
+    ...(status === undefined ? {} : { status }),
+    ...(providerCode === undefined ? {} : { providerCode }),
+    ...(providerParam === undefined ? {} : { providerParam }),
+  };
+}
+
 export function isTransientProviderStreamError(
   message: string,
   details?: { code?: string; type?: string; status?: number },
@@ -433,6 +462,26 @@ function isRetryTimeoutError(error: unknown): boolean {
     code === "UND_ERR_CONNECT_TIMEOUT" ||
     code === "UND_ERR_HEADERS_TIMEOUT"
   );
+}
+
+function readStreamErrorCode(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+function readStreamErrorHttpStatus(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599
+    ? value
+    : undefined;
+}
+
+function readTrimmedString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function readHttpStatusFromCodes(candidates: readonly string[]): number | undefined {

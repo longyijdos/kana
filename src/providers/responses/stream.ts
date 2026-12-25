@@ -9,7 +9,11 @@ import type {
   ToolCallContent,
 } from "@/core";
 import { isRecord } from "@/utils";
-import { isTransientProviderStreamError, ProviderStreamError } from "../run";
+import {
+  isTransientProviderStreamError,
+  ProviderStreamError,
+  readProviderStreamErrorDetails,
+} from "../run";
 import { parseToolArguments } from "../tool-arguments";
 
 export type ResponsesStreamState = {
@@ -102,7 +106,8 @@ export class ResponsesStreamProcessor {
   private readonly pendingById = new Map<string, PendingItem>();
   private readonly completedItemIds = new Set<string>();
   private outputStarted = false;
-  private nextSyntheticIndex = 0;
+  // Synthetic indices are negative so they never collide with wire output_index >= 0.
+  private nextSyntheticIndex = -1;
 
   constructor(
     private readonly stream: AssistantEventStream,
@@ -170,13 +175,20 @@ export class ResponsesStreamProcessor {
 
   private addItem(event: Record<string, unknown>): void {
     const item = requireRecord(event.item, `${this.options.providerLabel} output item`);
-    const outputIndex = readOptionalOutputIndex(event) ?? this.nextSyntheticIndex++;
+    this.startItem(item, readOptionalOutputIndex(event));
+  }
+
+  private startItem(
+    item: Record<string, unknown>,
+    explicitOutputIndex?: number,
+  ): PendingItem | undefined {
+    const outputIndex = explicitOutputIndex ?? this.nextSyntheticIndex--;
     const itemId = readString(item.id);
     if (itemId !== undefined && this.completedItemIds.has(itemId)) {
-      return;
+      return undefined;
     }
     if (this.pendingByIndex.has(outputIndex)) {
-      return;
+      return undefined;
     }
 
     const type = readString(item.type);
@@ -186,7 +198,7 @@ export class ResponsesStreamProcessor {
       type !== "function_call" &&
       type !== "web_search_call"
     ) {
-      return;
+      return undefined;
     }
     this.markOutputStarted();
     const contentIndex = this.message.add(this.createContent(type, item));
@@ -201,6 +213,7 @@ export class ResponsesStreamProcessor {
     if (itemId !== undefined) {
       this.pendingById.set(itemId, pending);
     }
+    return pending;
   }
 
   private createContent(
@@ -321,12 +334,9 @@ export class ResponsesStreamProcessor {
 
   private completeItem(event: Record<string, unknown>): void {
     const item = requireRecord(event.item, `${this.options.providerLabel} completed output item`);
-    const lookup = { ...event, item_id: item.id };
-    let pending = this.findPending(lookup);
-    if (pending === undefined) {
-      this.addItem({ ...event, item });
-      pending = this.findPending(lookup);
-    }
+    const outputIndex = readOptionalOutputIndex(event);
+    const itemId = readString(item.id) ?? readString(event.item_id);
+    const pending = this.findPendingByKey(outputIndex, itemId) ?? this.startItem(item, outputIndex);
     if (pending === undefined) {
       return;
     }
@@ -359,7 +369,7 @@ export class ResponsesStreamProcessor {
     } else if (pending.kind === "message") {
       const content = this.message.update<TextContent>(contentIndex, (block) => ({
         ...block,
-        text: readMessageText(item) ?? block.text,
+        text: readMessageText(item) || block.text,
         providerState,
       }));
       this.stream.push({
@@ -432,13 +442,7 @@ export class ResponsesStreamProcessor {
         this.finishPending(pending, rawItem);
         continue;
       }
-      const syntheticEvent = {
-        output_index: this.nextSyntheticIndex++,
-        item: rawItem,
-        item_id: itemId,
-      };
-      this.addItem(syntheticEvent);
-      const added = this.findPending(syntheticEvent);
+      const added = this.startItem(rawItem);
       if (added !== undefined) {
         this.finishPending(added, rawItem);
       }
@@ -479,14 +483,19 @@ export class ResponsesStreamProcessor {
   }
 
   private findPending(event: Record<string, unknown>): PendingItem | undefined {
-    const outputIndex = readOptionalOutputIndex(event);
+    return this.findPendingByKey(readOptionalOutputIndex(event), readString(event.item_id));
+  }
+
+  private findPendingByKey(
+    outputIndex: number | undefined,
+    itemId: string | undefined,
+  ): PendingItem | undefined {
     if (outputIndex !== undefined) {
       const pending = this.pendingByIndex.get(outputIndex);
       if (pending !== undefined) {
         return pending;
       }
     }
-    const itemId = readString(event.item_id);
     return itemId === undefined ? undefined : this.pendingById.get(itemId);
   }
 }
@@ -561,19 +570,16 @@ function createResponsesStreamError(
       : isRecord(event.error)
         ? event.error
         : event;
-  const code = readCode(error.code) ?? readCode(event.code);
-  const type = readString(error.type);
-  const status = readHttpStatus(error.status) ?? readHttpStatus(event.status);
-  const providerCode = code ?? type ?? (status === undefined ? undefined : String(status));
+  const details = readProviderStreamErrorDetails(error, event);
   const retryable =
-    isRetryableError?.({ message, code: providerCode }) ??
-    isTransientProviderStreamError(message, { code, type, status });
+    isRetryableError?.({ message, code: details.providerCode }) ??
+    isTransientProviderStreamError(message, details);
   return new ResponsesStreamError(
     eventType,
     retryable,
     message,
-    providerCode,
-    readString(error.param),
+    details.providerCode,
+    details.providerParam,
   );
 }
 
@@ -640,12 +646,6 @@ function readCode(value: unknown): string | undefined {
     return String(value);
   }
   return undefined;
-}
-
-function readHttpStatus(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599
-    ? value
-    : undefined;
 }
 
 function readString(value: unknown): string | undefined {

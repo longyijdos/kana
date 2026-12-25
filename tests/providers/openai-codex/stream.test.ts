@@ -413,6 +413,44 @@ describe("OpenAI Codex stream parsing", () => {
       }),
     ).toThrow("Our servers are currently overloaded. Please try again later.");
   });
+
+  test("does not collide synthetic indices with pending output_index 0 on response.completed", () => {
+    const stream = new AssistantEventStream();
+    const message = new AssistantMessageBuilder();
+    const state: ResponsesStreamState = {};
+    const processor = new ResponsesStreamProcessor(stream, message, state, CODEX_STREAM_OPTIONS);
+
+    processor.apply({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: { id: "msg-pending", type: "message", role: "assistant", content: [] },
+    });
+    processor.apply({
+      type: "response.output_text.delta",
+      output_index: 0,
+      delta: "streamed",
+    });
+    processor.apply({
+      type: "response.completed",
+      response: {
+        status: "completed",
+        output: [
+          {
+            id: "msg-unstreamed",
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "from-completed" }],
+          },
+        ],
+      },
+    });
+
+    expect(message.content.map((block) => (block.type === "text" ? block.text : ""))).toEqual([
+      "streamed",
+      "from-completed",
+    ]);
+    expect(state.stopReason).toBe("stop");
+  });
 });
 
 async function collectEvents(stream: AssistantEventStream) {
