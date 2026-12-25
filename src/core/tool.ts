@@ -5,6 +5,7 @@ export type ToolConcurrency = "parallel" | "exclusive";
 type ToolExecutionPolicy = {
   readonly concurrency?: ToolConcurrency;
   readonly deadlineMs?: number;
+  readonly supportsNestedTools?: boolean;
 };
 
 export type ToolSpec<T extends TSchema = TSchema> = {

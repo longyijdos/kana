@@ -226,28 +226,15 @@ export class ToolInvoker {
       resolveInterruption = resolve;
     });
 
-    // Reported duration excludes time a run_code call spent waiting for
-    // approval of its nested calls.
-    let executionStartedAt: number | undefined;
-    let executionEndedAt: number | undefined;
-    let approvalStartedAt: number | undefined;
-    let approvalWaitMs = 0;
-    const finishExecution = (): void => {
-      if (executionEndedAt !== undefined) return;
-      executionEndedAt = performance.now();
-      const waitingMs =
-        approvalWaitMs +
-        (approvalStartedAt === undefined ? 0 : executionEndedAt - approvalStartedAt);
-      onExecutionEnd(
-        executionStartedAt === undefined ? 0 : executionEndedAt - executionStartedAt - waitingMs,
-      );
-    };
+    const clock = new ExecutionDeadlineClock(deadlineMs, onExecutionEnd, () =>
+      interrupt({ reason: "deadline", deadlineMs }),
+    );
     const interrupt = (value: ToolInterruption): void => {
       if (interruptionValue) {
         return;
       }
       interruptionValue = value;
-      finishExecution();
+      clock.finish();
       logger.warn("tool.execution_cancellation_requested", {
         toolName: tool.name,
         reason: value.reason,
@@ -273,34 +260,21 @@ export class ToolInvoker {
       }
     }
 
-    let remainingDeadlineMs = deadlineMs;
-    let deadlineStartedAt = performance.now();
-    const startDeadline = (): ReturnType<typeof setTimeout> => {
-      deadlineStartedAt = performance.now();
-      return setTimeout(() => interrupt({ reason: "deadline", deadlineMs }), remainingDeadlineMs);
-    };
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined = startDeadline();
+    clock.startDeadline();
 
-    if (tool.name === "run_code") {
-      let waitingApprovals = 0;
+    const supportsNestedTools = tool.execution?.supportsNestedTools === true;
+    if (supportsNestedTools) {
       this.approvalWaitHandlers.set(toolCall.id, (waiting) => {
         if (invocationController.signal.aborted) return;
-        waitingApprovals += waiting ? 1 : -1;
-        if (waiting && waitingApprovals === 1) {
-          approvalStartedAt = performance.now();
-          clearTimeout(deadlineTimer);
-          deadlineTimer = undefined;
-          remainingDeadlineMs -= approvalStartedAt - deadlineStartedAt;
+        const transition = clock.setApprovalWaiting(waiting);
+        if (transition === "paused") {
           events.push({
             type: "tool_execution_pause",
             toolCallId: toolCall.id,
             toolName: tool.name,
             reason: "approval",
           });
-        } else if (!waiting && waitingApprovals === 0 && approvalStartedAt !== undefined) {
-          approvalWaitMs += performance.now() - approvalStartedAt;
-          approvalStartedAt = undefined;
-          deadlineTimer = startDeadline();
+        } else if (transition === "resumed") {
           events.push({
             type: "tool_execution_resume",
             toolCallId: toolCall.id,
@@ -313,13 +287,13 @@ export class ToolInvoker {
 
     const settlement = Promise.resolve()
       .then(() => {
-        executionStartedAt = performance.now();
+        clock.markExecutionStarted();
         return tool.execute(args, {
           toolCallId: toolCall.id,
           ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
           signal: invocationController.signal,
           update,
-          ...(tool.name === "run_code"
+          ...(supportsNestedTools
             ? {
                 invokeTool: createNestedToolInvoker((call, options) => this.invoke(call, options), {
                   parentToolCallId: toolCall.id,
@@ -335,11 +309,11 @@ export class ToolInvoker {
       })
       .then(
         (value): Settlement => {
-          finishExecution();
+          clock.finish();
           return { type: "fulfilled", value };
         },
         (error): Settlement => {
-          finishExecution();
+          clock.finish();
           return { type: "rejected", error };
         },
       );
@@ -350,7 +324,7 @@ export class ToolInvoker {
       dispose: () => {
         this.approvalWaitHandlers.delete(toolCall.id);
         runSignal?.removeEventListener("abort", onRunAbort);
-        clearTimeout(deadlineTimer);
+        clock.dispose();
       },
     };
   }
@@ -380,6 +354,75 @@ export class ToolInvoker {
     } finally {
       waiting?.(false);
     }
+  }
+}
+
+// Tracks active execution time and a pausable deadline so time spent waiting
+// for nested tool approval is excluded from both duration and timeout budget.
+class ExecutionDeadlineClock {
+  private executionStartedAt?: number;
+  private executionEndedAt?: number;
+  private approvalStartedAt?: number;
+  private approvalWaitMs = 0;
+  private waitingApprovals = 0;
+  private remainingDeadlineMs: number;
+  private deadlineStartedAt = 0;
+  private deadlineTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(
+    deadlineMs: number,
+    private readonly onExecutionEnd: (durationMs: number) => void,
+    private readonly onDeadline: () => void,
+  ) {
+    this.remainingDeadlineMs = deadlineMs;
+  }
+
+  startDeadline(): void {
+    this.deadlineStartedAt = performance.now();
+    this.deadlineTimer = setTimeout(this.onDeadline, this.remainingDeadlineMs);
+  }
+
+  markExecutionStarted(): void {
+    this.executionStartedAt = performance.now();
+  }
+
+  setApprovalWaiting(waiting: boolean): "paused" | "resumed" | undefined {
+    this.waitingApprovals += waiting ? 1 : -1;
+    if (waiting && this.waitingApprovals === 1) {
+      this.approvalStartedAt = performance.now();
+      clearTimeout(this.deadlineTimer);
+      this.deadlineTimer = undefined;
+      this.remainingDeadlineMs = Math.max(
+        0,
+        this.remainingDeadlineMs - (this.approvalStartedAt - this.deadlineStartedAt),
+      );
+      return "paused";
+    }
+    if (!waiting && this.waitingApprovals === 0 && this.approvalStartedAt !== undefined) {
+      this.approvalWaitMs += performance.now() - this.approvalStartedAt;
+      this.approvalStartedAt = undefined;
+      this.startDeadline();
+      return "resumed";
+    }
+    return undefined;
+  }
+
+  finish(): void {
+    if (this.executionEndedAt !== undefined) return;
+    this.executionEndedAt = performance.now();
+    const waitingMs =
+      this.approvalWaitMs +
+      (this.approvalStartedAt === undefined ? 0 : this.executionEndedAt - this.approvalStartedAt);
+    this.onExecutionEnd(
+      this.executionStartedAt === undefined
+        ? 0
+        : Math.max(0, this.executionEndedAt - this.executionStartedAt - waitingMs),
+    );
+  }
+
+  dispose(): void {
+    clearTimeout(this.deadlineTimer);
+    this.deadlineTimer = undefined;
   }
 }
 
