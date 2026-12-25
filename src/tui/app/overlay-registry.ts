@@ -28,16 +28,16 @@ export class OverlayRegistry {
 
   // Bottom-area overlays are mutually exclusive. Overlays that reconfigure the
   // Agent (Skills, MCP) cannot open while a run is active.
-  open(
+  open<T = void>(
     target: BottomOverlay,
-    open: () => void,
+    open: () => T,
     options: { readonly idleOnly?: boolean; readonly isRunning?: boolean } = {},
-  ): void {
+  ): T | undefined {
     if (options.idleOnly && options.isRunning) {
-      return;
+      return undefined;
     }
     this.closeOthers(target);
-    open();
+    return open();
   }
 
   closeOthers(except?: BottomOverlay): void {

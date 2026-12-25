@@ -546,8 +546,11 @@ export class HostedSessionRegistry {
       },
     );
 
+    // Interrupted-turn recovery already planned and persisted cleared ephemeral
+    // state during openKanaSession(); avoid running recovery planning twice.
     const recoveryPlan =
-      recoveryReason === undefined
+      recoveryReason === undefined ||
+      (recoveryReason === "resume" && data.recoveredInterruptedTurn !== undefined)
         ? undefined
         : planKanaSessionRecovery({
             reason: recoveryReason,
@@ -583,6 +586,17 @@ export class HostedSessionRegistry {
     }
 
     const journal = persistent ? createKanaSessionJournal(data.metadata, data.timeline) : undefined;
+    const state = new KanaSessionStateController({
+      sessionId: data.metadata.id,
+      initialPersistedState: data.state,
+      backgroundJobs,
+      subagents,
+      wakeScheduler: this.options.wakeScheduler,
+      journal: journal ? createSessionStateJournalSink(() => hosted, journal) : undefined,
+      logger,
+      ...(recoveryPlan ? { initialRecovery: recoveryPlan } : {}),
+    });
+    stateController = state;
     // Temporary sessions retain normal identity but use process-scoped storage
     // so runtime correlation works without crossing the clean-mode boundary.
     const hosted: HostedSession = {
@@ -595,22 +609,11 @@ export class HostedSessionRegistry {
         : createTemporaryKanaSessionArtifactStore(),
       backgroundJobs,
       subagents,
-      state: undefined as unknown as KanaSessionStateController,
+      state,
       ...(journal ? { journal } : {}),
       ownership,
       logger,
     };
-    stateController = new KanaSessionStateController({
-      sessionId: data.metadata.id,
-      initialPersistedState: data.state,
-      backgroundJobs,
-      subagents,
-      wakeScheduler: this.options.wakeScheduler,
-      journal: journal ? createSessionStateJournalSink(hosted, journal) : undefined,
-      logger,
-      ...(recoveryPlan ? { initialRecovery: recoveryPlan } : {}),
-    });
-    hosted.state = stateController;
     this.sessions.set(hosted.data.metadata.id, hosted);
     this.hostedSessions.add(hosted);
     if (persistent) {

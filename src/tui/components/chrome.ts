@@ -7,7 +7,7 @@ import {
   renderShimmerText,
   truncateToWidth,
 } from "../render";
-import { useAnimationPhase } from "../runtime";
+import { markAnimatedLine, useAnimationPhase } from "../runtime";
 import { tuiTheme } from "../theme";
 
 export const PROMPT_PREFIX = "❯ ";
@@ -42,7 +42,9 @@ export function renderActivityLine(
   label: string,
   options: { detail?: string; hint?: string; animated?: boolean; phaseMs?: number } = {},
 ): string {
-  const phaseMs = options.phaseMs ?? (options.animated ? useAnimationPhase() : undefined);
+  const dynamicPhaseMs =
+    options.phaseMs === undefined && options.animated ? useAnimationPhase() : undefined;
+  const phaseMs = options.phaseMs ?? dynamicPhaseMs;
   const glyph =
     phaseMs !== undefined
       ? renderPulseGlyph("◉", {
@@ -64,7 +66,11 @@ export function renderActivityLine(
     ? color(`${META_SEPARATOR}${options.detail}`, tuiTheme.textMuted)
     : "";
   const hint = options.hint ? color(` (${options.hint})`, tuiTheme.command) : "";
-  return `${glyph} ${title}${detail}${hint}`;
+  const marker =
+    dynamicPhaseMs !== undefined
+      ? markAnimatedLine(`${label}\0${options.detail ?? ""}\0${options.hint ?? ""}`)
+      : "";
+  return `${marker}${glyph} ${title}${detail}${hint}`;
 }
 
 export type RetryActivityState = {

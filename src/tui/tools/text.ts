@@ -33,17 +33,6 @@ export function withOverwriteMarker(text: string, args?: unknown): string {
   return getBooleanProperty(args, "overwrite") ? `${text} ${overwriteMarker}` : text;
 }
 
-export function formatStatusActivity(activity: string, suffix: string): string {
-  const marker = [overwriteMarker, backgroundMarker].find((candidate) =>
-    activity.endsWith(` ${candidate}`),
-  );
-  if (!marker) {
-    return `${activity}${suffix}`;
-  }
-
-  return `${activity.slice(0, -marker.length - 1)}${suffix} ${marker}`;
-}
-
 export function sanitizeToolOutput(value: unknown): unknown {
   if (typeof value === "string") {
     return stripTerminalControlSequences(value);

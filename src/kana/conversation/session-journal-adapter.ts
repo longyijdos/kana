@@ -83,7 +83,7 @@ export function createSessionAgentJournal(
 }
 
 export function createSessionStateJournalSink(
-  hostedSession: JournaledHostedSession,
+  getHostedSession: () => JournaledHostedSession,
   journal: KanaSessionJournal,
 ) {
   return {
@@ -102,6 +102,7 @@ export function createSessionStateJournalSink(
         readonly parentToolCallId?: string;
       },
     ): KanaSessionTimelineEntry => {
+      const hostedSession = getHostedSession();
       const entry = writeSessionJournal(hostedSession, "state", () =>
         journal.appendState(key, value, options),
       );

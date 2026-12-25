@@ -79,7 +79,6 @@ export class OpenAICodexModel extends BaseModel {
               : { session_id: config.sessionId, "x-client-request-id": config.sessionId }),
           },
           body,
-          signal: requestSignal.signal,
         });
         try {
           return await streamResponsesWithRetries({

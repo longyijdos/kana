@@ -1,13 +1,9 @@
-import { bold, color, truncateToWidth, visibleWidth } from "../../render";
+import { bold, color, truncateToWidth } from "../../render";
 import type { Component } from "../../runtime";
 import { tuiTheme } from "../../theme";
 import {
   formatToolClusterSample,
-  formatToolRowStat,
-  formatToolTargetLine,
-  formatToolTranscriptTitle,
   getToolExplorationKind,
-  highlightOverwriteMarker,
   resolveCollapsedToolCategories,
   resolveToolTarget,
   sanitizeToolTargetText,
@@ -22,7 +18,6 @@ import type { Transcript } from "./transcript";
 const MAX_VISIBLE_ENTRIES = 4;
 const HEAD_ANCHOR_COUNT = 1;
 const TAIL_ANCHOR_COUNT = 2;
-const MAX_FAILURE_PREVIEW_LINES = 3;
 const MAX_CLUSTER_SAMPLES = 3;
 
 type CollapsedCategory = ToolCategory | "webSearch" | "webPage";
@@ -82,7 +77,7 @@ export class ToolGroupBlock implements Component {
       } else if (entry.kind === "hosted") {
         lines.push(...entry.block.render(width, availableHeight));
       } else {
-        lines.push(...renderSingleLocalEntry(entry.block, width));
+        lines.push(...entry.block.render(width, availableHeight));
       }
     };
 
@@ -249,103 +244,6 @@ function buildGroupEntries(items: readonly ToolGroupItem[]): GroupEntry[] {
 function isClusterableHostedWeb(block: HostedToolBlock): boolean {
   const { name, status } = block.hostedContent;
   return name === "web_search" && (status === "completed" || status === "in_progress");
-}
-
-function renderSingleLocalEntry(block: ToolCallBlock, width: number): string[] {
-  const state = block.state;
-  const elapsedSeconds = block.liveElapsedSeconds;
-  const title = formatToolTranscriptTitle(
-    block.toolCallSnapshot,
-    state,
-    block.resultSnapshot,
-    undefined,
-  );
-  const titleColor =
-    state === "cancelled"
-      ? tuiTheme.textMuted
-      : state === "failed"
-        ? tuiTheme.error
-        : state === "done"
-          ? tuiTheme.success
-          : tuiTheme.warning;
-
-  const prefix = highlightOverwriteMarker(bold(color(`◆ ${title.activity}`, titleColor)));
-  const suffix = formatEntrySuffix(block, elapsedSeconds);
-  const headerLine = composeCompactRow(prefix, title.target, suffix, width);
-  const lines = [headerLine];
-
-  if (state === "failed") {
-    lines.push(...renderIndentedFailure(block, width, MAX_FAILURE_PREVIEW_LINES));
-  }
-
-  return lines;
-}
-
-function renderIndentedFailure(block: ToolCallBlock, width: number, maxLines: number): string[] {
-  const prefix = "  └ ";
-  const indent = "    ";
-  const contentWidth = Math.max(1, width - visibleWidth(prefix));
-  const failureLines = block.renderFailureLines(contentWidth, maxLines);
-
-  return failureLines.map((line, index) => {
-    const gutter = index === 0 ? color(prefix, tuiTheme.border) : indent;
-    return `${gutter}${line}`;
-  });
-}
-
-function composeCompactRow(
-  prefix: string,
-  target: string | undefined,
-  suffix: string,
-  width: number,
-): string {
-  if (!target) {
-    return truncateToWidth(`${prefix}${suffix}`, width);
-  }
-
-  const prefixWidth = visibleWidth(prefix);
-  const suffixWidth = visibleWidth(suffix);
-  const availableForTarget = width - prefixWidth - suffixWidth - 1;
-  if (availableForTarget >= 8) {
-    const renderedTarget = color(
-      formatToolTargetLine(target, availableForTarget),
-      tuiTheme.textSecondary,
-    );
-    return truncateToWidth(`${prefix} ${renderedTarget}${suffix}`, width);
-  }
-
-  const fallbackBudget = Math.max(1, width - prefixWidth - 1);
-  const renderedTarget = color(
-    formatToolTargetLine(target, fallbackBudget),
-    tuiTheme.textSecondary,
-  );
-  return truncateToWidth(`${prefix} ${renderedTarget}${suffix}`, width);
-}
-
-function formatEntrySuffix(block: ToolCallBlock, elapsedSeconds: number | undefined): string {
-  const parts: string[] = [];
-  const stat = formatToolRowStat(block.toolCallSnapshot, block.state, block.resultSnapshot);
-  if (stat) {
-    parts.push(` ${stat}`);
-  }
-
-  if (block.state === "running") {
-    if (elapsedSeconds !== undefined && elapsedSeconds >= 1) {
-      parts.push(
-        color(`${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted),
-      );
-      parts.push(color(" (Ctrl+O)", tuiTheme.command));
-    }
-    return parts.join("");
-  }
-
-  if (block.elapsedDurationMs !== undefined) {
-    parts.push(
-      color(`${META_SEPARATOR}${formatDuration(block.elapsedDurationMs)}`, tuiTheme.textMuted),
-    );
-  }
-
-  return parts.join("");
 }
 
 function renderClusterLine(blocks: readonly ToolCallBlock[], width: number): string {
@@ -581,11 +479,4 @@ function classifyHostedTool(block: HostedToolBlock): CollapsedCategory {
     return "other";
   }
   return content.action?.type === "open_page" ? "webPage" : "webSearch";
-}
-
-function formatDuration(durationMs: number): string {
-  if (durationMs < 1_000) {
-    return `${Math.round(durationMs)} ms`;
-  }
-  return `${(durationMs / 1_000).toFixed(1)} s`;
 }

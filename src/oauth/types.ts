@@ -18,14 +18,8 @@ export type OAuthAuthorizationServerMetadata = {
   issuer: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
-  registrationEndpoint?: string;
-  revocationEndpoint?: string;
-  scopesSupported?: string[];
-  grantTypesSupported?: string[];
-  responseTypesSupported?: string[];
   codeChallengeMethodsSupported?: string[];
   tokenEndpointAuthMethodsSupported?: string[];
-  clientIdMetadataDocumentSupported?: boolean;
 };
 
 export type OAuthPkcePair = {

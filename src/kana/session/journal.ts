@@ -469,7 +469,7 @@ export class KanaSessionJournal {
     if (!this.fileCreated && existsSync(this.session.path)) {
       throw new Error(`Kana session file was created by another writer: ${this.session.path}`);
     }
-    this.assertLogicalMessageIdsAvailable(entries);
+    this.validateEntries(entries);
 
     const title = this.fileCreated
       ? this.session.title
@@ -600,16 +600,117 @@ export class KanaSessionJournal {
     this.state.tailId = entry.id;
   }
 
-  private assertLogicalMessageIdsAvailable(entries: readonly KanaSessionTimelineEntry[]): void {
-    const batchIds = new Set<MessageId>();
+  private validateEntries(entries: readonly KanaSessionTimelineEntry[]): void {
+    let tailId = this.state.tailId;
+    let activeTurn = this.state.activeTurn;
+    const batchEntryIds = new Set<string>();
+    const batchTurnIds = new Set<string>();
+    const batchMessageIds = new Set<string>();
+    const batchLogicalMessageIds = new Set<MessageId>();
+    const batchCompactionIds = new Set<string>();
+    const batchStateToolCallKeys = new Set<string>();
+    let activeTurnMessages: Message[] = [...this.state.activeTurnMessages];
+
     for (const entry of entries) {
-      if (entry.type !== "message") {
-        continue;
+      if (entry.parentId !== tailId) {
+        throw new Error(
+          `Kana session entry ${entry.id} does not follow parent ${tailId ?? "null"}.`,
+        );
       }
-      if (this.state.logicalMessageIds.has(entry.message.id) || batchIds.has(entry.message.id)) {
-        throw new Error(`Duplicate Kana logical message id: ${entry.message.id}`);
+      if (this.state.entryIds.has(entry.id) || batchEntryIds.has(entry.id)) {
+        throw new Error(`Duplicate Kana session entry id: ${entry.id}`);
       }
-      batchIds.add(entry.message.id);
+
+      switch (entry.type) {
+        case "turn_start":
+          if (activeTurn) {
+            throw new Error(
+              `Kana session turn ${entry.turnId} started before turn ${activeTurn.turnId} ended.`,
+            );
+          }
+          if (this.state.turnIds.has(entry.turnId) || batchTurnIds.has(entry.turnId)) {
+            throw new Error(`Duplicate Kana session turn id: ${entry.turnId}`);
+          }
+          activeTurn = entry;
+          activeTurnMessages = [];
+          batchTurnIds.add(entry.turnId);
+          break;
+
+        case "message":
+          if (!activeTurn) {
+            throw new Error(`Kana session message ${entry.id} is outside a turn.`);
+          }
+          if (
+            this.state.logicalMessageIds.has(entry.message.id) ||
+            batchLogicalMessageIds.has(entry.message.id)
+          ) {
+            throw new Error(`Duplicate Kana logical message id: ${entry.message.id}`);
+          }
+          batchMessageIds.add(entry.id);
+          batchLogicalMessageIds.add(entry.message.id);
+          activeTurnMessages.push(entry.message);
+          break;
+
+        case "context_compaction":
+          if (
+            !this.state.messageIdSet.has(entry.coversThroughId) &&
+            !batchMessageIds.has(entry.coversThroughId)
+          ) {
+            throw new Error(
+              `Kana session compaction ${entry.id} references unknown message ${entry.coversThroughId}.`,
+            );
+          }
+          if (
+            entry.baseCompactionId !== undefined &&
+            !this.state.compactionIds.has(entry.baseCompactionId) &&
+            !batchCompactionIds.has(entry.baseCompactionId)
+          ) {
+            throw new Error(
+              `Kana session compaction ${entry.id} references unknown checkpoint ${entry.baseCompactionId}.`,
+            );
+          }
+          batchCompactionIds.add(entry.id);
+          break;
+
+        case "state":
+          if (entry.toolCallId !== undefined) {
+            if (!activeTurn) {
+              throw new Error(`Kana session state ${entry.id} with toolCallId is outside a turn.`);
+            }
+            const dedupeKey = stateToolCallKey(entry.key, entry.toolCallId);
+            if (
+              this.state.stateToolCallKeys.has(dedupeKey) ||
+              batchStateToolCallKeys.has(dedupeKey)
+            ) {
+              throw new Error(
+                `Duplicate Kana state "${entry.key}" tool call id: ${entry.toolCallId}`,
+              );
+            }
+            const ownerId = entry.parentToolCallId ?? entry.toolCallId;
+            if (!findToolCall(activeTurnMessages, ownerId)) {
+              throw new Error(
+                `Kana session state ${entry.id} references unknown tool call ${ownerId}.`,
+              );
+            }
+            batchStateToolCallKeys.add(dedupeKey);
+          }
+          break;
+
+        case "turn_end":
+          if (activeTurn?.turnId !== entry.turnId) {
+            throw new Error(
+              activeTurn
+                ? `Session turn ${activeTurn.turnId} is active, not ${entry.turnId}.`
+                : `Session turn ${entry.turnId} is not active.`,
+            );
+          }
+          activeTurn = undefined;
+          activeTurnMessages = [];
+          break;
+      }
+
+      batchEntryIds.add(entry.id);
+      tailId = entry.id;
     }
   }
 

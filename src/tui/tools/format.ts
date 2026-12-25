@@ -8,7 +8,6 @@ import { formatDefaultMcpFailure, getToolPresentation, resolveToolWording } from
 import {
   formatArtifactSummary,
   formatFullArtifactOutput,
-  formatStatusActivity,
   renderWrappedText,
   sanitizeToolOutput,
   stringifyToolResult,
@@ -19,14 +18,8 @@ export function formatToolTranscriptTitle(
   toolCall: ToolCallContent,
   state: ToolState,
   result: unknown,
-  elapsedSeconds?: number,
 ): ToolTranscriptTitle {
-  const custom = getToolPresentation(toolCall.name)?.formatTitle?.(
-    toolCall,
-    state,
-    result,
-    elapsedSeconds,
-  );
+  const custom = getToolPresentation(toolCall.name)?.formatTitle?.(toolCall, state, result);
   if (custom) {
     return custom;
   }
@@ -35,16 +28,7 @@ export function formatToolTranscriptTitle(
   const text = resolveToolWording(toolCall.name, toolCall.args);
   const runningActivity = capitalize(text.runningActivity);
 
-  if (state === "running") {
-    return {
-      activity:
-        elapsedSeconds === undefined
-          ? runningActivity
-          : formatStatusActivity(runningActivity, ` (${elapsedSeconds}s)`),
-      hint: elapsedSeconds === undefined ? undefined : "Esc to abort",
-      target,
-    };
-  }
+  if (state === "running") return { activity: runningActivity, target };
   if (state === "failed") return { activity: `Failed to ${text.action}`, target };
   if (state === "cancelled") return { activity: `Cancelled ${text.runningActivity}`, target };
   return { activity: text.doneTitle, target };

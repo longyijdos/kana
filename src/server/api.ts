@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { type Static, type TSchema, Type } from "typebox";
 import { createUserMessage } from "@/core";
 import {
   type ConversationRuntime,
@@ -8,9 +9,48 @@ import {
   type KanaToolApprovals,
 } from "@/kana";
 import type { Logger } from "@/logging";
+import { nonEmptyString, parseWithSchema } from "@/utils";
 import { type ApprovalDecision, ServerApprovals } from "./approvals";
 import { ServerProjection } from "./projection";
 import { projectError, type ServerEvent, type ServerEventType, stringifyJson } from "./protocol";
+
+const SessionScopedSchema = Type.Object({
+  session_id: Type.Optional(Type.Unknown()),
+});
+
+const ForkSessionSchema = Type.Object({
+  session_id: Type.Optional(Type.Unknown()),
+  prompt: Type.Optional(Type.String({ errorMessage: "must be a string" })),
+});
+
+const PostMessageSchema = Type.Object({
+  session_id: Type.Optional(Type.Unknown()),
+  message: nonEmptyString(),
+  delivery: Type.Optional(Type.Enum(["auto", "queue"], { errorMessage: "must be auto or queue" })),
+});
+
+const StartGoalSchema = Type.Object({
+  session_id: Type.Optional(Type.Unknown()),
+  objective: nonEmptyString(),
+});
+
+const CreateScheduleSchema = Type.Object({
+  session_id: Type.Optional(Type.Unknown()),
+  message: nonEmptyString(),
+  after_minutes: Type.Integer({
+    minimum: 1,
+    maximum: 1_440,
+    errorMessage: "must be an integer from 1 to 1440",
+  }),
+  repeat: Type.Optional(Type.Boolean({ errorMessage: "must be a boolean" })),
+});
+
+const ApprovalDecisionSchema = Type.Object({
+  session_id: Type.Optional(Type.Unknown()),
+  decision: Type.Enum(["allow", "reject", "always", "never"], {
+    errorMessage: "must be allow, reject, always or never",
+  }),
+});
 
 export type ServerApiOptions = {
   token: string;
@@ -96,9 +136,9 @@ export function createServerApi(options: ServerApiOptions) {
     }
   }
 
-  function requireSession(body: Record<string, unknown>): void {
+  function requireSession(sessionId: unknown): void {
     if (closed) throw new ApiError(503, "stopping", "Server is stopping.");
-    if (body.session_id !== runtime.sessionId) {
+    if (sessionId !== runtime.sessionId) {
       throw new ApiError(409, "session_mismatch", "session_id must match the active session.");
     }
     if (transitioning) throw new ApiError(409, "busy", "A session transition is active.");
@@ -177,6 +217,141 @@ export function createServerApi(options: ServerApiOptions) {
     });
   }
 
+  async function handleForkSession(request: Request): Promise<Response> {
+    requireSavedSessions();
+    const body = await parseJsonBody(request, ForkSessionSchema);
+    requireSession(body.session_id);
+    const session = await transition(() => runtime.forkSession(body.prompt ?? ""));
+    return json({ session_id: session.id }, 201);
+  }
+
+  async function handleResumeSession(rawId: string): Promise<Response> {
+    requireSavedSessions();
+    const id = decodePathParam(rawId);
+    const session = await transition(() => {
+      if (!runtime.listSessions().some((candidate) => candidate.id === id)) {
+        throw new ApiError(404, "not_found", "Saved session not found.");
+      }
+      return runtime.resumeSession(id);
+    });
+    return json({ session_id: session.id });
+  }
+
+  async function handleDeleteSession(rawId: string): Promise<Response> {
+    requireSavedSessions();
+    const id = decodePathParam(rawId);
+    const deleted = await transition(() => runtime.deleteSession(id));
+    if (!deleted) throw new ApiError(404, "not_found", "Saved session not found or is active.");
+    return json({ deleted: true });
+  }
+
+  async function handlePostMessage(request: Request): Promise<Response> {
+    const body = await parseJsonBody(request, PostMessageSchema);
+    requireSession(body.session_id);
+    const delivery = body.delivery ?? "auto";
+    const input = createUserMessage({ content: body.message, provenance: { kind: "user_input" } });
+    let disposition: "submitted" | "steering" | "queued";
+    if (delivery === "queue") {
+      runtime.queueInput(input);
+      disposition = "queued";
+    } else if (runtime.canSteer) {
+      background(runtime.steer(input));
+      disposition = "steering";
+    } else if (runtime.isRunning) {
+      runtime.queueInput(input);
+      disposition = "queued";
+    } else {
+      background(runtime.submit(input));
+      disposition = "submitted";
+    }
+    return json({ message_id: input.id, delivery: disposition }, 202);
+  }
+
+  async function handleStartGoal(request: Request): Promise<Response> {
+    const body = await parseJsonBody(request, StartGoalSchema);
+    requireSession(body.session_id);
+    if (runtime.isRunning) {
+      throw new ApiError(409, "busy", "Wait for the current run to finish before starting a goal.");
+    }
+    // The goal is admitted synchronously; its rounds then run in the background.
+    background(runtime.startGoal(body.objective.trim()));
+    return json({ goal: runtime.goal ?? null }, 202);
+  }
+
+  async function handleCreateSchedule(request: Request): Promise<Response> {
+    const body = await parseJsonBody(request, CreateScheduleSchema);
+    const message = body.message.trim();
+    if (message.length > 4_000) {
+      throw new ApiError(400, "invalid_request", "message must be at most 4000 characters.");
+    }
+    requireSession(body.session_id);
+    const scheduled = runtime.scheduleInput(body.after_minutes, message, {
+      repeat: body.repeat === true,
+    });
+    return json({ scheduled }, 201);
+  }
+
+  async function handleCancelSchedule(request: Request, rawId: string): Promise<Response> {
+    const body = await parseJsonBody(request, SessionScopedSchema);
+    requireSession(body.session_id);
+    const cancelled = runtime.cancelScheduledInput(decodePathParam(rawId));
+    if (cancelled === "not_found") {
+      throw new ApiError(404, "not_found", "Scheduled message not found.");
+    }
+    return json({ cancelled });
+  }
+
+  async function handleApprovalDecision(request: Request, rawId: string): Promise<Response> {
+    const body = await parseJsonBody(request, ApprovalDecisionSchema);
+    requireSession(body.session_id);
+    const result = approvals.decide(decodePathParam(rawId), body.decision as ApprovalDecision);
+    if (result === "not_found") {
+      throw new ApiError(404, "not_found", "Pending approval not found.");
+    }
+    if (result === "invalid") {
+      throw new ApiError(400, "invalid_request", "Only shell commands can be trusted permanently.");
+    }
+    return json({ resolved: true });
+  }
+
+  async function dispatch(request: Request): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    const method = request.method;
+    if (method === "GET" && pathname === "/v1/state") return json(snapshot());
+    if (method === "GET" && pathname === "/v1/events") return events(request);
+    if (method === "GET" && pathname === "/v1/sessions") {
+      return json({ current_session_id: runtime.sessionId, sessions: runtime.listSessions() });
+    }
+    if (method === "POST" && pathname === "/v1/sessions") {
+      const session = await transition(() => runtime.startNewSession());
+      return json({ session_id: session.id }, 201);
+    }
+    if (method === "POST" && pathname === "/v1/sessions/fork") return handleForkSession(request);
+    const resume = pathname.match(/^\/v1\/sessions\/([^/]+)\/resume$/);
+    if (method === "POST" && resume) return handleResumeSession(resume[1]!);
+    const saved = pathname.match(/^\/v1\/sessions\/([^/]+)$/);
+    if (method === "DELETE" && saved) return handleDeleteSession(saved[1]!);
+    if (method === "GET" && pathname === "/v1/approvals") return json(approvals.snapshot);
+    if (method === "POST" && pathname === "/v1/messages") return handlePostMessage(request);
+    if (method === "POST" && pathname === "/v1/goal") return handleStartGoal(request);
+    if (method === "POST" && pathname === "/v1/goal/cancel") {
+      requireSession((await parseJsonBody(request, SessionScopedSchema)).session_id);
+      if (!runtime.cancelGoal()) throw new ApiError(404, "not_found", "No active goal.");
+      return json({ cancelled: true });
+    }
+    if (method === "POST" && pathname === "/v1/schedules") return handleCreateSchedule(request);
+    const schedule = pathname.match(/^\/v1\/schedules\/([^/]+)\/cancel$/);
+    if (method === "POST" && schedule) return handleCancelSchedule(request, schedule[1]!);
+    if (method === "POST" && pathname === "/v1/abort") {
+      requireSession((await parseJsonBody(request, SessionScopedSchema)).session_id);
+      runtime.abort();
+      return json({ stopping: true }, 202);
+    }
+    const approval = pathname.match(/^\/v1\/approvals\/([^/]+)$/);
+    if (method === "POST" && approval) return handleApprovalDecision(request, approval[1]!);
+    throw new ApiError(404, "not_found", "API route not found.");
+  }
+
   async function fetch(request: Request): Promise<Response> {
     try {
       const supplied = Buffer.from(request.headers.get("authorization") ?? "");
@@ -191,167 +366,7 @@ export function createServerApi(options: ServerApiOptions) {
         );
       }
       if (closed) throw new ApiError(503, "stopping", "Server is stopping.");
-      const { pathname } = new URL(request.url);
-      const method = request.method;
-      if (method === "GET" && pathname === "/v1/state") return json(snapshot());
-      if (method === "GET" && pathname === "/v1/events") return events(request);
-      if (method === "GET" && pathname === "/v1/sessions") {
-        return json({ current_session_id: runtime.sessionId, sessions: runtime.listSessions() });
-      }
-      if (method === "POST" && pathname === "/v1/sessions") {
-        const session = await transition(() => runtime.startNewSession());
-        return json({ session_id: session.id }, 201);
-      }
-      if (method === "POST" && pathname === "/v1/sessions/fork") {
-        requireSavedSessions();
-        const body = await readBody(request);
-        requireSession(body);
-        if (body.prompt !== undefined && typeof body.prompt !== "string") {
-          throw new ApiError(400, "invalid_request", "prompt must be a string.");
-        }
-        const session = await transition(() =>
-          runtime.forkSession((body.prompt as string | undefined) ?? ""),
-        );
-        return json({ session_id: session.id }, 201);
-      }
-      const resume = pathname.match(/^\/v1\/sessions\/([^/]+)\/resume$/);
-      if (method === "POST" && resume) {
-        requireSavedSessions();
-        const id = decodeURIComponent(resume[1]!);
-        if (!runtime.listSessions().some((session) => session.id === id)) {
-          throw new ApiError(404, "not_found", "Saved session not found.");
-        }
-        const session = await transition(() => runtime.resumeSession(id));
-        return json({ session_id: session.id });
-      }
-      const saved = pathname.match(/^\/v1\/sessions\/([^/]+)$/);
-      if (method === "DELETE" && saved) {
-        requireSavedSessions();
-        const deleted = await transition(() =>
-          runtime.deleteSession(decodeURIComponent(saved[1]!)),
-        );
-        if (!deleted) throw new ApiError(404, "not_found", "Saved session not found or is active.");
-        return json({ deleted: true });
-      }
-      if (method === "GET" && pathname === "/v1/approvals") return json(approvals.snapshot);
-      if (method === "POST" && pathname === "/v1/messages") {
-        const body = await readBody(request);
-        const message = requiredString(body, "message");
-        const delivery = body.delivery ?? "auto";
-        if (delivery !== "auto" && delivery !== "queue")
-          throw new ApiError(400, "invalid_request", "delivery must be auto or queue.");
-        requireSession(body);
-        const input = createUserMessage({ content: message, provenance: { kind: "user_input" } });
-        let disposition: "submitted" | "steering" | "queued";
-        if (delivery === "queue") {
-          runtime.queueInput(input);
-          disposition = "queued";
-        } else if (runtime.canSteer) {
-          background(runtime.steer(input));
-          disposition = "steering";
-        } else if (runtime.isRunning) {
-          runtime.queueInput(input);
-          disposition = "queued";
-        } else {
-          background(runtime.submit(input));
-          disposition = "submitted";
-        }
-        return json({ message_id: input.id, delivery: disposition }, 202);
-      }
-      if (method === "POST" && pathname === "/v1/goal") {
-        const body = await readBody(request);
-        const objective = requiredString(body, "objective").trim();
-        requireSession(body);
-        if (runtime.isRunning) {
-          throw new ApiError(
-            409,
-            "busy",
-            "Wait for the current run to finish before starting a goal.",
-          );
-        }
-        // The goal is admitted synchronously; its rounds then run in the background.
-        background(runtime.startGoal(objective));
-        return json({ goal: runtime.goal ?? null }, 202);
-      }
-      if (method === "POST" && pathname === "/v1/goal/cancel") {
-        requireSession(await readBody(request));
-        if (!runtime.cancelGoal()) throw new ApiError(404, "not_found", "No active goal.");
-        return json({ cancelled: true });
-      }
-      if (method === "POST" && pathname === "/v1/schedules") {
-        const body = await readBody(request);
-        const message = requiredString(body, "message").trim();
-        if (message.length > 4_000) {
-          throw new ApiError(400, "invalid_request", "message must be at most 4000 characters.");
-        }
-        const afterMinutes = body.after_minutes;
-        if (
-          typeof afterMinutes !== "number" ||
-          !Number.isInteger(afterMinutes) ||
-          afterMinutes < 1 ||
-          afterMinutes > 1_440
-        ) {
-          throw new ApiError(
-            400,
-            "invalid_request",
-            "after_minutes must be an integer from 1 to 1440.",
-          );
-        }
-        if (body.repeat !== undefined && typeof body.repeat !== "boolean") {
-          throw new ApiError(400, "invalid_request", "repeat must be a boolean.");
-        }
-        requireSession(body);
-        const scheduled = runtime.scheduleInput(afterMinutes, message, {
-          repeat: body.repeat === true,
-        });
-        return json({ scheduled }, 201);
-      }
-      const schedule = pathname.match(/^\/v1\/schedules\/([^/]+)\/cancel$/);
-      if (method === "POST" && schedule) {
-        requireSession(await readBody(request));
-        const cancelled = runtime.cancelScheduledInput(decodeURIComponent(schedule[1]!));
-        if (cancelled === "not_found") {
-          throw new ApiError(404, "not_found", "Scheduled message not found.");
-        }
-        return json({ cancelled });
-      }
-      if (method === "POST" && pathname === "/v1/abort") {
-        requireSession(await readBody(request));
-        runtime.abort();
-        return json({ stopping: true }, 202);
-      }
-      const approval = pathname.match(/^\/v1\/approvals\/([^/]+)$/);
-      if (method === "POST" && approval) {
-        const body = await readBody(request);
-        requireSession(body);
-        const decision = body.decision;
-        if (
-          decision !== "allow" &&
-          decision !== "reject" &&
-          decision !== "always" &&
-          decision !== "never"
-        ) {
-          throw new ApiError(
-            400,
-            "invalid_request",
-            "decision must be allow, reject, always or never.",
-          );
-        }
-        const result = approvals.decide(
-          decodeURIComponent(approval[1]!),
-          decision as ApprovalDecision,
-        );
-        if (result === "not_found")
-          throw new ApiError(404, "not_found", "Pending approval not found.");
-        if (result === "invalid")
-          throw new ApiError(
-            400,
-            "invalid_request",
-            "Only shell commands can be trusted permanently.",
-          );
-        return json({ resolved: true });
-      }
-      throw new ApiError(404, "not_found", "API route not found.");
+      return await dispatch(request);
     } catch (error) {
       if (!(error instanceof ApiError)) {
         options.getLogger().error("server.request_failed", { errorType: projectError(error).name });
@@ -393,21 +408,31 @@ function jsonResponse(
   });
 }
 
-async function readBody(request: Request): Promise<Record<string, unknown>> {
+async function parseJsonBody<T extends TSchema>(request: Request, schema: T): Promise<Static<T>> {
   let value: unknown;
   try {
     value = await request.json();
   } catch {
     throw new ApiError(400, "invalid_request", "Expected a JSON object.");
   }
-  if (!value || typeof value !== "object" || Array.isArray(value))
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ApiError(400, "invalid_request", "Expected a JSON object.");
-  return value as Record<string, unknown>;
+  }
+  try {
+    return parseWithSchema(schema, value, "request");
+  } catch (error) {
+    throw new ApiError(
+      400,
+      "invalid_request",
+      error instanceof Error ? error.message : "Invalid request body.",
+    );
+  }
 }
 
-function requiredString(body: Record<string, unknown>, field: string): string {
-  const value = body[field];
-  if (typeof value !== "string" || !value.trim())
-    throw new ApiError(400, "invalid_request", `${field} must be a non-empty string.`);
-  return value;
+function decodePathParam(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new ApiError(400, "invalid_request", "Invalid URL path encoding.");
+  }
 }

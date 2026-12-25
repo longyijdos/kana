@@ -92,6 +92,12 @@ const MAX_INPUT_LINES = 5;
 const COMMAND_PALETTE_VISIBLE_LIMIT = 10;
 const MAX_INPUT_IMAGES = 10;
 
+const PALETTE_LABELS = {
+  command: { empty: "No matching commands", overflow: "commands" },
+  template: { empty: "No matching prompt templates", overflow: "templates" },
+  skill: { empty: "No matching Skills", overflow: "Skills" },
+} as const;
+
 export type EditorOptions = {
   model?: string;
   cleanMode?: boolean;
@@ -157,6 +163,7 @@ export class Editor implements Component {
   onPasteClipboard?: () => void;
   onEscape?: () => void;
   onError?: (error: unknown) => void;
+  onNoticeDismissed?: () => void;
 
   constructor(options: EditorOptions = {}) {
     this.model = options.model;
@@ -174,19 +181,7 @@ export class Editor implements Component {
   }
 
   setText(value: string): void {
-    const normalized = normalizeLineEndings(value);
-    const killBuffer = this.state.killBuffer;
-
-    this.state = {
-      value: normalized,
-      cursorOffset: normalized.length,
-      collapsedPastes: [],
-      ...(killBuffer === undefined ? {} : { killBuffer }),
-    };
-    this.inputViewportStartLine = undefined;
-    this.historyIndex = -1;
-    this.paletteDismissed = false;
-    this.syncPaletteSelection();
+    this.replaceText(value, [], -1);
   }
 
   clear(): void {
@@ -255,13 +250,13 @@ export class Editor implements Component {
     this.hasTodoItems = items.some((item) => item.status !== "completed");
   }
 
-  setNotice(notice: EditorNotice | undefined): void {
-    this.notice = notice;
+  getNotice(): EditorNotice | undefined {
+    return this.notice;
   }
 
-  clearNotice(restorePalette = false): void {
-    this.notice = undefined;
-    if (restorePalette) {
+  setNotice(notice: EditorNotice | undefined): void {
+    this.notice = notice;
+    if (notice === undefined) {
       this.paletteDismissed = false;
     }
   }
@@ -373,8 +368,12 @@ export class Editor implements Component {
 
   handleInput(data: string): void {
     const wasPaletteDismissed = this.paletteDismissed;
+    const hadNotice = this.notice !== undefined;
     this.notice = undefined;
     this.paletteDismissed = false;
+    if (hadNotice) {
+      this.onNoticeDismissed?.();
+    }
     const paste = this.bracketedPaste.consume(data);
 
     if (paste !== undefined) {
@@ -528,17 +527,9 @@ export class Editor implements Component {
       return [];
     }
 
+    const labels = PALETTE_LABELS[paletteState.kind];
     if (paletteState.suggestions.length === 0) {
-      return [
-        color(
-          paletteState.kind === "template"
-            ? "No matching prompt templates"
-            : paletteState.kind === "skill"
-              ? "No matching Skills"
-              : "No matching commands",
-          tuiTheme.error,
-        ),
-      ];
+      return [color(labels.empty, tuiTheme.error)];
     }
 
     this.paletteViewport.setVisibleLimit(
@@ -547,15 +538,9 @@ export class Editor implements Component {
     );
     const viewport = this.paletteViewport.window(paletteState.suggestions.length);
     const lines: string[] = [];
-    const label =
-      paletteState.kind === "template"
-        ? "templates"
-        : paletteState.kind === "skill"
-          ? "Skills"
-          : "commands";
 
     if (viewport.hiddenBefore > 0) {
-      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", label));
+      lines.push(renderOverflowIndicator(viewport.hiddenBefore, "earlier", labels.overflow));
     }
 
     for (let index = viewport.start; index < viewport.end; index += 1) {
@@ -573,7 +558,7 @@ export class Editor implements Component {
     }
 
     if (viewport.hiddenAfter > 0) {
-      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", label));
+      lines.push(renderOverflowIndicator(viewport.hiddenAfter, "more", labels.overflow));
     }
 
     return lines;
@@ -682,16 +667,28 @@ export class Editor implements Component {
       return;
     }
 
-    this.historyIndex = nextIndex;
-    const entry = this.history[this.historyIndex];
-    this.setText(entry?.value ?? "");
-    if (entry) {
-      this.state = {
-        ...this.state,
-        collapsedPastes: [...entry.collapsedPastes],
-      };
-    }
-    this.historyIndex = nextIndex;
+    const entry = this.history[nextIndex];
+    this.replaceText(entry?.value ?? "", entry ? [...entry.collapsedPastes] : [], nextIndex);
+  }
+
+  private replaceText(
+    value: string,
+    collapsedPastes: CollapsedPaste[],
+    historyIndex: number,
+  ): void {
+    const normalized = normalizeLineEndings(value);
+    const killBuffer = this.state.killBuffer;
+
+    this.state = {
+      value: normalized,
+      cursorOffset: normalized.length,
+      collapsedPastes,
+      ...(killBuffer === undefined ? {} : { killBuffer }),
+    };
+    this.inputViewportStartLine = undefined;
+    this.historyIndex = historyIndex;
+    this.paletteDismissed = false;
+    this.syncPaletteSelection();
   }
 
   private createHistoryEntry(value: string): EditorHistoryEntry {

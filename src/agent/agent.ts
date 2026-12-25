@@ -329,6 +329,7 @@ export class Agent {
             });
             contextManager.adopt(runContextManager);
             this.updateStableContext(this.system, this.messages, this.tools);
+            return undefined;
           },
         },
         (event) => this.processEvent(event),
@@ -398,7 +399,6 @@ export class Agent {
     // An open journal turn must be closed even when the run fails, unless the
     // journal itself failed and can no longer be written.
     let journalOpen = false;
-    let done: AgentEndEvent | undefined;
     const writeJournal = async (write: () => Promise<void> | void): Promise<void> => {
       try {
         await write();
@@ -430,7 +430,7 @@ export class Agent {
       this.logger.info("agent.run_started", { promptMessageCount: promptMessages.length });
 
       phase = "loop";
-      await runAgentLoop(
+      const end = await runAgentLoop(
         this.createContextSnapshot(),
         this.createLoopConfig(signal, runContextManager, {
           onMessageCommitted: commitMessage,
@@ -441,6 +441,7 @@ export class Agent {
             if (runContextManager) {
               this.contextManager?.adopt(runContextManager);
             }
+            return { system: this.system };
           },
           consumeTurnInputs: async () => {
             const consumed = await this.steering.consume(commitMessage);
@@ -456,22 +457,14 @@ export class Agent {
             ),
         }),
         async (event) => {
-          if (event.type === "agent_end") {
-            done = event;
-            if (runContextManager) {
-              this.contextManager?.adopt(runContextManager);
-            }
-            this.reduceEvent(event);
-            return;
-          }
           await this.processEvent(event);
           stream.push(event);
         },
       );
-      if (!done) {
-        throw new Error("Agent loop finished without agent_end.");
+      if (runContextManager) {
+        this.contextManager?.adopt(runContextManager);
       }
-      const end = done;
+      this.reduceEvent(end);
 
       phase = "journal_end";
       await writeJournal(() => this.journal?.endRun({ runId, reason: end.reason }));
@@ -489,7 +482,7 @@ export class Agent {
       await this.publishEvent(end);
       stream.end(end);
     } catch (error) {
-      if (journalOpen && !done) {
+      if (journalOpen) {
         phase = "journal_end";
         try {
           await this.journal?.endRun({ runId, reason: "error" });
@@ -530,10 +523,6 @@ export class Agent {
           }
           throw error;
         }
-      },
-      refreshSystem: () => {
-        this.system = this.promptAssembly.resolveSystem();
-        return this.system;
       },
       ...hooks,
     };

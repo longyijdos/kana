@@ -1,5 +1,6 @@
 import type { Message } from "@/core";
-import type { AgentContext, AgentEventSink, AgentLoopConfig } from "../../src/agent/loop";
+import type { AgentEvent } from "../../src/agent/events";
+import type { AgentContext, AgentLoopConfig } from "../../src/agent/loop";
 import { runAgentLoop } from "../../src/agent/loop";
 import { type AgentSettingsOptions, resolveAgentSettings } from "../../src/agent/settings";
 import type { ToolResultPolicy } from "../../src/agent/tool-result-policy";
@@ -7,10 +8,10 @@ import type { ToolResultPolicy } from "../../src/agent/tool-result-policy";
 export type TestLoopOptions = AgentSettingsOptions &
   Omit<AgentLoopConfig, "settings"> & { toolResultPolicy?: ToolResultPolicy };
 
-export function runTestLoop(
+export async function runTestLoop(
   context: AgentContext,
   options: TestLoopOptions,
-  emit: AgentEventSink,
+  emit: (event: AgentEvent) => Promise<void> | void,
 ): Promise<Message[]> {
   const {
     model,
@@ -23,7 +24,7 @@ export function runTestLoop(
     toolResultPolicy,
     ...config
   } = options;
-  return runAgentLoop(
+  const end = await runAgentLoop(
     context,
     {
       ...config,
@@ -43,4 +44,6 @@ export function runTestLoop(
     },
     emit,
   );
+  await emit(end);
+  return [...end.messages];
 }

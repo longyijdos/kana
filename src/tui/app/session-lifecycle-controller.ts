@@ -22,7 +22,6 @@ export type SessionLifecycleControllerOptions = {
   renderMermaid?: boolean;
   isRunning: () => boolean;
   closeOtherOverlays: () => void;
-  closeContentViewer: () => void;
   resetAgentEvents: () => void;
   clearMcpOAuthBlocks: () => void;
   updateContextUsage: () => void;
@@ -105,7 +104,7 @@ export class SessionLifecycleController {
       return;
     }
     this.overlay.close();
-    this.options.closeContentViewer();
+    this.options.closeOtherOverlays();
     this.options.editor.clear();
     this.options.transcript.addChild(
       new TextBlock(`Forked session ${session.id}.`, {
@@ -122,7 +121,6 @@ export class SessionLifecycleController {
     }
 
     this.options.closeOtherOverlays();
-    this.options.closeContentViewer();
     this.overlay.openResume();
   }
 
@@ -161,7 +159,7 @@ export class SessionLifecycleController {
   // Replaces the transcript with the adopted session's history.
   private showSession(timeline: readonly KanaSessionTimelineEntry[]): void {
     this.overlay.close();
-    this.options.closeContentViewer();
+    this.options.closeOtherOverlays();
     this.options.resetAgentEvents();
     this.options.transcript.clear();
     this.options.clearMcpOAuthBlocks();

@@ -3,7 +3,6 @@ import { createUserMessage } from "@/core";
 import {
   type ConversationRuntime,
   type createKanaConversationHost,
-  type KanaGoalSnapshot,
   type KanaToolApprovalConfig,
   type KanaToolApprovals,
   shouldRequestToolApproval,
@@ -50,22 +49,25 @@ export async function runHeadlessConversation(
     stdout: options.stdout ?? process.stdout,
     stderr: options.stderr ?? process.stderr,
     getTermination: () => lifecycle.termination,
+    isRunning: () => options.runtime.isRunning,
+    onWriteFailure: () => options.runtime.abort(),
   });
   output.startSession(options.runtime.sessionId);
   for (const warning of options.warnings ?? []) {
     output.warning(warning);
   }
+  output.throwIfWriteFailed();
 
   options.runtime.setBeforeToolExecution(createHeadlessApprovalHook(options, output));
   lifecycle.connect();
   const unsubscribe = options.runtime.subscribe((event) => {
     output.handle(event);
   });
-  const goalCompletion = options.goal ? waitForGoalCompletion(options.runtime) : undefined;
 
   try {
     lifecycle.startDeadline();
     output.startRun();
+    output.throwIfWriteFailed();
     const submission = options.goal
       ? options.runtime.startGoal(options.prompt)
       : options.runtime.submit(
@@ -76,23 +78,19 @@ export async function runHeadlessConversation(
         );
     lifecycle.abortIfSignaled();
     await submission;
-    output.throwIfWriteFailed();
-    if (goalCompletion) {
-      output.completeGoal(await goalCompletion.promise);
+    if (options.goal) {
+      output.completeGoal(await output.waitForGoalCompletion());
     }
-    output.throwIfWriteFailed();
-    return output.result();
   } catch (error) {
-    output.throwIfWriteFailed();
     // Runtime failures normally publish run_error before rejecting submission.
     output.fail(error);
-    output.throwIfWriteFailed();
-    return output.result();
   } finally {
-    goalCompletion?.unsubscribe();
     unsubscribe();
     lifecycle.dispose();
   }
+
+  output.throwIfWriteFailed();
+  return output.result();
 }
 
 export function createHeadlessRuntime(
@@ -126,40 +124,4 @@ function createHeadlessApprovalHook(
       message,
     };
   };
-}
-
-function waitForGoalCompletion(runtime: ConversationRuntime): {
-  promise: Promise<KanaGoalSnapshot>;
-  unsubscribe(): void;
-} {
-  let activeGoalId: string | undefined;
-  let terminalGoal: KanaGoalSnapshot | undefined;
-  let resolveCompletion: (goal: KanaGoalSnapshot) => void = () => {};
-  const promise = new Promise<KanaGoalSnapshot>((resolve) => {
-    resolveCompletion = resolve;
-  });
-  const settle = (): void => {
-    if (terminalGoal !== undefined) {
-      resolveCompletion(terminalGoal);
-    }
-  };
-  const unsubscribe = runtime.subscribe((event) => {
-    if (event.type === "goal_state_changed") {
-      if (event.change === "started") {
-        activeGoalId = event.goal.id;
-      }
-      if (event.goal.id !== activeGoalId || event.goal.status === "active") {
-        return;
-      }
-      terminalGoal = event.goal;
-      if (!runtime.isRunning) {
-        settle();
-      }
-      return;
-    }
-    if (terminalGoal !== undefined && (event.type === "run_end" || event.type === "run_error")) {
-      settle();
-    }
-  });
-  return { promise, unsubscribe };
 }

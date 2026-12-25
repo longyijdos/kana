@@ -20,9 +20,12 @@ describe("context compact controller", () => {
     const controller = new ContextCompactController({
       tui,
       canCompact: () => true,
-      onStart: () => renderer.beginManualCompaction(),
-      onFinally: () => renderer.finishManualCompaction(),
-      compact: () => pending.promise,
+      compact: async () => {
+        renderer.resetRun("compaction");
+        tui.requestRender();
+        await pending.promise;
+        renderer.finishRun();
+      },
     });
 
     const operation = controller.compact();
@@ -55,10 +58,10 @@ describe("context compact controller", () => {
     const controller = new ContextCompactController({
       tui,
       canCompact: () => true,
-      onStart: () => renderer.beginManualCompaction(),
-      onFinally: () => renderer.finishManualCompaction(),
       compact: async () => {
-        renderer.failManualCompaction("compaction failed");
+        renderer.resetRun("compaction");
+        renderer.failCompaction("compaction failed");
+        renderer.finishRun(true);
         throw new Error("compaction failed");
       },
     });

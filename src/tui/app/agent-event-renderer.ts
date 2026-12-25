@@ -1,6 +1,6 @@
 import type { AgentEvent } from "@/agent";
 import type { AssistantMessage } from "@/core";
-import type { KanaTodoStateChange } from "@/kana";
+import type { ConversationRunSource, KanaTodoStateChange } from "@/kana";
 import {
   ActivityBlock,
   AssistantMessageBlock,
@@ -42,7 +42,6 @@ export class AgentEventRenderer {
   private readonly assistantTextBlocks = new Map<number, AssistantMessageBlock>();
   private readonly hostedToolBlocks = new Map<string, HostedToolBlock>();
   private compactionBlock?: ActivityBlock;
-  private manualCompaction = false;
   private pendingWorkedSummary?: {
     readonly summary: string;
     readonly anchor?: Component;
@@ -98,56 +97,29 @@ export class AgentEventRenderer {
     this.options.tui.requestRender();
   }
 
-  beginManualCompaction(): void {
-    this.manualCompaction = true;
+  failCompaction(message: string): boolean {
     if (!this.compactionBlock) {
-      this.compactionBlock = new ActivityBlock("Compacting context…", { hint: "Esc to abort" });
-      this.options.transcript.addChild(this.compactionBlock);
-    }
-  }
-
-  failManualCompaction(message: string): boolean {
-    if (!this.manualCompaction || !this.compactionBlock) {
       return false;
     }
     this.compactionBlock.setSettled(message, "error");
     this.compactionBlock = undefined;
-    this.manualCompaction = false;
     return true;
   }
 
-  finishManualCompaction(): void {
-    if (this.manualCompaction) {
-      this.clearCompactionBlock();
-    }
-  }
-
   finishRun(flushText = false): void {
-    if (flushText) {
-      this.textPresenter.flush();
-      this.flushPendingWorkedSummary();
-    }
-    this.pendingApprovals.clear();
-    this.pausedTools.clear();
-    this.clearCompactionBlock();
-    this.settleRunWork(!flushText);
-    this.stopActiveTimers();
+    this.teardownRunState({ flushText, settleDeferrable: !flushText });
   }
 
-  resetRun(): void {
-    this.textPresenter.flush();
-    this.flushPendingWorkedSummary();
-    this.pendingApprovals.clear();
-    this.pausedTools.clear();
-    if (!this.manualCompaction) {
-      this.clearCompactionBlock();
-    }
-    this.settleRunWork(false);
-    this.stopActiveTimers();
+  resetRun(source?: ConversationRunSource): void {
+    this.teardownRunState({ flushText: true, settleDeferrable: false });
     this.assistantTextBlocks.clear();
     this.hostedToolBlocks.clear();
     this.messageStarted = false;
     this.toolCallBlocks.clear();
+    if (source === "compaction") {
+      this.compactionBlock = new ActivityBlock("Compacting context…", { hint: "Esc to abort" });
+      this.options.transcript.addChild(this.compactionBlock);
+    }
   }
 
   handle(event: AgentEvent): void {
@@ -194,7 +166,6 @@ export class AgentEventRenderer {
         if (this.compactionBlock) {
           this.compactionBlock.setSettled(summary, "muted");
           this.compactionBlock = undefined;
-          this.manualCompaction = false;
         } else {
           this.options.transcript.addChild(new TextBlock(summary, { color: "textMuted" }));
         }
@@ -268,17 +239,11 @@ export class AgentEventRenderer {
 
   private handleAgentEnd(event: Extract<AgentEvent, { type: "agent_end" }>): void {
     const needsImmediateFlush = event.reason !== "stop" || event.errorMessage !== undefined;
-    if (needsImmediateFlush) {
-      this.textPresenter.flush();
-    }
-    this.pendingApprovals.clear();
-    this.pausedTools.clear();
-    this.clearCompactionBlock();
-    if (event.reason === "aborted") {
-      this.toolCallBlocks.markPendingCancelled();
-    }
-    this.settleRunWork(!needsImmediateFlush);
-    this.stopActiveTimers();
+    this.teardownRunState({
+      flushText: needsImmediateFlush,
+      settleDeferrable: !needsImmediateFlush,
+      markPendingCancelled: event.reason === "aborted",
+    });
 
     if (event.reason === "aborted") {
       this.options.transcript.addChild(new TextBlock("Aborted.", { color: "error" }));
@@ -482,8 +447,26 @@ export class AgentEventRenderer {
     }
   }
 
+  private teardownRunState(options: {
+    readonly flushText: boolean;
+    readonly settleDeferrable: boolean;
+    readonly markPendingCancelled?: boolean;
+  }): void {
+    if (options.flushText) {
+      this.textPresenter.flush();
+      this.flushPendingWorkedSummary();
+    }
+    this.pendingApprovals.clear();
+    this.pausedTools.clear();
+    this.clearCompactionBlock();
+    if (options.markPendingCancelled) {
+      this.toolCallBlocks.markPendingCancelled();
+    }
+    this.settleRunWork(options.settleDeferrable);
+    this.stopActiveTimers();
+  }
+
   private clearCompactionBlock(): void {
-    this.manualCompaction = false;
     if (!this.compactionBlock) {
       return;
     }

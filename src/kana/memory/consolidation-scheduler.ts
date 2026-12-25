@@ -83,18 +83,22 @@ export function createMemoryConsolidationScheduler(
   const defaultLogger = options.logger ?? createNoopLogger();
   const queue = options.queue ?? createMemoryConsolidationQueue();
   const shutdown = new AbortController();
-  const active = new Map<
-    KanaMemoryScope,
-    {
-      promise: Promise<void>;
-      request: (request: ScheduleMemoryConsolidationOptions) => void;
-      logger: Logger;
-    }
-  >();
+  type ActiveScopeJob = {
+    promise: Promise<void>;
+    currentRequest: ScheduleMemoryConsolidationOptions;
+    nextRequest?: ScheduleMemoryConsolidationOptions;
+  };
+  const active = new Map<KanaMemoryScope, ActiveScopeJob>();
   const activities = new Set<MemoryConsolidationActivity>();
   const listeners = new Set<(event: MemoryConsolidationEvent) => void>();
   const publish = (event: MemoryConsolidationEvent): void => {
     for (const listener of listeners) listener(event);
+  };
+  const loggerFor = (job: ActiveScopeJob): Logger => job.currentRequest.logger ?? defaultLogger;
+  const adoptNextRequest = (job: ActiveScopeJob): void => {
+    if (job.nextRequest === undefined) return;
+    job.currentRequest = job.nextRequest;
+    job.nextRequest = undefined;
   };
   let closePromise: Promise<void> | undefined;
   const runIncremental = (
@@ -117,6 +121,86 @@ export function createMemoryConsolidationScheduler(
           assertLockOwned,
         });
 
+  async function drainLockedBatches(
+    scope: KanaMemoryScope,
+    job: ActiveScopeJob,
+    activity: MemoryConsolidationActivity,
+    recovery: boolean,
+    lock: NonNullable<Awaited<ReturnType<typeof acquireKanaMemoryLock>>>,
+  ): Promise<boolean> {
+    while (!shutdown.signal.aborted) {
+      adoptNextRequest(job);
+      try {
+        lock.assertOwned();
+        const batch = readPendingKanaMemoryBatch(scope, options);
+        if (!batch) return false;
+        if (activity.status === "queued") {
+          loggerFor(job).info("memory_consolidation.scheduled", {
+            scope,
+            origin: recovery ? "startup" : "remember",
+          });
+          activities.add(activity);
+          activity.status = "organizing";
+          publish({ type: "activity_changed" });
+        }
+        if (shutdown.signal.aborted) return false;
+        const result = await runIncremental(scope, batch, loggerFor(job), lock.signal, () =>
+          lock.assertOwned(),
+        );
+        if (shutdown.signal.aborted) return false;
+        lock.assertOwned();
+        job.currentRequest.onCompleted?.(scope, result);
+        if (result.outcome === "updated" || result.outcome === "unchanged") continue;
+        publish({
+          type: "failed",
+          scope,
+          error:
+            result.outcome === "error"
+              ? result.error
+              : `Consolidation ended with ${result.outcome}.`,
+        });
+        if (!job.nextRequest) return false;
+      } catch (error) {
+        if (shutdown.signal.aborted) return false;
+        publish({ type: "failed", scope, error: formatError(error) });
+        // Only a new trigger that arrived while running can retry a failed batch here.
+        if (!job.nextRequest) throw error;
+        loggerFor(job).warn("memory_consolidation.retry_requested", { scope, error });
+        if (lock.compromised) return true;
+      }
+    }
+    return false;
+  }
+
+  async function runScopeJob(
+    scope: KanaMemoryScope,
+    job: ActiveScopeJob,
+    activity: MemoryConsolidationActivity,
+    recovery: boolean,
+  ): Promise<void> {
+    while (!shutdown.signal.aborted) {
+      adoptNextRequest(job);
+      if (recovery && activity.status === "queued" && !readPendingKanaMemoryBatch(scope, options)) {
+        return;
+      }
+      const { memoryPath } = getKanaMemoryPaths(scope, options);
+      const lock = await acquireKanaMemoryLock(memoryPath, {
+        scope,
+        signal: shutdown.signal,
+        logger: loggerFor(job),
+      });
+      if (!lock) return;
+
+      let retryAfterLockLoss = false;
+      try {
+        retryAfterLockLoss = await drainLockedBatches(scope, job, activity, recovery, lock);
+      } finally {
+        await lock.release();
+      }
+      if (!retryAfterLockLoss) return;
+    }
+  }
+
   function scheduleScope(
     scope: KanaMemoryScope,
     request: ScheduleMemoryConsolidationOptions,
@@ -124,105 +208,20 @@ export function createMemoryConsolidationScheduler(
   ): Promise<void> {
     const running = active.get(scope);
     if (running) {
-      if (!recovery) running.request(request);
+      if (!recovery) running.nextRequest = request;
       return running.promise;
     }
 
-    const logger = request.logger ?? defaultLogger;
     const activity: MemoryConsolidationActivity = { scope, status: "queued" };
-    let nextRequest: ScheduleMemoryConsolidationOptions | undefined;
-    const showQueued = () => {
-      activities.add(activity);
-      publish({ type: "activity_changed" });
+    const job: ActiveScopeJob = {
+      promise: Promise.resolve(),
+      currentRequest: request,
     };
     const promise = (async () => {
       try {
-        await queue.enqueue(
-          scope,
-          async () => {
-            while (!shutdown.signal.aborted) {
-              request = nextRequest ?? request;
-              nextRequest = undefined;
-              if (
-                recovery &&
-                activity.status === "queued" &&
-                !readPendingKanaMemoryBatch(scope, options)
-              ) {
-                return;
-              }
-              const { memoryPath } = getKanaMemoryPaths(scope, options);
-              const lock = await acquireKanaMemoryLock(memoryPath, {
-                scope,
-                signal: shutdown.signal,
-                logger: request.logger ?? defaultLogger,
-              });
-              if (!lock) return;
-
-              let retryAfterLockLoss = false;
-              try {
-                while (!shutdown.signal.aborted) {
-                  if (nextRequest) {
-                    request = nextRequest;
-                    nextRequest = undefined;
-                  }
-                  try {
-                    lock.assertOwned();
-                    const batch = readPendingKanaMemoryBatch(scope, options);
-                    if (!batch) return;
-                    if (activity.status === "queued") {
-                      (request.logger ?? defaultLogger).info("memory_consolidation.scheduled", {
-                        scope,
-                        origin: recovery ? "startup" : "remember",
-                      });
-                      if (recovery) showQueued();
-                      activity.status = "organizing";
-                      publish({ type: "activity_changed" });
-                    }
-                    if (shutdown.signal.aborted) return;
-                    const result = await runIncremental(
-                      scope,
-                      batch,
-                      request.logger ?? defaultLogger,
-                      lock.signal,
-                      () => lock.assertOwned(),
-                    );
-                    if (!shutdown.signal.aborted) lock.assertOwned();
-                    request.onCompleted?.(scope, result);
-                    if (result.outcome === "updated" || result.outcome === "unchanged") continue;
-                    if (shutdown.signal.aborted) return;
-                    publish({
-                      type: "failed",
-                      scope,
-                      error:
-                        result.outcome === "error"
-                          ? result.error
-                          : `Consolidation ended with ${result.outcome}.`,
-                    });
-                    if (!nextRequest) return;
-                  } catch (error) {
-                    if (shutdown.signal.aborted) return;
-                    publish({ type: "failed", scope, error: formatError(error) });
-                    // Only a new trigger that arrived while running can retry a failed batch here.
-                    if (!nextRequest) throw error;
-                    (request.logger ?? defaultLogger).warn("memory_consolidation.retry_requested", {
-                      scope,
-                      error,
-                    });
-                    if (lock.compromised) {
-                      retryAfterLockLoss = true;
-                      break;
-                    }
-                  }
-                }
-              } finally {
-                await lock.release();
-              }
-
-              if (!retryAfterLockLoss) return;
-            }
-          },
-          { signal: shutdown.signal },
-        );
+        await queue.enqueue(scope, () => runScopeJob(scope, job, activity, recovery), {
+          signal: shutdown.signal,
+        });
       } catch (error) {
         if (shutdown.signal.aborted) return;
         throw error;
@@ -231,14 +230,12 @@ export function createMemoryConsolidationScheduler(
         if (activities.delete(activity)) publish({ type: "activity_changed" });
       }
     })();
-    active.set(scope, {
-      promise,
-      logger,
-      request: (next) => {
-        nextRequest = next;
-      },
-    });
-    if (!recovery) showQueued();
+    job.promise = promise;
+    active.set(scope, job);
+    if (!recovery) {
+      activities.add(activity);
+      publish({ type: "activity_changed" });
+    }
     return promise;
   }
 
@@ -265,7 +262,8 @@ export function createMemoryConsolidationScheduler(
       if (closePromise) return closePromise;
       const jobs = [...active.values()];
       const pendingByLogger = new Map<Logger, number>();
-      for (const { logger } of jobs) {
+      for (const job of jobs) {
+        const logger = loggerFor(job);
         pendingByLogger.set(logger, (pendingByLogger.get(logger) ?? 0) + 1);
       }
       for (const [logger, pendingScheduleCount] of pendingByLogger) {

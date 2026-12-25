@@ -706,6 +706,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Queue two calls.",
       parameters,
+      execution: { supportsNestedTools: true },
       execute: (_args, { invokeTool }: CodemodeToolContext) =>
         Promise.all(
           ["a", "b"].map((label, index) =>
@@ -766,6 +767,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Use the orchestration context.",
       parameters,
+      execution: { supportsNestedTools: true },
       async execute(_args, context: CodemodeToolContext) {
         expect(typeof context.invokeTool).toBe("function");
         return (await context.invokeTool("ordinary", {})).result;
@@ -824,6 +826,7 @@ describe("ToolRuntime nested invocations", () => {
         name: "run_code",
         description: "Invoke a group of nested calls.",
         parameters,
+        execution: { supportsNestedTools: true },
         async execute(_args, { invokeTool }: CodemodeToolContext) {
           const calls = [
             ["parallel", "p1"],
@@ -886,7 +889,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Invoke two tools.",
       parameters,
-      execution: { deadlineMs: 100 },
+      execution: { deadlineMs: 100, supportsNestedTools: true },
       execute: async (_args, { invokeTool, signal }: CodemodeToolContext) => {
         parentSignal = signal;
         await Promise.all([
@@ -963,7 +966,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Spend part of the budget before approval.",
       parameters,
-      execution: { deadlineMs: 100 },
+      execution: { deadlineMs: 100, supportsNestedTools: true },
       async execute(_args, { invokeTool, signal }: CodemodeToolContext) {
         parentSignal = signal;
         await new Promise<void>((resolve) => {
@@ -1037,6 +1040,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Run a tool while another needs approval.",
       parameters,
+      execution: { supportsNestedTools: true },
       execute: async (_args, { invokeTool }: CodemodeToolContext) => {
         await Promise.all([invokeTool("running", {}), invokeTool("waiting", {})]);
         return "done";
@@ -1089,6 +1093,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Cancel a nested call.",
       parameters,
+      execution: { supportsNestedTools: true },
       async execute(_args, { invokeTool }: CodemodeToolContext) {
         const pending = invokeTool("child", {}, { signal: childController.signal });
         await waitFor(() => started);
@@ -1130,6 +1135,7 @@ describe("ToolRuntime nested invocations", () => {
       name: "run_code",
       description: "Invoke two tools.",
       parameters,
+      execution: { supportsNestedTools: true },
       execute: async (_args, { invokeTool }: CodemodeToolContext) => {
         await Promise.all([invokeTool("child", {}), invokeTool("later", {})]);
         return "finished";

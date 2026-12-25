@@ -1,4 +1,4 @@
-import type { AgentEvent } from "../events";
+import type { AgentStreamEvent } from "../stream";
 import type { AgentEventSink } from "./types";
 
 // Delivers tool events in order without blocking the tool that produced them.
@@ -9,7 +9,7 @@ export class SerialEventQueue {
 
   constructor(private readonly emitEvent: AgentEventSink) {}
 
-  push(event: AgentEvent): void {
+  push(event: AgentStreamEvent): void {
     this.tail = this.tail.then(async () => {
       try {
         await this.emitEvent(event);
@@ -19,7 +19,7 @@ export class SerialEventQueue {
     });
   }
 
-  async emit(event: AgentEvent): Promise<void> {
+  async emit(event: AgentStreamEvent): Promise<void> {
     this.push(event);
     await this.drain();
   }

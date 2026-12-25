@@ -50,6 +50,10 @@ export type OwnedTaskRegistryOptions<TSummary> = {
 // stays in `context()` until its owner observes it.
 export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSummary, TState> {
   private readonly tasks = new Map<string, TaskRecord<TOwner, TSummary, TState>>();
+  private readonly records = new WeakMap<
+    OwnedTask<TOwner, TSummary, TState>,
+    TaskRecord<TOwner, TSummary, TState>
+  >();
   private readonly listeners = new Set<Listener<TOwner, TSummary>>();
   private readonly closedOwners = new WeakSet<TOwner>();
   private closing?: Promise<void>;
@@ -98,6 +102,7 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
       completionPublished: false,
     };
     this.tasks.set(summary.id, task);
+    this.records.set(task, task);
     this.emit({ type: "started", owner, task: summary });
     return task;
   }
@@ -107,7 +112,7 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
     summary: TSummary,
     state: TState,
   ): OwnedTask<TOwner, TSummary, TState> {
-    const record = previous as TaskRecord<TOwner, TSummary, TState>;
+    const record = this.requireRecord(previous);
     const wasObserved = record.observed;
     record.observed = true;
     const next = this.add(record.owner, summary, state, record.logger);
@@ -136,31 +141,31 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
     );
   }
 
-  // Marks a task terminal. Waiters wake now; when not already observed, the
-  // `settled` event is published in a microtask so a direct waiter can suppress it.
+  // Marks a task terminal and wakes waiters synchronously. Direct waiters that
+  // opt into `observeOnSettle` claim observation before `settled` is published.
   settle(
     task: OwnedTask<TOwner, TSummary, TState>,
     summary: TSummary,
     options?: { readonly observed?: boolean },
   ): void {
-    const record = task as TaskRecord<TOwner, TSummary, TState>;
+    const record = this.requireRecord(task);
     record.summary = summary;
     if (options?.observed) {
       record.observed = true;
     }
     record.resolveSettled();
     this.notify(record);
-    if (options?.observed) {
+    if (record.observed) {
       this.emit({ type: "observed", owner: record.owner, task: record.summary });
       this.prune(record.owner);
       return;
     }
-    queueMicrotask(() => {
-      if (record.observed || record.completionPublished) return;
-      record.completionPublished = true;
-      this.emit({ type: "settled", owner: record.owner, task: record.summary });
-      this.prune(record.owner);
-    });
+    if (record.completionPublished) {
+      return;
+    }
+    record.completionPublished = true;
+    this.emit({ type: "settled", owner: record.owner, task: record.summary });
+    this.prune(record.owner);
   }
 
   publishStopping(task: OwnedTask<TOwner, TSummary, TState>): void {
@@ -169,7 +174,7 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
   }
 
   notify(task: OwnedTask<TOwner, TSummary, TState>): void {
-    for (const waiter of [...(task as TaskRecord<TOwner, TSummary, TState>).waiters]) waiter();
+    for (const waiter of [...this.requireRecord(task).waiters]) waiter();
   }
 
   // Resolves true once `ready()` holds, or false after `waitMs`.
@@ -178,11 +183,18 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
     ready: () => boolean,
     waitMs: number,
     signal?: AbortSignal,
+    options?: { readonly observeOnSettle?: boolean },
   ): Promise<boolean> {
     const waitAborted = `${this.options.displayName} wait aborted.`;
     signal?.throwIfAborted();
-    if (ready()) return Promise.resolve(true);
-    const { waiters } = task as TaskRecord<TOwner, TSummary, TState>;
+    const record = this.requireRecord(task);
+    if (ready()) {
+      if (options?.observeOnSettle && !this.options.isActive(record.summary)) {
+        this.observe(record.owner, record.summary.id);
+      }
+      return Promise.resolve(true);
+    }
+    const { waiters } = record;
     return new Promise<boolean>((resolve, reject) => {
       const cleanup = (): void => {
         clearTimeout(timer);
@@ -191,6 +203,9 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
       };
       const onChange = (): void => {
         if (!ready()) return;
+        if (options?.observeOnSettle && !this.options.isActive(record.summary)) {
+          record.observed = true;
+        }
         cleanup();
         resolve(true);
       };
@@ -263,6 +278,16 @@ export class OwnedTaskRegistry<TOwner extends TaskOwner, TSummary extends TaskSu
       this.listeners.clear();
     });
     return this.closing;
+  }
+
+  private requireRecord(
+    task: OwnedTask<TOwner, TSummary, TState>,
+  ): TaskRecord<TOwner, TSummary, TState> {
+    const record = this.records.get(task);
+    if (!record) {
+      throw new Error(`${this.options.displayName} task is not owned by this registry.`);
+    }
+    return record;
   }
 
   private owned(owner: TOwner): TaskRecord<TOwner, TSummary, TState>[] {

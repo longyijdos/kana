@@ -62,6 +62,7 @@ export function createCodemodeTool(options: {
     execution: {
       concurrency: "exclusive",
       deadlineMs: options.deadlineMs ?? DEFAULT_RUN_CODE_DEADLINE_MS,
+      supportsNestedTools: true,
     },
     async execute({ code }: Static<typeof codemodeParameters>, context: CodemodeToolContext) {
       const invokeTool = context.invokeTool;

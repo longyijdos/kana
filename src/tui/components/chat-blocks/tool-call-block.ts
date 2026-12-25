@@ -7,6 +7,7 @@ import {
   buildFullToolDetail,
   formatToolFailure,
   formatToolInspector,
+  formatToolRowStat,
   formatToolTargetLine,
   formatToolTranscriptTitle,
   highlightOverwriteMarker,
@@ -14,9 +15,12 @@ import {
   sanitizeToolTargetText,
   type ToolState,
 } from "../../tools";
-import { type Clock, ElapsedTimer } from "../../utils/elapsed-timer";
+import { type Clock, ElapsedTimer, formatWorkDuration } from "../../utils/elapsed-timer";
+import { META_SEPARATOR } from "../chrome";
 import type { ContentView } from "../content-viewer";
 import type { ToolHistoryEntry } from "../tool-history-picker";
+
+const MAX_FAILURE_PREVIEW_LINES = 3;
 
 export class ToolCallBlock implements Component {
   private cancelled = false;
@@ -161,7 +165,7 @@ export class ToolCallBlock implements Component {
           : state === "done"
             ? tuiTheme.success
             : tuiTheme.warning;
-    const rendered = this.renderTitle(width, titleColor, elapsedSeconds).map((line) =>
+    const rendered = this.renderCompactEntry(width, state, titleColor, elapsedSeconds).map((line) =>
       truncateToWidth(line, width),
     );
 
@@ -193,10 +197,6 @@ export class ToolCallBlock implements Component {
     return this.revealed;
   }
 
-  get elapsedDurationMs(): number | undefined {
-    return this.hasResult ? this.durationMs : undefined;
-  }
-
   get liveElapsedSeconds(): number | undefined {
     return this.currentState() === "running" && !this.options.summaryOnly
       ? this.phaseTimer.elapsedSeconds()
@@ -205,13 +205,6 @@ export class ToolCallBlock implements Component {
 
   get resultSnapshot(): unknown {
     return this.presentationResult();
-  }
-
-  renderFailureLines(width: number, maxLines: number): string[] {
-    if (this.options.summaryOnly || maxLines <= 0) {
-      return [];
-    }
-    return formatToolFailure(this.toolCall, this.presentationResult(), width, maxLines);
   }
 
   // Every ToolCallBlock is inspectable: short output, missing results,
@@ -262,49 +255,99 @@ export class ToolCallBlock implements Component {
       : { items: this.todoState };
   }
 
-  private renderTitle(
+  private renderCompactEntry(
     width: number,
+    state: ToolState,
     titleColor: Parameters<typeof color>[1],
     elapsedSeconds: number | undefined,
   ): string[] {
-    const title = formatToolTranscriptTitle(
-      this.toolCall,
-      this.currentState(),
-      this.presentationResult(),
-      elapsedSeconds,
-    );
-    if (this.hasResult && this.durationMs !== undefined) {
-      title.activity += ` · ${Math.round(this.durationMs)} ms`;
-    }
-    const lines = [
-      truncateToWidth(
-        colorTitleWithShortcutHint(`◆ ${title.activity}`, title.hint, titleColor),
-        width,
-      ),
-    ];
-    const prefix = "  └ ";
+    const result = this.presentationResult();
+    const title = formatToolTranscriptTitle(this.toolCall, state, result);
+    const prefix = highlightOverwriteMarker(bold(color(`◆ ${title.activity}`, titleColor)));
+    const suffix = this.formatRowSuffix(state, result, elapsedSeconds);
+    const lines = [composeCompactToolRow(prefix, title.target, suffix, width)];
 
-    if (title.target) {
-      // The target stays a single transcript row: flattened and horizontally
-      // truncated instead of wrapping into arbitrarily many rows.
-      lines.push(
-        `${color(prefix, tuiTheme.border)}${color(
-          formatToolTargetLine(title.target, width - visibleWidth(prefix)),
-          tuiTheme.textSecondary,
-        )}`,
+    if (state === "failed" && !this.options.summaryOnly) {
+      const gutter = "  └ ";
+      const indent = "    ";
+      const contentWidth = Math.max(1, width - visibleWidth(gutter));
+      const failureLines = formatToolFailure(
+        this.toolCall,
+        result,
+        contentWidth,
+        MAX_FAILURE_PREVIEW_LINES,
       );
+      for (const [index, line] of failureLines.entries()) {
+        lines.push(`${index === 0 ? color(gutter, tuiTheme.border) : indent}${line}`);
+      }
     }
 
     return lines;
   }
+
+  private formatRowSuffix(
+    state: ToolState,
+    result: unknown,
+    elapsedSeconds: number | undefined,
+  ): string {
+    const parts: string[] = [];
+    const stat = formatToolRowStat(this.toolCall, state, result);
+    if (stat) {
+      parts.push(` ${stat}`);
+    }
+
+    if (state === "running") {
+      if (elapsedSeconds !== undefined && elapsedSeconds >= 1) {
+        parts.push(
+          color(`${META_SEPARATOR}${formatWorkDuration(elapsedSeconds)}`, tuiTheme.textMuted),
+        );
+        parts.push(color(" (Ctrl+O)", tuiTheme.command));
+      }
+      return parts.join("");
+    }
+
+    if (this.hasResult && this.durationMs !== undefined) {
+      parts.push(
+        color(`${META_SEPARATOR}${formatToolDuration(this.durationMs)}`, tuiTheme.textMuted),
+      );
+    }
+
+    return parts.join("");
+  }
 }
 
-function colorTitleWithShortcutHint(
-  activity: string,
-  hint: string | undefined,
-  titleColor: Parameters<typeof color>[1],
+function composeCompactToolRow(
+  prefix: string,
+  target: string | undefined,
+  suffix: string,
+  width: number,
 ): string {
-  return highlightOverwriteMarker(
-    `${bold(color(activity, titleColor))}${hint ? color(` (${hint})`, tuiTheme.command) : ""}`,
+  if (!target) {
+    return truncateToWidth(`${prefix}${suffix}`, width);
+  }
+
+  const prefixWidth = visibleWidth(prefix);
+  const suffixWidth = visibleWidth(suffix);
+  const availableForTarget = width - prefixWidth - suffixWidth - 1;
+  if (availableForTarget >= 8) {
+    const renderedTarget = color(
+      formatToolTargetLine(target, availableForTarget),
+      tuiTheme.textSecondary,
+    );
+    return truncateToWidth(`${prefix} ${renderedTarget}${suffix}`, width);
+  }
+
+  const fallbackBudget = Math.max(1, width - prefixWidth - 1);
+  const renderedTarget = color(
+    formatToolTargetLine(target, fallbackBudget),
+    tuiTheme.textSecondary,
   );
+  return truncateToWidth(`${prefix} ${renderedTarget}${suffix}`, width);
+}
+
+function formatToolDuration(durationMs: number): string {
+  if (durationMs < 1_000) {
+    return `${Math.round(durationMs)} ms`;
+  }
+  return `${(durationMs / 1_000).toFixed(1)} s`;
 }

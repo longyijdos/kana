@@ -48,22 +48,22 @@ export class OpenAIResponsesModel extends BaseModel {
           config.maxOutputTokens,
           context.maxOutputTokens,
         );
+        setPhase("request_build");
+        const body = JSON.stringify(buildOpenAIResponsesRequest(context, config));
+        const requestInit = createCustomProviderRequestInit(
+          config,
+          body,
+          undefined,
+          config.sessionId === undefined
+            ? undefined
+            : { session_id: config.sessionId, "x-session-id": config.sessionId },
+        );
         const requestSignal = createProviderRequestSignal({
           timeoutMs: config.timeoutMs,
           signal: context.signal,
           timeoutMessage: `${LABEL} ${config.provider}/${config.model} timed out after ${config.timeoutMs}ms of inactivity.`,
         });
         try {
-          setPhase("request_build");
-          const body = JSON.stringify(buildOpenAIResponsesRequest(context, config));
-          const requestInit = createCustomProviderRequestInit(
-            config,
-            body,
-            requestSignal.signal,
-            config.sessionId === undefined
-              ? undefined
-              : { session_id: config.sessionId, "x-session-id": config.sessionId },
-          );
           return await streamResponsesWithRetries({
             stream,
             message,

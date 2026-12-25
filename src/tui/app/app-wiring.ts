@@ -75,17 +75,7 @@ export type SlashCommandWiringParams = {
   readonly switchTheme: (themeName: string) => void;
 };
 
-export type SlashCommandWiring = {
-  readonly slashCommands: SlashCommandController;
-  readonly mcpServerManager?: McpServerManagerController;
-  readonly scheduledMessageManager: ScheduledMessageManagerController;
-  readonly backgroundJobManager: BackgroundJobManagerController;
-  readonly subagentManager: SubagentManagerController;
-  readonly toolHistory: ToolHistoryController;
-  readonly slashCommandOptions: SlashCommandOptionsController;
-};
-
-export function createSlashCommandWiring(params: SlashCommandWiringParams): SlashCommandWiring {
+export function createSlashCommandWiring(params: SlashCommandWiringParams): SlashCommandController {
   const {
     ui,
     options,
@@ -252,8 +242,6 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
   const contextCompact = new ContextCompactController({
     tui,
     canCompact: () => !params.isStopping() && !mcpLifecycle.loading,
-    onStart: () => agentEvents.beginManualCompaction(),
-    onFinally: () => agentEvents.finishManualCompaction(),
     compact: () => conversation.compact(),
   });
 
@@ -272,11 +260,10 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
       void params.submitPrompt(raw);
     },
     showError,
-    showHelp: () => informationViewer.openHelp(),
+    showHelp: () => overlays.open(contentViewer, () => informationViewer.openHelp()),
     openBtw: (question) => {
       editor.clear();
-      contentViewer.close();
-      btw.handle(question);
+      overlays.open(btw, () => btw.handle(question));
     },
     clear: () => {
       contentViewer.close();
@@ -360,27 +347,24 @@ export function createSlashCommandWiring(params: SlashCommandWiringParams): Slas
     attachImageFile: (path) => {
       void imageAttachments.attachFile(path);
     },
-    openApproval: () => slashCommandOptions.openApproval(),
-    openModel: () => slashCommandOptions.openModel(),
-    openTheme: () => slashCommandOptions.openTheme(),
+    openApproval: () =>
+      overlays.open(slashCommandOptions, () => slashCommandOptions.openApproval()),
+    openModel: () =>
+      overlays.open(slashCommandOptions, () => slashCommandOptions.openModel()) ?? false,
+    openTheme: () =>
+      overlays.open(slashCommandOptions, () => slashCommandOptions.openTheme()) ?? false,
     openMemory: () => {
       editor.clear();
-      if (!unavailableInCleanMode("Memory is")) slashCommandOptions.openMemory();
+      if (!unavailableInCleanMode("Memory is")) {
+        overlays.open(slashCommandOptions, () => slashCommandOptions.openMemory());
+      }
     },
     compactContext: () => {
       editor.clear();
       void contextCompact.compact();
     },
-    openUsage: () => slashCommandOptions.openUsage(),
+    openUsage: () => overlays.open(slashCommandOptions, () => slashCommandOptions.openUsage()),
   });
 
-  return {
-    slashCommands,
-    mcpServerManager,
-    scheduledMessageManager,
-    backgroundJobManager,
-    subagentManager,
-    toolHistory,
-    slashCommandOptions,
-  };
+  return slashCommands;
 }

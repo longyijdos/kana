@@ -32,7 +32,6 @@ describe("session lifecycle controller", () => {
       tui,
       isRunning: () => false,
       closeOtherOverlays: () => events.push("overlays:close"),
-      closeContentViewer: () => events.push("viewer:close"),
       resetAgentEvents: () => events.push("events:reset"),
       clearMcpOAuthBlocks: () => events.push("oauth:clear"),
       updateContextUsage: () => events.push("context:update"),
@@ -51,7 +50,7 @@ describe("session lifecycle controller", () => {
     expect(stripAnsi(transcript.render(80).join("\n"))).toContain("Forked session fork-session.");
     expect(events).toEqual([
       "fork:Continue on the fork.",
-      "viewer:close",
+      "overlays:close",
       "render",
       "submit:Continue on the fork.",
     ]);

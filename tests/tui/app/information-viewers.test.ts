@@ -43,28 +43,28 @@ describe("information viewers", () => {
       sendInput("\x1b[B");
     }
     sendInput("\r");
-    expect(internal.scheduledMessageManager.active).toBe(true);
+    expect(internal.tui.getFocus()).not.toBe(internal.editor);
     expect(internal.layout.render(80, 24).map(stripAnsi)).toContain("Custom delay (1m–24h)");
 
     sendInput("\x1b");
-    expect(internal.scheduledMessageManager.active).toBe(true);
+    expect(internal.tui.getFocus()).not.toBe(internal.editor);
     expect(internal.layout.render(80, 24).map(stripAnsi)).toContain("Schedule after");
     expect(state.abortCalls).toBe(0);
 
     sendInput("\x1b");
-    expect(internal.scheduledMessageManager.active).toBe(true);
+    expect(internal.tui.getFocus()).not.toBe(internal.editor);
     expect(internal.layout.render(80, 24).map(stripAnsi)).toContain("Schedule frequency");
     expect(state.abortCalls).toBe(0);
 
     sendInput("\x1b");
-    expect(internal.scheduledMessageManager.active).toBe(true);
+    expect(internal.tui.getFocus()).not.toBe(internal.editor);
     expect(internal.layout.render(80, 24).map(stripAnsi)).toContain(
       "Scheduled messages · process only",
     );
     expect(state.abortCalls).toBe(0);
 
     sendInput("\x1b");
-    expect(internal.scheduledMessageManager.active).toBe(false);
+    expect(internal.tui.getFocus()).toBe(internal.editor);
     expect(state.abortCalls).toBe(0);
   });
 
@@ -133,9 +133,7 @@ describe("information viewers", () => {
 });
 
 type AppInternals = {
-  editor: {
-    render: (width: number) => string[];
-  };
+  editor: Component;
   status: {
     running: boolean;
     startRun: () => void;
@@ -148,7 +146,6 @@ type AppInternals = {
   handleConversationEvent: (event: unknown) => void;
   transcript: { children: unknown[]; addChild: (child: unknown) => void };
   contentViewer: { active: boolean };
-  scheduledMessageManager: { active: boolean };
   tui: { getFocus: () => Component | undefined };
   layout: { render: (width: number, availableHeight?: number) => string[] };
 };

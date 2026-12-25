@@ -11,7 +11,7 @@ import {
   type McpServerManagerDecision,
   type McpServerManagerItem,
 } from "../../components";
-import { singleLine } from "../../render";
+import { setsEqual, singleLine } from "../../render";
 import type { Component, Tui } from "../../runtime";
 import type { BottomAreaController } from "../bottom-area-controller";
 
@@ -36,7 +36,7 @@ export type McpServerManagerControllerOptions = {
 export class McpServerManagerController {
   private activeManager?: McpServerManager;
   private activeAuthMenu?: McpAuthActionMenu;
-  private activeConfirmation?: Component;
+  private activeBottom?: Component;
   private servers: McpServerManagerItem[] = [];
   private persistedEnabledServerIds = new Set<string>();
   private authOperation?: { controller: AbortController; block?: ActivityBlock; serverId: string };
@@ -45,11 +45,7 @@ export class McpServerManagerController {
   constructor(private readonly options: McpServerManagerControllerOptions) {}
 
   get active(): boolean {
-    return (
-      this.activeManager !== undefined ||
-      this.activeAuthMenu !== undefined ||
-      this.activeConfirmation !== undefined
-    );
+    return this.activeBottom !== undefined;
   }
 
   open(): void {
@@ -82,7 +78,7 @@ export class McpServerManagerController {
     this.reloadRequired = false;
     const manager = new McpServerManager(this.servers, (decision) => this.finish(decision));
     this.activeManager = manager;
-    this.options.bottomArea.show(manager);
+    this.showBottom(manager);
   }
 
   close(): void {
@@ -101,12 +97,13 @@ export class McpServerManagerController {
       return;
     }
 
-    if (!decision.changed && !this.reloadRequired) {
+    const changed = !setsEqual(this.persistedEnabledServerIds, new Set(decision.enabledServerIds));
+    if (!changed && !this.reloadRequired) {
       this.closeInternal(false);
       return;
     }
 
-    if (decision.changed) {
+    if (changed) {
       try {
         this.options.saveEnabledServerIds(decision.enabledServerIds);
         this.persistedEnabledServerIds = new Set(decision.enabledServerIds);
@@ -129,7 +126,7 @@ export class McpServerManagerController {
       this.finishAuthAction(serverId, decision),
     );
     this.activeAuthMenu = menu;
-    this.options.bottomArea.show(menu);
+    this.showBottom(menu);
   }
 
   private finishAuthAction(serverId: string, decision: McpAuthActionMenuDecision): void {
@@ -160,21 +157,18 @@ export class McpServerManagerController {
       confirmLabel: "Yes, sign out",
       escapeLabel: "back",
       onConfirm: () => {
-        this.activeConfirmation = undefined;
         if (this.activeAuthMenu === menu) {
-          this.options.bottomArea.show(menu);
+          this.showBottom(menu);
           void this.runAuthAction(serverId, "sign_out");
         }
       },
       onCancel: () => {
-        this.activeConfirmation = undefined;
         if (this.activeAuthMenu === menu) {
-          this.options.bottomArea.show(menu);
+          this.showBottom(menu);
         }
       },
     });
-    this.activeConfirmation = confirmation;
-    this.options.bottomArea.show(confirmation);
+    this.showBottom(confirmation);
   }
 
   private async runAuthAction(serverId: string, action: McpAuthAction): Promise<void> {
@@ -215,7 +209,6 @@ export class McpServerManagerController {
           const nextEnabled = [...this.persistedEnabledServerIds].filter((id) => id !== serverId);
           this.options.saveEnabledServerIds(nextEnabled);
           this.persistedEnabledServerIds = new Set(nextEnabled);
-          this.activeManager?.markServerPersistedDisabled(serverId);
         }
         this.reloadRequired ||= wasEnabled || wasPersistedEnabled;
         this.options.showNotice?.(
@@ -291,40 +284,34 @@ export class McpServerManagerController {
     this.options.tui.requestRender();
   }
 
+  private showBottom(component: Component): void {
+    this.activeBottom = component;
+    this.options.bottomArea.show(component);
+  }
+
   private returnToManager(): void {
     const manager = this.activeManager;
     if (!manager) {
       return;
     }
     this.activeAuthMenu = undefined;
-    this.activeConfirmation = undefined;
-    this.options.bottomArea.show(manager);
+    this.showBottom(manager);
   }
 
   private closeInternal(changed: boolean): void {
-    const manager = this.activeManager;
-    const authMenu = this.activeAuthMenu;
-    const confirmation = this.activeConfirmation;
-    if (!manager && !authMenu && !confirmation) {
+    const visible = this.activeBottom;
+    if (!visible) {
       return;
     }
 
-    const visible =
-      confirmation && this.options.bottomArea.isShowing(confirmation)
-        ? confirmation
-        : authMenu && this.options.bottomArea.isShowing(authMenu)
-          ? authMenu
-          : manager;
     this.activeManager = undefined;
     this.activeAuthMenu = undefined;
-    this.activeConfirmation = undefined;
+    this.activeBottom = undefined;
     this.authOperation = undefined;
     this.servers = [];
     this.persistedEnabledServerIds.clear();
 
-    if (visible) {
-      this.options.bottomArea.restore(visible);
-    }
+    this.options.bottomArea.restore(visible);
     this.options.onClose(changed);
   }
 }

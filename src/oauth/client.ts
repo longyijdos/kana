@@ -1,9 +1,13 @@
-import { isRecord } from "@/utils";
+import { Type } from "typebox";
+import { isRecord, parseWithSchema } from "@/utils";
 import { OAuthError, OAuthProtocolError, OAuthTokenEndpointError } from "./errors";
 import {
   assertOAuthMaxResponseBytes,
   DEFAULT_OAUTH_MAX_RESPONSE_BYTES,
   describeOAuthErrorIdentity,
+  isLoopbackHostname,
+  isSafeOAuthErrorCode,
+  parseOAuthAbsoluteUrl,
   readOAuthJsonResponse,
 } from "./http";
 import { createOAuthPkcePair, createOAuthState } from "./pkce";
@@ -313,62 +317,44 @@ function applyClientAuthentication(
   }
 }
 
+const TokenResponseSchema = Type.Object({
+  access_token: Type.String({ minLength: 1 }),
+  token_type: Type.Optional(Type.String({ minLength: 1 })),
+  refresh_token: Type.Optional(Type.String({ minLength: 1 })),
+  id_token: Type.Optional(Type.String({ minLength: 1 })),
+  expires_in: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+  scope: Type.Optional(Type.String({ minLength: 1 })),
+});
+
 function parseTokenSet(
   value: unknown,
   now: number,
   acceptMissingBearerTokenType: boolean,
 ): OAuthTokenSet {
-  if (!isRecord(value)) {
-    throw new OAuthProtocolError("OAuth token response must be a JSON object.");
-  }
-  if (typeof value.access_token !== "string" || value.access_token.length === 0) {
-    throw new OAuthProtocolError("OAuth token response is missing access_token.");
+  let parsed: ReturnType<typeof parseWithSchema<typeof TokenResponseSchema>>;
+  try {
+    parsed = parseWithSchema(TokenResponseSchema, value, "OAuth token response");
+  } catch (error) {
+    throw new OAuthProtocolError(
+      error instanceof Error ? error.message : "OAuth token response is invalid.",
+      { cause: error },
+    );
   }
   if (
-    (value.token_type === undefined && !acceptMissingBearerTokenType) ||
-    (value.token_type !== undefined &&
-      (typeof value.token_type !== "string" || value.token_type.toLowerCase() !== "bearer"))
+    (parsed.token_type === undefined && !acceptMissingBearerTokenType) ||
+    (parsed.token_type !== undefined && parsed.token_type.toLowerCase() !== "bearer")
   ) {
     throw new OAuthProtocolError("OAuth token response must use the Bearer token type.");
   }
 
-  const refreshToken = readOptionalNonEmptyString(value, "refresh_token");
-  const idToken = readOptionalNonEmptyString(value, "id_token");
-  const expiresIn = readExpiresIn(value.expires_in);
-  const scope = readOptionalNonEmptyString(value, "scope");
-
   return {
-    accessToken: value.access_token,
+    accessToken: parsed.access_token,
     tokenType: "Bearer",
-    ...(idToken === undefined ? {} : { idToken }),
-    ...(refreshToken === undefined ? {} : { refreshToken }),
-    ...(expiresIn === undefined ? {} : { expiresAt: now + expiresIn * 1_000 }),
-    ...(scope === undefined ? {} : { scopes: scope.split(/\s+/) }),
+    ...(parsed.id_token === undefined ? {} : { idToken: parsed.id_token }),
+    ...(parsed.refresh_token === undefined ? {} : { refreshToken: parsed.refresh_token }),
+    ...(parsed.expires_in === undefined ? {} : { expiresAt: now + parsed.expires_in * 1_000 }),
+    ...(parsed.scope === undefined ? {} : { scopes: parsed.scope.split(/\s+/) }),
   };
-}
-
-function readExpiresIn(value: unknown): number | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new OAuthProtocolError("OAuth token response expires_in must be a positive number.");
-  }
-  return value;
-}
-
-function readOptionalNonEmptyString(
-  value: Record<string, unknown>,
-  key: string,
-): string | undefined {
-  const candidate = value[key];
-  if (candidate === undefined) {
-    return undefined;
-  }
-  if (typeof candidate !== "string" || candidate.length === 0) {
-    throw new OAuthProtocolError(`OAuth token response ${key} must be a non-empty string.`);
-  }
-  return candidate;
 }
 
 function readSafeOAuthError(value: unknown): string | undefined {
@@ -381,9 +367,7 @@ function readSafeOAuthError(value: unknown): string | undefined {
       : isRecord(value.error) && typeof value.error.code === "string"
         ? value.error.code
         : undefined;
-  return candidate !== undefined && /^[a-zA-Z0-9_.-]{1,64}$/.test(candidate)
-    ? candidate
-    : undefined;
+  return candidate !== undefined && isSafeOAuthErrorCode(candidate) ? candidate : undefined;
 }
 
 function validateClient(client: OAuthClientCredentials): void {
@@ -402,36 +386,21 @@ function validateCodeVerifier(value: string): void {
 }
 
 function validateRedirectUri(value: string): void {
-  const url = parseAbsoluteUrl(value, "OAuth redirect URI");
-  const loopback =
-    url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+  const url = parseOAuthAbsoluteUrl(value, "OAuth redirect URI");
+  if (
+    url.protocol !== "https:" &&
+    !(url.protocol === "http:" && isLoopbackHostname(url.hostname))
+  ) {
     throw new OAuthProtocolError("OAuth redirect URI must use HTTPS or an HTTP loopback host.");
   }
 }
 
 function validateResource(value: string): string {
-  const url = parseAbsoluteUrl(value, "OAuth resource");
+  const url = parseOAuthAbsoluteUrl(value, "OAuth resource");
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new OAuthProtocolError("OAuth resource must use HTTP or HTTPS.");
   }
   return value;
-}
-
-function parseAbsoluteUrl(value: string, description: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch (error) {
-    throw new OAuthProtocolError(`${description} must be an absolute URL.`, { cause: error });
-  }
-  if (url.username || url.password) {
-    throw new OAuthProtocolError(`${description} cannot contain credentials.`);
-  }
-  if (url.hash) {
-    throw new OAuthProtocolError(`${description} cannot contain a fragment.`);
-  }
-  return url;
 }
 
 function validateScopes(scopes: readonly string[] | undefined): void {

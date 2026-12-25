@@ -431,4 +431,17 @@ describe("server HTTP API", () => {
       await f.close();
     }
   });
+
+  test("returns 400 invalid_request for malformed percent-encoded route parameters", async () => {
+    const f = createFixture();
+    try {
+      const response = await f.request("/v1/sessions/%E0%A4/resume", "POST");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "invalid_request" },
+      });
+    } finally {
+      await f.close();
+    }
+  });
 });

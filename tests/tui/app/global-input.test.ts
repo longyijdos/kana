@@ -97,8 +97,9 @@ describe("global Ctrl+O", () => {
     const harness = createHarness({ tools: ["bun test"] });
 
     harness.command("tools");
-    expect(harness.internal.toolHistory.active).toBe(true);
     const picker = harness.internal.tui.getFocus();
+    expect(picker).not.toBe(harness.internal.editor);
+    expect(harness.render()).toContain("Tool history");
 
     harness.ctrlO();
 
@@ -111,8 +112,9 @@ describe("global Ctrl+O", () => {
     const harness = createHarness({ tools: ["bun test"] });
 
     harness.command("jobs");
-    expect(harness.internal.backgroundJobManager.active).toBe(true);
     const manager = harness.internal.tui.getFocus();
+    expect(manager).not.toBe(harness.internal.editor);
+    expect(harness.render()).toContain("Background Jobs");
 
     harness.ctrlO();
 
@@ -125,8 +127,9 @@ describe("global Ctrl+O", () => {
     const harness = createHarness({ tools: ["bun test"] });
 
     harness.command("agents");
-    expect(harness.internal.subagentManager.active).toBe(true);
     const manager = harness.internal.tui.getFocus();
+    expect(manager).not.toBe(harness.internal.editor);
+    expect(harness.render()).toContain("Agents · current session");
 
     harness.ctrlO();
 
@@ -141,10 +144,13 @@ describe("global Ctrl+O", () => {
     harness.command("tools");
     harness.press("\r");
 
-    expect(harness.internal.toolHistory.active).toBe(true);
     expect(harness.internal.contentViewer.active).toBe(true);
     expect(harness.render()).not.toContain("Tool history");
     expect(harness.render()).toContain("bun test");
+
+    harness.press("\x1b");
+    expect(harness.internal.contentViewer.active).toBe(false);
+    expect(harness.render()).toContain("Tool history");
   });
 });
 
@@ -188,9 +194,6 @@ type AppInternals = {
   editor: Component;
   transcript: { children: unknown[]; addChild: (child: unknown) => void };
   contentViewer: { active: boolean };
-  toolHistory: { active: boolean };
-  backgroundJobManager: { active: boolean };
-  subagentManager: { active: boolean };
   handleGlobalInput: (data: string) => void;
   handleCommand: (command: { name: CommandName; arguments: string; raw: string }) => void;
   tui: { getFocus: () => Component | undefined };

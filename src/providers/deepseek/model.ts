@@ -53,7 +53,6 @@ export class DeepSeekModel extends BaseModel {
             authorization: `Bearer ${config.apiKey}`,
           },
           body,
-          signal: requestSignal.signal,
         };
         try {
           return await streamResponsesWithRetries({
