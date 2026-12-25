@@ -89,9 +89,9 @@ describe("tui elapsed timer", () => {
 
     block.markExecutionStarted();
     now = 7_000;
-    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("◆ Running (2s) (Esc to abort)");
+    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("◆ Running pwd · 2s (Ctrl+O)");
 
     block.updateResult({ exitCode: 0, stdout: "/tmp" }, false);
-    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("◆ Ran");
+    expect(stripAnsi(block.render(80)[0] ?? "")).toBe("◆ Ran pwd");
   });
 });

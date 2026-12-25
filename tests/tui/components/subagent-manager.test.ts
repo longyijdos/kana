@@ -218,11 +218,9 @@ describe("subagent manager", () => {
       "",
       "Checking the parser.",
       "",
-      "◆ Read",
-      "  └ src/parser.ts",
+      "◆ Read src/parser.ts (10 lines)",
       "",
-      "◆ Failed to run",
-      "  └ bun test",
+      "◆ Failed to run bun test",
       "",
       "◆ Calling MCP docs/lookup",
     ]);
@@ -231,7 +229,11 @@ describe("subagent manager", () => {
     manager.replace([profile()], [inspection]);
     manager.replacePreview(inspection);
     const preview = manager.render(100).map(stripAnsi);
-    expect(preview.slice(-4, -1)).toEqual(["…", "  └ bun test", "◆ Calling MCP docs/lookup"]);
+    expect(preview.slice(-4, -1)).toEqual([
+      "…",
+      "◆ Failed to run bun test",
+      "◆ Calling MCP docs/lookup",
+    ]);
   });
 
   for (const messages of [[], [reply("Partial parser review")]]) {
@@ -279,8 +281,7 @@ describe("subagent manager", () => {
       "",
       "◆ Searching the web",
       "",
-      "◆ Cancelled reading",
-      "  └ src/parser.ts",
+      "◆ Cancelled reading src/parser.ts",
     ]);
   });
 });

@@ -8,7 +8,6 @@ export type ToolExplorationKind = "read" | "search" | "list" | "mcp";
 
 export type ToolTranscriptTitle = {
   activity: string;
-  hint?: string;
   target?: string;
 };
 
@@ -67,7 +66,6 @@ export type ToolPresentation = {
     toolCall: ToolCallContent,
     state: ToolState,
     result: unknown,
-    elapsedSeconds: number | undefined,
   ) => ToolTranscriptTitle | undefined;
   readonly rowStat?: (
     toolCall: ToolCallContent,

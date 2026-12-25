@@ -15,7 +15,7 @@ describe("tool call rendering", () => {
     );
     block.markExecutionStarted();
     now = 2_000;
-    expect(stripAnsi(block.render(80)[0]!)).toBe("◆ Running code (2s) (Esc to abort)");
+    expect(stripAnsi(block.render(80)[0]!)).toBe("◆ Running code · 2s (Ctrl+O)");
     block.updateResult(
       {
         ok: true,
@@ -31,7 +31,7 @@ describe("tool call rendering", () => {
       },
       false,
     );
-    expect(stripAnsi(block.render(80)[0]!)).toBe("◆ Ran code · 1 call");
+    expect(stripAnsi(block.render(80)[0]!)).toBe("◆ Ran code · 1 call (read)");
     const full = block.getToolDetailView().render(80).map(stripAnsi).join("\n");
     expect(full).toContain('const result = await tools.read({ path: "data.json" });');
     expect(full).toContain("line 10");
@@ -70,9 +70,8 @@ describe("tool call rendering", () => {
     });
     read.markExecutionStarted();
     const runningTitle = read.render(80)[0] ?? "";
-    expect(stripAnsi(runningTitle)).toBe("◆ Reading (0s) (Esc to abort)");
+    expect(stripAnsi(runningTitle)).toBe("◆ Reading AGENTS.md");
     expect(runningTitle).toContain("\x1b[1m");
-    expect(runningTitle).toContain(color(" (Esc to abort)", tuiTheme.command));
     read.updateResult(
       {
         path: "AGENTS.md",
@@ -175,11 +174,11 @@ describe("tool call rendering", () => {
     });
     write.markExecutionStarted();
     const writeRunning = write.render(80);
-    expect(writeRunning.map(stripAnsi)[0]).toBe("◆ Creating (0s) [OVERWRITE] (Esc to abort)");
+    expect(writeRunning.map(stripAnsi)[0]).toBe("◆ Creating [OVERWRITE] notes.txt");
     expect(writeRunning[0]).toContain(color("[OVERWRITE]", tuiTheme.error));
     write.updateResult({ path: "notes.txt", bytesWritten: 11 }, false);
     const writeDone = write.render(80);
-    expect(writeDone.map(stripAnsi)[0]).toBe("◆ Created [OVERWRITE]");
+    expect(writeDone.map(stripAnsi)[0]).toBe("◆ Created [OVERWRITE] notes.txt (+1 line)");
     expect(writeDone[0]).toContain(color("[OVERWRITE]", tuiTheme.error));
 
     const job = new ToolCallBlock({
@@ -190,11 +189,11 @@ describe("tool call rendering", () => {
     });
     job.markExecutionStarted();
     const jobRunning = job.render(80);
-    expect(jobRunning.map(stripAnsi)[0]).toBe("◆ Running (0s) [BACKGROUND] (Esc to abort)");
+    expect(jobRunning.map(stripAnsi)[0]).toBe("◆ Running [BACKGROUND] bun run dev");
     expect(jobRunning[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
     job.updateResult({ jobId: "job_12345678", status: "running" }, false);
     const jobDone = job.render(80);
-    expect(jobDone.map(stripAnsi).slice(0, 2)).toEqual(["◆ Ran [BACKGROUND]", "  └ bun run dev"]);
+    expect(jobDone.map(stripAnsi)).toEqual(["◆ Ran [BACKGROUND] bun run dev (job_12345678)"]);
     expect(jobDone[0]).toContain(color("[BACKGROUND]", tuiTheme.warning));
   });
 
@@ -235,7 +234,7 @@ describe("tool call rendering", () => {
       false,
     );
     const full = shell.getToolDetailView().render(80).join("\n");
-    expect(shell.render(80).map(stripAnsi)).toContain("  └ echo saferedtail");
+    expect(shell.render(80).map(stripAnsi)).toEqual(["◆ Ran echo saferedtail"]);
     expect(full).not.toContain("\x1b[2J");
     expect(full).not.toContain("\x1b[3J");
 
@@ -275,7 +274,7 @@ describe("tool call rendering", () => {
       block.updateResult(entry.result, false);
       const rendered = block.render(80);
       expect(rendered.join("\n")).not.toContain("\u001b]0;");
-      expect(rendered.map(stripAnsi)).toContain(`  └ ${entry.target}`);
+      expect(rendered.map(stripAnsi)[0]).toContain(entry.target);
     }
   });
 
@@ -299,9 +298,9 @@ describe("tool call rendering", () => {
 
       expect(raw).not.toContain("\u001b[31m");
       expect(raw).not.toContain("\u0007");
-      const targetRow = rendered.map(stripAnsi).find((line) => line.startsWith("  └ "));
-      expect(targetRow).toBe(`  └ ${repeat ? "every" : "in"} 5 minutes firstred second line`);
-      expect(targetRow).not.toContain("\n");
+      expect(rendered.map(stripAnsi)).toEqual([
+        `◆ Scheduled wake ${repeat ? "every" : "in"} 5 minutes firstred second line`,
+      ]);
       expect(rendered.every((line) => visibleWidth(line) <= 80)).toBe(true);
     },
   );

@@ -12,9 +12,9 @@ describe("tool call block", () => {
     block.markExecutionStarted();
     now = 5_000;
     block.updateResult("done", false, 125.6);
-    expect(block.render(80).map(stripAnsi)[0]).toBe("◆ Read · 126 ms");
+    expect(block.render(80).map(stripAnsi)[0]).toBe("◆ Read a.ts · 126 ms");
     now = 10_000;
-    expect(block.render(80).map(stripAnsi)[0]).toBe("◆ Read · 126 ms");
+    expect(block.render(80).map(stripAnsi)[0]).toBe("◆ Read a.ts · 126 ms");
   });
 
   test("renders snapshot summaries without output, timers, or foreground shortcuts", () => {
@@ -27,12 +27,12 @@ describe("tool call block", () => {
     block.markExecutionStarted();
     now = 5_000;
     expect(block.hasActiveTimer()).toBe(false);
-    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Running", "  └ bun test"]);
+    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Running bun test"]);
 
     block.updateResult({ stdout: "Full tool output", exitCode: 0 }, false);
-    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Ran", "  └ bun test"]);
+    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Ran bun test"]);
     block.updateResult({ error: "Full failure details" }, true);
-    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Failed to run", "  └ bun test"]);
+    expect(block.render(80).map(stripAnsi)).toEqual(["◆ Failed to run bun test"]);
   });
 
   test("renders user-cancelled local tools separately from failures", () => {
@@ -58,7 +58,7 @@ describe("tool call block", () => {
 
     const rendered = block.render(80).map(stripAnsi);
 
-    expect(rendered).toEqual(["◆ Cancelled reading", "  └ src/app.ts"]);
+    expect(rendered).toEqual(["◆ Cancelled reading src/app.ts"]);
     expect(rendered.join("\n")).not.toContain("Failed");
   });
 
@@ -158,7 +158,7 @@ describe("tool call block", () => {
     );
     failed.markExecutionStarted();
     now = 2_000;
-    expect(failed.render(80).map(stripAnsi)).toEqual(["◆ Updating todos (2s) (Esc to abort)"]);
+    expect(failed.render(80).map(stripAnsi)).toEqual(["◆ Updating todos · 2s (Ctrl+O)"]);
     failed.updateResult({ error: "Duplicate todo item content." }, true);
     expect(new ToolGroupBlock([failed]).render(80).map(stripAnsi)).toEqual([
       "◆ Failed to update todos",
@@ -267,9 +267,7 @@ describe("tool call block", () => {
     );
     const lines = [...first.render(100), ...second.render(100)].map(stripAnsi);
 
-    expect(lines).toContain("◆ Ran");
-    expect(lines).toContain("  └ first");
-    expect(lines).toContain("  └ second");
+    expect(lines).toEqual(["◆ Ran first", "◆ Ran second"]);
     expect(lines.join("\n")).not.toContain("Ctrl+O");
   });
 });

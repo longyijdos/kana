@@ -82,14 +82,10 @@ export const sessionPresentations: Readonly<Record<string, ToolPresentation>> = 
     detailTitle: "Todos",
     wording: ["update todos", "update todos?", "Updated todos", "updating todos"],
     target: (_toolCall, result) => formatTodoTarget(getTodoItems(result) ?? []),
-    formatTitle: (_toolCall, state, result, elapsedSeconds) => {
+    formatTitle: (_toolCall, state, result) => {
       const items = getTodoItems(result);
       if (state === "running") {
-        return {
-          activity:
-            elapsedSeconds === undefined ? "Updating todos" : `Updating todos (${elapsedSeconds}s)`,
-          hint: elapsedSeconds === undefined ? undefined : "Esc to abort",
-        };
+        return { activity: "Updating todos" };
       }
       if (state === "failed") {
         return { activity: "Failed to update todos" };

@@ -26,16 +26,16 @@ describe("tool transcript bounds", () => {
     block.markExecutionStarted();
     const compact = block.render(WIDTH).map(stripAnsi);
 
-    expect(compact.length).toBe(2);
-    expect(compact[1]).toContain("…");
+    expect(compact.length).toBe(1);
+    expect(compact[0]).toContain("…");
     expect(compact.every((line) => visibleWidth(line) <= WIDTH)).toBe(true);
     expect((toolCall.args as { command: string }).command).toBe(command);
 
     block.updateResult({ exitCode: 0, stdout: "" }, false);
     const completed = block.render(WIDTH).map(stripAnsi);
 
-    expect(completed.length).toBe(2);
-    expect(completed[1]).toContain("…");
+    expect(completed.length).toBe(1);
+    expect(completed[0]).toContain("…");
     expect(completed.every((line) => visibleWidth(line) <= WIDTH)).toBe(true);
   });
 
@@ -163,12 +163,12 @@ describe("tool transcript bounds", () => {
 
     const failed = failedBlock.render(80).map(stripAnsi);
 
-    expect(failed).toContain("◆ Failed to use mcp__server__lookup");
-    expect(failed.join("\n")).not.toContain("  └ ");
+    expect(failed).toEqual(["◆ Failed to use mcp__server__lookup", "  └ boom"]);
+    expect(failed[0]).not.toContain("/outside/file");
     expect(block.getToolDetailView().title).toBe("mcp__server__lookup");
   });
 
-  test("keeps target rows for built-in tools", () => {
+  test("keeps targets inline for built-in tools", () => {
     const cases = [
       {
         name: "shell",
@@ -200,7 +200,8 @@ describe("tool transcript bounds", () => {
       const block = completedBlock(entry.name, entry.args, entry.result);
       const lines = block.render(80).map(stripAnsi);
 
-      expect(lines).toContain(`  └ ${entry.target}`);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(entry.target);
     }
   });
 
